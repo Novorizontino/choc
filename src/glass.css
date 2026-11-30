@@ -1,0 +1,241 @@
+/*
+  Choc design tokens + "Gel" glass, ported from the Novorizontino project.
+  Palette: black, electric blue (one accent), chrome silver.
+  NOTE: the blur comes from the NATIVE acrylic behind the transparent window.
+  CSS backdrop-filter cannot see the desktop inside a webview, so the layers
+  here are translucent tints, sheens, rims and highlights only.
+*/
+
+/* Accent tokens (--accent, --accent-strong, --accent-soft, --accent-ink, --glass-tint, --bar-h)
+   are written on <html> at runtime by settings/useSettings.ts; the values here are fallbacks. */
+:root {
+  color-scheme: dark;
+
+  --accent: #3b82f6;
+  --accent-strong: color-mix(in oklch, var(--accent), white 18%);
+  --accent-soft: color-mix(in oklch, var(--accent) 22%, transparent);
+  --accent-ink: color-mix(in oklch, var(--accent), black 62%);
+  --on-accent: oklch(0.99 0 0);
+  --bar-h: 40px;
+
+  --text: oklch(0.97 0.004 250);
+  --muted: oklch(0.78 0.012 250);
+  --line: oklch(1 0 0 / 0.1);
+  --bg-raised: oklch(0.2 0.012 255);
+  --warn: oklch(0.8 0.17 75);
+  --silver: oklch(0.86 0.004 250);
+
+  --glass-tint: color-mix(in oklch, color-mix(in oklch, oklch(0.2 0.012 255), var(--accent) 25%) 35%, transparent);
+  --glass-sheen: oklch(1 0 0 / 0.12);
+  --glass-sheen-end: oklch(1 0 0 / 0.02);
+  --glass-border: oklch(1 0 0 / 0.16);
+  --glass-edge: oklch(1 0 0 / 0.36);
+  --glass-shadow: 0 8px 24px oklch(0.06 0.03 255 / 0.35);
+
+  --hover-bg: color-mix(in oklch, var(--accent) 22%, oklch(1 0 0 / 0.08));
+  --active-bg: color-mix(in oklch, var(--accent) 34%, oklch(1 0 0 / 0.1));
+  --field-bg: oklch(1 0 0 / 0.07);
+  --card-bg: oklch(1 0 0 / 0.07);
+
+  --btn: calc(var(--bar-h) * 0.82);
+  --ico: calc(var(--bar-h) * 0.6);
+  --radius-pill: 999px;
+  --radius-panel: 14px;
+  --font-body: 'Geist Variable', ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --text: oklch(0.2 0.015 255);
+  --muted: oklch(0.42 0.015 255);
+  --line: oklch(0.2 0.015 255 / 0.12);
+  --bg-raised: oklch(0.99 0.002 250);
+  --warn: oklch(0.62 0.19 50);
+
+  --glass-sheen: oklch(1 0 0 / 0.55);
+  --glass-sheen-end: oklch(1 0 0 / 0.14);
+  --glass-border: oklch(1 0 0 / 0.7);
+  --glass-edge: oklch(1 0 0 / 0.95);
+  --glass-shadow: 0 8px 24px oklch(0.4 0.08 255 / 0.16);
+
+  --hover-bg: color-mix(in oklch, var(--accent) 16%, oklch(1 0 0 / 0.4));
+  --active-bg: color-mix(in oklch, var(--accent) 26%, oklch(1 0 0 / 0.55));
+  --field-bg: oklch(1 0 0 / 0.5);
+  --card-bg: oklch(1 0 0 / 0.5);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--text);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: default;
+}
+
+img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* ---------- Gel glass ---------- */
+
+.glass {
+  position: relative;
+  isolation: isolate;
+  background:
+    linear-gradient(135deg, var(--glass-sheen), var(--glass-sheen-end) 60%),
+    var(--glass-tint);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 -1px 0 oklch(1 0 0 / 0.06),
+    inset 0 0 22px oklch(1 0 0 / 0.04),
+    var(--glass-shadow);
+}
+
+/* specular highlight that follows the pointer (--mx / --my set by useGlassPointer) */
+.glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    360px circle at var(--mx, 30%) var(--my, 0%),
+    oklch(1 0 0 / 0.16),
+    transparent 45%
+  );
+  transition: opacity 0.4s var(--ease-out);
+}
+
+/* inner rim, the "thickness" of the glass */
+.glass::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1px solid oklch(1 0 0 / 0.06);
+  mask: linear-gradient(180deg, #000, transparent 70%);
+}
+
+/* Gel refraction for small elements over the bar's own content. Chromium only:
+   `refract` is added to <html> by main.tsx. The filter scale is kept small. */
+.refract .glass--gel {
+  backdrop-filter: blur(2px) url(#lg-gel) saturate(160%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .refract .glass--gel {
+    background: var(--bg-raised);
+    backdrop-filter: none;
+  }
+}
+
+/* Panels (launcher, centre, settings, tray) share one radius */
+.panel {
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+
+/* ---------- Gel button ---------- */
+
+.gbtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: var(--btn);
+  min-width: var(--btn);
+  border-radius: var(--radius-pill);
+  color: var(--text);
+  transition:
+    background-color 0.3s var(--ease-out),
+    box-shadow 0.3s var(--ease-out),
+    transform 0.25s var(--ease-out);
+}
+
+.gbtn:hover {
+  background:
+    linear-gradient(180deg, oklch(1 0 0 / 0.18), oklch(1 0 0 / 0.04)),
+    var(--hover-bg);
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 0 0 1px color-mix(in oklch, var(--accent) 35%, var(--line)),
+    0 0 14px color-mix(in oklch, var(--accent) 22%, transparent);
+}
+
+.gbtn:active {
+  transform: scale(0.96);
+  background: var(--active-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .gbtn:active {
+    transform: none;
+  }
+}
+
+/* No native material: the desktop shows straight through the tinted glass.
+   Keep text and icons readable over any wallpaper or window behind the bar. */
+[data-material='none'] .bar,
+[data-material='none'] .glass {
+  text-shadow: 0 1px 2px oklch(0 0 0 / 0.55);
+}
+[data-material='none'] .bar img,
+[data-material='none'] .bar svg {
+  filter: drop-shadow(0 1px 1.5px oklch(0 0 0 / 0.45));
+}
+
+/* Panels hold reading content: they follow the transparency slider, one step denser
+   (--panel-tint, set from settings) so text stays legible over whatever is behind them. */
+[data-material] .panel,
+[data-material] .tray {
+  background:
+    linear-gradient(135deg, var(--glass-sheen), var(--glass-sheen-end) 60%),
+    var(--panel-tint, var(--glass-tint));
+}

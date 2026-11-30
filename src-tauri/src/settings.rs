@@ -1,0 +1,214 @@
+//! User settings: stored in settings.json next to pinned.json, applied to the native windows and
+//! broadcast to every webview as `settings-changed`.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{LazyLock, RwLock};
+
+use serde::{Deserialize, Serialize};
+use tauri::window::{Effect, EffectsBuilder};
+use tauri::{AppHandle, Emitter, Manager};
+
+/// Windows whose native material follows the `material` setting.
+pub const GLASS_WINDOWS: [&str; 6] = ["bar", "tray", "launcher", "center", "settings", "quick"];
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+  pub accent: String,
+  pub tint_opacity: f64,
+  pub accent_tint: f64,
+  pub material: String,
+  pub theme: String,
+  pub bar_height: f64,
+  pub app_alignment: String,
+  pub show_search_button: bool,
+  pub show_task_view_button: bool,
+  pub show_taskbar_toggle: bool,
+  pub clock24h: bool,
+  pub clock_seconds: bool,
+  pub show_date: bool,
+  pub replace_start_menu: bool,
+  pub replace_search: bool,
+  pub replace_notifications: bool,
+  pub web_search: String,
+  pub replace_quick_settings: bool,
+  pub show_battery_percent: bool,
+}
+
+impl Default for Settings {
+  fn default() -> Self {
+    Self {
+      accent: "#3b82f6".into(),
+      tint_opacity: 0.22,
+      accent_tint: 0.6,
+      material: "none".into(),
+      theme: "auto".into(),
+      bar_height: 40.0,
+      app_alignment: "center".into(),
+      show_search_button: true,
+      show_task_view_button: true,
+      show_taskbar_toggle: true,
+      clock24h: true,
+      clock_seconds: false,
+      show_date: true,
+      replace_start_menu: true,
+      replace_search: true,
+      replace_notifications: true,
+      web_search: "google".into(),
+      replace_quick_settings: true,
+      show_battery_percent: true,
+    }
+  }
+}
+
+fn one_of(value: &str, allowed: &[&str], fallback: &str) -> String {
+  if allowed.contains(&value) { value.to_string() } else { fallback.to_string() }
+}
+
+fn unit(v: f64, fallback: f64) -> f64 {
+  if v.is_finite() { v.clamp(0.0, 1.0) } else { fallback }
+}
+
+impl Settings {
+  /// Clamps numbers and replaces unknown enum values with the defaults.
+  fn sanitized(mut self) -> Self {
+    let d = Settings::default();
+    let accent = self.accent.trim().to_ascii_lowercase();
+    let hex = accent.strip_prefix('#').unwrap_or(&accent);
+    self.accent = match hex.len() {
+      6 if hex.chars().all(|c| c.is_ascii_hexdigit()) => format!("#{hex}"),
+      3 if hex.chars().all(|c| c.is_ascii_hexdigit()) => {
+        format!("#{}", hex.chars().flat_map(|c| [c, c]).collect::<String>())
+      }
+      _ => d.accent.clone(),
+    };
+    self.tint_opacity = unit(self.tint_opacity, d.tint_opacity);
+    self.accent_tint = unit(self.accent_tint, d.accent_tint);
+    self.bar_height =
+      if self.bar_height.is_finite() { self.bar_height.round().clamp(32.0, 56.0) } else { d.bar_height };
+    self.material = one_of(&self.material, &["acrylic", "mica", "blur", "none"], &d.material);
+    self.theme = one_of(&self.theme, &["auto", "dark", "light"], &d.theme);
+    self.app_alignment = one_of(&self.app_alignment, &["left", "center"], &d.app_alignment);
+    self.web_search = one_of(&self.web_search, &["google", "bing", "duckduckgo"], &d.web_search);
+    self
+  }
+}
+
+static SETTINGS: LazyLock<RwLock<Settings>> = LazyLock::new(|| {
+  let s = load();
+  publish_flags(&s);
+  RwLock::new(s)
+});
+
+// Lock-free copies read by the keyboard hook and the AppBar code.
+static REPLACE_START: AtomicBool = AtomicBool::new(true);
+static REPLACE_SEARCH: AtomicBool = AtomicBool::new(true);
+static REPLACE_NOTIFICATIONS: AtomicBool = AtomicBool::new(true);
+static REPLACE_QUICK: AtomicBool = AtomicBool::new(true);
+static BAR_HEIGHT: AtomicU32 = AtomicU32::new(40);
+
+fn publish_flags(s: &Settings) {
+  REPLACE_START.store(s.replace_start_menu, Ordering::SeqCst);
+  REPLACE_SEARCH.store(s.replace_search, Ordering::SeqCst);
+  REPLACE_NOTIFICATIONS.store(s.replace_notifications, Ordering::SeqCst);
+  REPLACE_QUICK.store(s.replace_quick_settings, Ordering::SeqCst);
+  BAR_HEIGHT.store(s.bar_height as u32, Ordering::SeqCst);
+}
+
+fn path() -> std::path::PathBuf {
+  crate::config_dir().join("settings.json")
+}
+
+fn load() -> Settings {
+  std::fs::read_to_string(path())
+    .ok()
+    .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+    .unwrap_or_default()
+    .sanitized()
+}
+
+fn save(s: &Settings) -> Result<(), String> {
+  let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+  let tmp = path().with_extension("json.tmp");
+  std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+  std::fs::rename(&tmp, path()).map_err(|e| e.to_string())
+}
+
+pub fn current() -> Settings {
+  SETTINGS.read().unwrap().clone()
+}
+
+/// Forces the settings to load (and the atomics to be filled) at startup.
+pub fn init() {
+  LazyLock::force(&SETTINGS);
+}
+
+pub fn replace_start() -> bool {
+  REPLACE_START.load(Ordering::SeqCst)
+}
+pub fn replace_search() -> bool {
+  REPLACE_SEARCH.load(Ordering::SeqCst)
+}
+pub fn replace_notifications() -> bool {
+  REPLACE_NOTIFICATIONS.load(Ordering::SeqCst)
+}
+pub fn replace_quick() -> bool {
+  REPLACE_QUICK.load(Ordering::SeqCst)
+}
+/// Logical bar height (32..56).
+pub fn bar_height() -> f64 {
+  BAR_HEIGHT.load(Ordering::SeqCst) as f64
+}
+
+/// Applies the native material to every Choc window.
+pub fn apply_material(app: &AppHandle, material: &str) {
+  let effects = match material {
+    "acrylic" => Some(EffectsBuilder::new().effect(Effect::Acrylic).build()),
+    "mica" => Some(EffectsBuilder::new().effect(Effect::Mica).build()),
+    "blur" => Some(EffectsBuilder::new().effect(Effect::Blur).build()),
+    _ => None,
+  };
+  for label in GLASS_WINDOWS {
+    if let Some(w) = app.get_webview_window(label)
+      && let Err(e) = w.set_effects(effects.clone())
+    {
+      log::warn!("set_effects({material}) on {label} failed: {e}");
+    }
+  }
+}
+
+#[tauri::command]
+pub fn get_settings() -> Settings {
+  current()
+}
+
+#[tauri::command]
+pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+  let new = settings.sanitized();
+  let old = current();
+  save(&new)?;
+  *SETTINGS.write().unwrap() = new.clone();
+  publish_flags(&new);
+  if old.material != new.material {
+    apply_material(&app, &new.material);
+  }
+  if old.bar_height != new.bar_height {
+    crate::appbar::request_redock();
+  }
+  let _ = app.emit("settings-changed", new.clone());
+  Ok(new)
+}
+
+#[tauri::command]
+pub fn open_settings(app: AppHandle) -> Result<(), String> {
+  let w = app.get_webview_window("settings").ok_or("missing settings window")?;
+  if w.is_minimized().unwrap_or(false) {
+    let _ = w.unminimize();
+  }
+  w.show().map_err(|e| e.to_string())?;
+  let _ = w.set_focus();
+  if let Ok(h) = w.hwnd() {
+    crate::windows_list::force_foreground(windows::Win32::Foundation::HWND(h.0));
+  }
+  Ok(())
+}
