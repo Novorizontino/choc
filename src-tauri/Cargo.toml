@@ -1,6 +1,6 @@
 [package]
 name = "choc"
-version = "0.1.0"
+version = "0.1.1"
 description = "Choc - a top-docked taskbar replacement for Windows 11"
 authors = ["you"]
 license = ""
