@@ -323,7 +323,12 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, Stri
 
 #[tauri::command]
 pub fn open_settings(app: AppHandle) -> Result<(), String> {
-  let w = app.get_webview_window("settings").ok_or("missing settings window")?;
+  let Some(w) = crate::lazy::get_or_create(&app, crate::popups::SETTINGS, |app| {
+    let _ = open_settings(app.clone());
+  }) else {
+    return Ok(());
+  };
+  crate::lazy::normal(&w);
   if w.is_minimized().unwrap_or(false) {
     let _ = w.unminimize();
   }

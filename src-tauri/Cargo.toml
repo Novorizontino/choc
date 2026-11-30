@@ -8,6 +8,14 @@ repository = ""
 edition = "2024"
 rust-version = "1.92"
 
+[profile.release]
+# Smaller binary and fewer resident code pages. panic stays "unwind": the panic hook restores
+# the taskbar.
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
 [lib]
 name = "choc_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -30,6 +38,7 @@ tauri-plugin-updater = "2.14.1"
 windows-core = "0.62"
 windows-future = "0.3"
 windows-collections = "0.3"
+webview2-com = "0.39"
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"

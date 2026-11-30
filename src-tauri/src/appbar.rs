@@ -360,6 +360,7 @@ fn create_secondary(app: &AppHandle, label: &str, m: &Monitor) -> Result<(), Str
     .focusable(false)
     .visible(false)
     .inner_size(400.0, crate::settings::bar_height())
+    .additional_browser_args(crate::lazy::BROWSER_ARGS)
     .build()
     .map_err(|e| e.to_string())?;
   w.on_window_event(|e| {

@@ -132,41 +132,48 @@ pub fn round_corners(win: &WebviewWindow) {
   }
 }
 
-/// Wires the popup windows. Must run in setup.
-pub fn setup(app: &AppHandle) {
-  for label in [LAUNCHER, CENTER, QUICK, PROJECT, CAST, CLIPBOARD, POWERMENU] {
-    let Some(win) = app.get_webview_window(label) else {
-      log::warn!("missing `{label}` window");
-      continue;
-    };
-    round_corners(&win);
-    let w = win.clone();
-    win.on_window_event(move |e| match e {
-      WindowEvent::Focused(false) => {
-        if w.is_visible().unwrap_or(false) {
-          let _ = w.hide();
-          BLUR_HIDDEN.lock().unwrap().insert(label, Instant::now());
-        }
-      }
-      WindowEvent::CloseRequested { api, .. } => {
-        api.prevent_close();
-        let _ = hide_returning_focus(&w);
-      }
-      _ => {}
-    });
-  }
-  if let Some(win) = app.get_webview_window(SETTINGS) {
+/// Wires a popup window right after it is built (see lazy.rs): rounded corners, hide on blur,
+/// close-to-hide. The launcher is built at startup (tauri.conf.json) and wired in `setup`.
+pub fn setup_window(win: &WebviewWindow, label: &'static str) {
+  round_corners(win);
+  let w = win.clone();
+  if label == SETTINGS {
     if let Ok(h) = win.hwnd() {
       SETTINGS_HWND.store(h.0 as isize, Ordering::SeqCst);
     }
-    round_corners(&win);
-    let w = win.clone();
     win.on_window_event(move |e| {
       if let WindowEvent::CloseRequested { api, .. } = e {
         api.prevent_close();
         let _ = w.hide();
       }
     });
+    return;
+  }
+  win.on_window_event(move |e| match e {
+    WindowEvent::Focused(false) => {
+      if w.is_visible().unwrap_or(false) {
+        let _ = w.hide();
+        BLUR_HIDDEN.lock().unwrap().insert(label, Instant::now());
+      }
+    }
+    WindowEvent::CloseRequested { api, .. } => {
+      api.prevent_close();
+      let _ = hide_returning_focus(&w);
+    }
+    _ => {}
+  });
+}
+
+/// The settings window is about to be destroyed.
+pub fn forget_settings_hwnd() {
+  SETTINGS_HWND.store(0, Ordering::SeqCst);
+}
+
+/// Wires the windows built at startup (the launcher). Must run in setup.
+pub fn setup(app: &AppHandle) {
+  match app.get_webview_window(LAUNCHER) {
+    Some(win) => setup_window(&win, LAUNCHER),
+    None => log::warn!("missing `{LAUNCHER}` window"),
   }
 }
 
@@ -207,6 +214,7 @@ fn just_blur_hidden(label: &'static str) -> bool {
 
 /// Brings a popup to the front with keyboard focus inside its webview.
 fn show_focused(win: &WebviewWindow) -> tauri::Result<()> {
+  crate::lazy::normal(win);
   crate::settings::sync_affinity(win);
   win.show()?;
   crate::backdrop::refresh_soon();
@@ -277,7 +285,12 @@ pub fn toggle_launcher_impl(app: &AppHandle, bar: &str, mode: &str) -> Result<()
 
 /// Shows or hides the notification center next to `bar`. Callable from any thread.
 pub fn toggle_center_impl(app: &AppHandle, bar: &str) -> Result<(), String> {
-  let win = app.get_webview_window(CENTER).ok_or("missing center window")?;
+  let owner = bar.to_string();
+  let Some(win) = crate::lazy::get_or_create(app, CENTER, move |app| {
+    let _ = toggle_center_impl(app, &owner);
+  }) else {
+    return Ok(());
+  };
   if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
@@ -303,7 +316,12 @@ fn position_quick(win: &WebviewWindow) -> tauri::Result<()> {
 /// Shows or hides quick settings next to `bar`. `anchor` is logical px along that bar's axis;
 /// `None` anchors it near the end of the bar. Callable from any thread.
 pub fn toggle_quick_impl(app: &AppHandle, bar: &str, anchor: Option<f64>) -> Result<(), String> {
-  let win = app.get_webview_window(QUICK).ok_or("missing quick settings window")?;
+  let owner = bar.to_string();
+  let Some(win) = crate::lazy::get_or_create(app, QUICK, move |app| {
+    let _ = toggle_quick_impl(app, &owner, anchor);
+  }) else {
+    return Ok(());
+  };
   if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
@@ -410,7 +428,12 @@ fn position_menu(win: &WebviewWindow, label: &str) -> tauri::Result<()> {
 /// Shows one of the Win+P/K/V/X menus next to `bar`, or hides it if it is open. Callable from
 /// any thread.
 pub fn toggle_menu_impl(app: &AppHandle, bar: &str, label: &'static str) -> Result<(), String> {
-  let win = app.get_webview_window(label).ok_or_else(|| format!("missing {label} window"))?;
+  let owner = bar.to_string();
+  let Some(win) = crate::lazy::get_or_create(app, label, move |app| {
+    let _ = toggle_menu_impl(app, &owner, label);
+  }) else {
+    return Ok(());
+  };
   if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }

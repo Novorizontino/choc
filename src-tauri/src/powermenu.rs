@@ -41,6 +41,13 @@ pub fn shell_execute(file: &str, args: Option<&str>, elevated: bool) -> Result<(
   }
   crate::com_init();
   let (target, params) = if is_uri(file) { (file.to_string(), None) } else { resolve(file, args) };
+  // Unelevated programs start as Explorer's children (not Choc's), like the real taskbar.
+  if !elevated {
+    match crate::shellexec::open(&target, params.as_deref()) {
+      Ok(()) => return Ok(()),
+      Err(e) => log::info!("run via Explorer failed ({e}); starting {target} directly"),
+    }
+  }
   let verb = crate::wide(if elevated && !is_uri(file) { "runas" } else { "open" });
   let target_w = crate::wide(&target);
   let params_w = params.as_deref().map(crate::wide);

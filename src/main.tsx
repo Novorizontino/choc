@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist'
 import './glass.css'
@@ -12,17 +12,6 @@ import './quick/quick.css'
 import './menus/menus.css'
 import { GlassFilters } from './GlassFilters'
 import { GelBackdrop } from './GelBackdrop'
-import { Bar } from './bar/Bar'
-import { TrayView } from './TrayView'
-import { SettingsView } from './settings/SettingsView'
-import { LauncherView } from './launcher/LauncherView'
-import { CenterView } from './center/CenterView'
-import { QuickView } from './quick/QuickView'
-import { ProjectView } from './menus/ProjectView'
-import { CastView } from './menus/CastView'
-import { ClipboardView } from './menus/ClipboardView'
-import { PowerMenuView } from './menus/PowerMenuView'
-
 const view = new URLSearchParams(location.search).get('view')
 
 // Gel refraction (SVG filter in backdrop-filter) only works in Chromium (WebView2).
@@ -31,23 +20,27 @@ if (/Chrome|Edg/.test(navigator.userAgent)) document.documentElement.classList.a
 // We render our own menus: suppress the webview's default one.
 window.addEventListener('contextmenu', (e) => e.preventDefault())
 
-const screens: Record<string, () => React.JSX.Element> = {
-  tray: () => <TrayView />,
-  settings: () => <SettingsView />,
-  launcher: () => <LauncherView />,
-  center: () => <CenterView />,
-  quick: () => <QuickView />,
-  project: () => <ProjectView />,
-  cast: () => <CastView />,
-  clipboard: () => <ClipboardView />,
-  powermenu: () => <PowerMenuView />,
+// Each window loads only its own view's code (one chunk per view): less JS to parse and keep
+// per webview.
+const screens: Record<string, React.LazyExoticComponent<() => React.JSX.Element>> = {
+  tray: lazy(() => import('./TrayView').then((m) => ({ default: m.TrayView }))),
+  settings: lazy(() => import('./settings/SettingsView').then((m) => ({ default: m.SettingsView }))),
+  launcher: lazy(() => import('./launcher/LauncherView').then((m) => ({ default: m.LauncherView }))),
+  center: lazy(() => import('./center/CenterView').then((m) => ({ default: m.CenterView }))),
+  quick: lazy(() => import('./quick/QuickView').then((m) => ({ default: m.QuickView }))),
+  project: lazy(() => import('./menus/ProjectView').then((m) => ({ default: m.ProjectView }))),
+  cast: lazy(() => import('./menus/CastView').then((m) => ({ default: m.CastView }))),
+  clipboard: lazy(() => import('./menus/ClipboardView').then((m) => ({ default: m.ClipboardView }))),
+  powermenu: lazy(() => import('./menus/PowerMenuView').then((m) => ({ default: m.PowerMenuView }))),
 }
-const Screen = screens[view ?? ''] ?? (() => <Bar />)
+const Screen = screens[view ?? ''] ?? lazy(() => import('./bar/Bar').then((m) => ({ default: m.Bar })))
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <GlassFilters />
     <GelBackdrop />
-    <Screen />
+    <Suspense fallback={null}>
+      <Screen />
+    </Suspense>
   </StrictMode>,
 )

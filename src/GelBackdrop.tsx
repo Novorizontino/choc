@@ -28,6 +28,18 @@ ${stripes}
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
 }
 
+/** Decodes a frame off the main thread (SVG, used by the browser preview, needs an <img>). */
+function decode(url: string): Promise<ImageBitmap> {
+  if (url.startsWith('data:image/svg')) {
+    const im = new Image()
+    im.src = url
+    return im.decode().then(() => createImageBitmap(im))
+  }
+  return fetch(url)
+    .then((r) => r.blob())
+    .then((b) => createImageBitmap(b))
+}
+
 /**
  * Gel material: a layer behind every window's content showing a capture of what is behind
  * the window (sent by the backend as `backdrop` events), blurred and refracted with the SVG
@@ -36,7 +48,9 @@ ${stripes}
 export function GelBackdrop() {
   const s = useSettings()
   const on = s.material === 'gel'
-  const [frame, setFrame] = useState<HTMLImageElement | null>(null)
+  // One decoded frame at a time: the previous ImageBitmap is closed as soon as the next one
+  // replaces it, so decoded frames never pile up waiting for GC.
+  const [frame, setFrame] = useState<ImageBitmap | null>(null)
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -50,27 +64,45 @@ export function GelBackdrop() {
   useEffect(() => {
     if (!on) return
     let alive = true
-    // Keep showing the previous frame until the next one is decoded: no flicker.
+    let current: ImageBitmap | null = null
+    let seq = 0
+    // Keep showing the previous frame until the next one is decoded: no flicker. Frames that
+    // arrive while one is decoding supersede it (only the newest is shown).
     const show = (url: string) => {
-      const im = new Image()
-      im.src = url
-      im.decode().then(
-        () => alive && setFrame(im),
-        () => alive && im.naturalWidth > 0 && setFrame(im),
-      )
+      const n = ++seq
+      decode(url)
+        .then(
+          (bm) => {
+            if (!alive || n !== seq) {
+              bm.close()
+              return
+            }
+            const old = current
+            current = bm
+            setFrame(bm)
+            // The canvas already holds the old pixels; free them after React swapped frames.
+            if (old) requestAnimationFrame(() => old.close())
+          },
+          () => {},
+        )
+    }
+    const release = () => {
+      alive = false
+      current?.close()
+      current = null
     }
     if (!isTauri) {
       const draw = () => show(mockBackdrop(window.innerWidth, window.innerHeight))
       draw()
       window.addEventListener('resize', draw)
       return () => {
-        alive = false
+        release()
         window.removeEventListener('resize', draw)
       }
     }
     const off = listenSafe(() => events.onBackdrop((b) => show(b.image)))
     return () => {
-      alive = false
+      release()
       off()
     }
   }, [on])
@@ -89,18 +121,21 @@ export function GelBackdrop() {
   useEffect(() => {
     const cv = canvasRef.current
     if (!on || !cv || !frame) return
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
     const { w, h } = size
+    // Backing store at the capture's own resolution (it is downscaled and blurred anyway):
+    // a fraction of the pixels of a devicePixelRatio-sized canvas.
+    const dpr = Math.min(2, Math.max(0.25, frame.width / Math.max(1, w)))
     cv.width = Math.max(1, Math.round((w + 2 * pad) * dpr))
     cv.height = Math.max(1, Math.round((h + 2 * pad) * dpr))
-    const g = cv.getContext('2d')
+    const g = cv.getContext('2d', { alpha: false })
     if (!g) return
     g.imageSmoothingQuality = 'high'
-    const iw = frame.naturalWidth
-    const ih = frame.naturalHeight
+    const iw = frame.width
+    const ih = frame.height
     const P = pad * dpr
     const W = w * dpr
     const H = h * dpr
+    if (iw === 0) return // closed
     g.drawImage(frame, 0, 0, iw, ih, P, P, W, H)
     g.drawImage(frame, 0, 0, iw, 1, P, 0, W, P) // top
     g.drawImage(frame, 0, ih - 1, iw, 1, P, P + H, W, P) // bottom

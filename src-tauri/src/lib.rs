@@ -12,6 +12,7 @@ mod clipboard;
 mod display;
 mod icons;
 mod keyhook;
+mod lazy;
 mod launcher;
 mod media;
 mod network;
@@ -22,6 +23,7 @@ mod power;
 mod powermenu;
 mod radios;
 mod settings;
+mod shellexec;
 mod shortcuts;
 mod startguard;
 mod taskbar;
@@ -127,8 +129,11 @@ pub fn run() {
     .plugin(tauri_plugin_updater::Builder::new().build())
     .on_page_load(|webview, payload| {
       // A bar page (re)loaded: tell it whether it is slid in (auto-hide).
-      if payload.event() == tauri::webview::PageLoadEvent::Finished && appbar::is_bar_label(webview.label()) {
-        autohide::announce(webview.label());
+      if payload.event() == tauri::webview::PageLoadEvent::Finished {
+        if appbar::is_bar_label(webview.label()) {
+          autohide::announce(webview.label());
+        }
+        lazy::page_loaded(webview.label());
       }
     })
     .invoke_handler(tauri::generate_handler![
@@ -223,11 +228,8 @@ pub fn run() {
       });
       appbar::init(hwnd_val(HWND(bar.hwnd()?.0)))?;
 
-      if let Some(flyout) = app.get_webview_window("tray") {
-        tray::setup_flyout(&flyout)?;
-      }
-
       popups::setup(app.handle());
+      lazy::start(app.handle());
       let material = settings::current().material;
       if material != "acrylic" {
         settings::apply_material(app.handle(), &material);

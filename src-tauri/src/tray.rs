@@ -591,8 +591,17 @@ fn position_flyout(tray: &WebviewWindow) -> tauri::Result<()> {
 /// `anchor_x`: logical px along the calling bar's axis (x for a horizontal bar, y for a vertical one).
 #[tauri::command]
 pub fn toggle_tray_flyout(app: AppHandle, window: WebviewWindow, anchor_x: f64) -> Result<(), String> {
-  let tray = app.get_webview_window("tray").ok_or("missing tray window")?;
-  let bar = crate::appbar::bar_for_window(&window);
+  toggle_flyout_impl(&app, crate::appbar::bar_for_window(&window), anchor_x)
+}
+
+/// Shows or hides the flyout next to `bar`; builds it first if needed (see lazy.rs).
+fn toggle_flyout_impl(app: &AppHandle, bar: String, anchor_x: f64) -> Result<(), String> {
+  let owner = bar.clone();
+  let Some(tray) = crate::lazy::get_or_create(app, crate::popups::TRAY, move |app| {
+    let _ = toggle_flyout_impl(app, owner, anchor_x);
+  }) else {
+    return Ok(());
+  };
   if crate::popups::toggles_off(&tray, &bar) {
     return crate::popups::hide_returning_focus(&tray).map_err(|e| e.to_string());
   }
@@ -606,9 +615,10 @@ pub fn toggle_tray_flyout(app: AppHandle, window: WebviewWindow, anchor_x: f64) 
     st.anchor = crate::popups::anchor_on_bar(&g, if anchor_x.is_finite() { anchor_x } else { 0.0 });
     st.last_click = None;
   }
-  crate::popups::hide_others(&app, crate::popups::TRAY);
+  crate::popups::hide_others(app, crate::popups::TRAY);
   crate::popups::set_owner(&bar);
   position_flyout(&tray).map_err(|e| e.to_string())?;
+  crate::lazy::normal(&tray);
   crate::settings::sync_affinity(&tray);
   tray.show().map_err(|e| e.to_string())?;
   crate::backdrop::refresh_soon();

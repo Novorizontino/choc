@@ -506,6 +506,11 @@ pub fn close_window(hwnd: isize) {
 pub async fn launch(target: String) -> Result<(), String> {
   tauri::async_runtime::spawn_blocking(move || {
     com_init();
+    // As Explorer's child (not Choc's), like the real taskbar.
+    match crate::shellexec::open(&target, None) {
+      Ok(()) => return Ok(()),
+      Err(e) => log::info!("launch via Explorer failed ({e}); starting {target} directly"),
+    }
     let (file, params) = if target.to_lowercase().starts_with("shell:") {
       ("explorer.exe".to_string(), Some(target.clone()))
     } else {

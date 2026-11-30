@@ -25,6 +25,8 @@ use windows::core::PCWSTR;
 use crate::{com_init, hwnd, wide};
 
 const ICON_SIZE: i32 = 64;
+/// Most icons kept in the backend cache (each a ~5-15 KB data URL).
+const CACHE_MAX: usize = 300;
 
 static CACHE: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -37,7 +39,12 @@ pub async fn get_icon(icon_key: String) -> Option<String> {
   let result = tauri::async_runtime::spawn_blocking(move || resolve(&key)).await.ok().flatten();
   // Window icons are not cached: a window can change its icon and handles get reused.
   if !icon_key.starts_with("hwnd:") {
-    CACHE.lock().unwrap().insert(icon_key, result.clone());
+    let mut cache = CACHE.lock().unwrap();
+    // Bounded: every webview keeps its own copy of the icons it shows anyway.
+    if cache.len() >= CACHE_MAX {
+      cache.clear();
+    }
+    cache.insert(icon_key, result.clone());
   }
   result
 }

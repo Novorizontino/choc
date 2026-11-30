@@ -7,6 +7,8 @@ import { mockIcon } from './mock'
 // iconKey is never requested twice at once.
 const resolved = new Map<string, string>()
 const inflight = new Map<string, Promise<string | null>>()
+/** Most icons kept per window; the oldest entry goes first (Map keeps insertion order). */
+const MAX_ICONS = 300
 
 export function loadIcon(key: string): Promise<string | null> {
   const hit = resolved.get(key)
@@ -17,7 +19,10 @@ export function loadIcon(key: string): Promise<string | null> {
     .catch(() => null)
     .then((url) => {
       // Failures are not cached: a null from the backend may be transient.
-      if (url) resolved.set(key, url)
+      if (url) {
+        resolved.set(key, url)
+        if (resolved.size > MAX_ICONS) resolved.delete(resolved.keys().next().value!)
+      }
       inflight.delete(key)
       return url
     })

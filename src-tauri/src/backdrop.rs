@@ -46,9 +46,13 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindowVisible};
 use windows::core::Interface;
 
-/// Minimum time between two frames sent to the bar (~30 fps) and to a popup (~20 fps).
+/// Minimum time between two frames sent to the bar (~30 fps) and to a popup (~15 fps).
 const BAR_INTERVAL: Duration = Duration::from_millis(33);
-const POPUP_INTERVAL: Duration = Duration::from_millis(50);
+const POPUP_INTERVAL: Duration = Duration::from_millis(66);
+/// Box-downscale factor of the captures: popups are big and blurred harder, so a coarser
+/// frame looks the same and costs less to encode, send, decode and keep.
+const BAR_DOWNSCALE: u32 = 2;
+const POPUP_DOWNSCALE: u32 = 3;
 /// Longest wait for a new desktop frame. Bounds how late we notice a window being shown, moved
 /// or a `refresh_soon` request: 20 cheap wakeups per second when nothing changes.
 const IDLE_TIMEOUT_MS: u32 = 50;
@@ -138,6 +142,10 @@ fn interval(label: &str) -> Duration {
   if crate::appbar::is_bar_label(label) { BAR_INTERVAL } else { POPUP_INTERVAL }
 }
 
+fn downscale_of(label: &str) -> u32 {
+  if crate::appbar::is_bar_label(label) { BAR_DOWNSCALE } else { POPUP_DOWNSCALE }
+}
+
 /// Client rect (screen px), DPI scale and monitor of a visible target.
 type Placement = (RECT, f64, isize);
 
@@ -157,6 +165,9 @@ struct Output {
 fn capture_loop() {
   let mut states: HashMap<String, TargetState> = HashMap::new();
   let mut outputs: HashMap<isize, Output> = HashMap::new();
+  // One D3D device per adapter, shared by the sessions of its outputs (a device costs MBs of
+  // driver memory in our process).
+  let mut devices: HashMap<i64, (ID3D11Device, ID3D11DeviceContext)> = HashMap::new();
 
   while ENABLED.load(Ordering::SeqCst) {
     // Where every visible target is, and which outputs that needs.
@@ -180,13 +191,16 @@ fn capture_loop() {
       }
     }
     outputs.retain(|_, o| now - o.used_at < IDLE_OUTPUT_GRACE);
+    if outputs.is_empty() {
+      devices.clear();
+    }
 
     // (Re)open sessions that are due.
     for (&mon, o) in outputs.iter_mut() {
       if o.dup.is_some() || now < o.retry_at {
         continue;
       }
-      match Duplication::open(mon) {
+      match Duplication::open(mon, &mut devices) {
         Ok(d) => {
           if o.failing {
             log::info!("backdrop: desktop duplication recovered");
@@ -264,7 +278,7 @@ fn capture_loop() {
         continue;
       }
       st.dirty = false;
-      let Some((rgb, w, hgt)) = d.capture(&d.to_local(&rect)) else { continue };
+      let Some((rgb, w, hgt)) = d.capture(&d.to_local(&rect), downscale_of(&label)) else { continue };
       let mut hasher = std::collections::hash_map::DefaultHasher::new();
       rgb.hash(&mut hasher);
       let hash = hasher.finish();
@@ -351,7 +365,10 @@ struct Duplication {
 impl Duplication {
   /// Duplicates one monitor's output, on the adapter that owns it (matters on hybrid GPU
   /// laptops: duplicating through another adapter fails).
-  fn open(monitor: isize) -> windows::core::Result<Self> {
+  fn open(
+    monitor: isize,
+    devices: &mut HashMap<i64, (ID3D11Device, ID3D11DeviceContext)>,
+  ) -> windows::core::Result<Self> {
     unsafe {
       let target = HMONITOR(monitor as *mut _);
       let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
@@ -365,20 +382,29 @@ impl Duplication {
           if desc.Monitor != target {
             continue;
           }
-          let mut device = None;
-          let mut ctx = None;
-          D3D11CreateDevice(
-            &adapter,
-            D3D_DRIVER_TYPE_UNKNOWN,
-            HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            None,
-            D3D11_SDK_VERSION,
-            Some(&mut device),
-            None,
-            Some(&mut ctx),
-          )?;
-          let (Some(device), Some(ctx)) = (device, ctx) else { return Err(windows::core::Error::empty()) };
+          let luid = adapter.GetDesc1()?.AdapterLuid;
+          let key = ((luid.HighPart as i64) << 32) | luid.LowPart as i64;
+          let (device, ctx) = match devices.get(&key) {
+            Some(pair) => pair.clone(),
+            None => {
+              let mut device = None;
+              let mut ctx = None;
+              D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut ctx),
+              )?;
+              let (Some(device), Some(ctx)) = (device, ctx) else { return Err(windows::core::Error::empty()) };
+              devices.insert(key, (device.clone(), ctx.clone()));
+              (device, ctx)
+            }
+          };
           // DuplicateOutput1 asks DXGI for 8-bit BGRA even on an HDR desktop (it tone-maps);
           // plain DuplicateOutput would hand us FP16 there.
           let dup = match output.cast::<IDXGIOutput5>() {
@@ -504,9 +530,9 @@ impl Duplication {
     true
   }
 
-  /// Crops `r` (output coordinates) from the latest desktop image and box-downscales it by 2.
+  /// Crops `r` (output coordinates) from the latest desktop image and box-downscales it by `n`.
   /// Returns RGB bytes and their size.
-  fn capture(&mut self, r: &RECT) -> Option<(Vec<u8>, u32, u32)> {
+  fn capture(&mut self, r: &RECT, n: u32) -> Option<(Vec<u8>, u32, u32)> {
     if self.rotated || !self.has_frame {
       return None;
     }
@@ -554,27 +580,39 @@ impl Duplication {
       self.ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).ok()?;
       let pitch = mapped.RowPitch as usize;
       let src = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * h as usize);
-      let out = downscale2(src, pitch, w, h);
+      let out = downscale(src, pitch, w, h, n);
       self.ctx.Unmap(&staging, 0);
       Some(out)
     }
   }
 }
 
-/// 2x box downscale of BGRA rows into packed RGB (at least 1x1; odd edges reuse the last pixel).
-fn downscale2(src: &[u8], pitch: usize, w: u32, h: u32) -> (Vec<u8>, u32, u32) {
-  let (ow, oh) = ((w / 2).max(1), (h / 2).max(1));
+/// `n`x box downscale of BGRA rows into packed RGB (at least 1x1; a partial last block
+/// averages the pixels it has).
+fn downscale(src: &[u8], pitch: usize, w: u32, h: u32, n: u32) -> (Vec<u8>, u32, u32) {
+  let n = n.max(1);
+  let (ow, oh) = (w.div_ceil(n).max(1), h.div_ceil(n).max(1));
   let mut out = Vec::with_capacity((ow * oh * 3) as usize);
+  let mut row = vec![0u32; ow as usize * 3];
+  let mut counts = vec![0u32; ow as usize];
   for oy in 0..oh {
-    let y0 = (oy * 2).min(h - 1) as usize;
-    let y1 = (oy * 2 + 1).min(h - 1) as usize;
-    for ox in 0..ow {
-      let x0 = (ox * 2).min(w - 1) as usize * 4;
-      let x1 = (ox * 2 + 1).min(w - 1) as usize * 4;
-      let px = |y: usize, x: usize, c: usize| src[y * pitch + x + c] as u32;
-      for c in [2usize, 1, 0] {
-        let sum = px(y0, x0, c) + px(y0, x1, c) + px(y1, x0, c) + px(y1, x1, c);
-        out.push(((sum + 2) / 4) as u8);
+    row.iter_mut().for_each(|v| *v = 0);
+    counts.iter_mut().for_each(|v| *v = 0);
+    for y in (oy * n)..((oy + 1) * n).min(h) {
+      let line = &src[y as usize * pitch..];
+      for x in 0..w {
+        let o = (x / n) as usize;
+        let p = x as usize * 4;
+        row[o * 3] += line[p + 2] as u32;
+        row[o * 3 + 1] += line[p + 1] as u32;
+        row[o * 3 + 2] += line[p] as u32;
+        counts[o] += 1;
+      }
+    }
+    for (o, &c) in counts.iter().enumerate() {
+      let c = c.max(1);
+      for k in 0..3 {
+        out.push(((row[o * 3 + k] + c / 2) / c) as u8);
       }
     }
   }
