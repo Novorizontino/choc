@@ -1,0 +1,501 @@
+import { Theme } from "../theme.slint";
+import { Slider } from "../widgets/slider.slint";
+import { Chip } from "../widgets/chip.slint";
+import { SpeakerIcon, CloseIcon } from "../widgets/icons.slint";
+import { ChevronLeftIcon, ChevronRightIcon } from "../widgets/icons-quick.slint";
+import { Card, IconBtn } from "../quick/parts.slint";
+import { NRow } from "types.slint";
+import { BellIcon, PrevIcon, NextIcon, PlayIcon, PauseIcon } from "icons.slint";
+
+export { NRow }
+
+// The group title of an app (.ngroup__head): icon and name.
+component NHead inherits HorizontalLayout {
+    in property <NRow> item;
+    padding-left: 6px;
+    padding-top: 6px;
+    spacing: 8px;
+    height: 24px;
+    alignment: start;
+    if root.item.has-icon: Image {
+        width: 16px;
+        height: 16px;
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    if !root.item.has-icon: BellIcon {
+        size: 16px;
+        ink: Theme.muted;
+    }
+    Text {
+        text: root.item.app;
+        color: Theme.muted;
+        font-size: 12px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A notification (.ncard): title, body (3 lines at most), time and the dismiss button that shows on hover.
+component NCard inherits Rectangle {
+    in property <NRow> item;
+    callback dismiss();
+    height: lay.preferred-height;
+    border-radius: 12px;
+    background: Card.bg;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    hov := TouchArea { }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            if root.item.body != "": Text {
+                text: root.item.body;
+                color: Theme.muted;
+                font-size: 12.5px;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 54px;
+            }
+        }
+        Text {
+            text: root.item.time;
+            color: Theme.muted;
+            font-size: 11px;
+            vertical-alignment: top;
+            opacity: hov.has-hover || xta.has-hover ? 0 : 1;
+        }
+    }
+    Rectangle {
+        x: parent.width - 30px;
+        y: 8px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: xta.has-hover ? Theme.active : transparent;
+        opacity: hov.has-hover || xta.has-hover ? 1 : 0;
+        animate opacity, background { duration: Theme.dur-2; easing: ease-out; }
+        CloseIcon {
+            size: 12px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        xta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.dismiss(); }
+        }
+    }
+}
+
+// The "permission needed" / "unavailable" card (.ncard--info).
+component NInfo inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> action;
+    callback clicked();
+    height: lay.preferred-height;
+    border-radius: 12px;
+    background: Card.bg;
+    border-width: 1px;
+    border-color: Theme.line;
+    lay := VerticalLayout {
+        padding: 14px;
+        spacing: 4px;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.body;
+            color: Theme.muted;
+            font-size: 12.5px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: 6px;
+            alignment: start;
+            Chip {
+                label: root.action;
+                clicked => { root.clicked(); }
+            }
+        }
+    }
+}
+
+export component CenterWindow inherits Window {
+    title: "Choc notifications";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 380px;
+    in property <length> content-h: 600px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    // Drives the enter animation, like the launcher: scale .96 -> 1, fade in, 8 px slide up.
+    in property <bool> open: false;
+    out property <float> content-opacity: content.opacity;
+
+    // The header.
+    in property <string> date-text;
+    in property <bool> can-clear;
+
+    // -1 not read yet, 0 allowed, 1 permission needed, 2 unavailable (no package identity).
+    in property <int> access: -1;
+    in property <[NRow]> rows;
+
+    in property <bool> has-media;
+    in property <string> media-title;
+    in property <string> media-artist;
+    in property <string> media-app;
+    in property <bool> media-playing;
+    in property <bool> has-art;
+    in property <image> media-art;
+
+    in property <float> volume;
+    in property <bool> vol-muted;
+    in property <int> vol-waves: 3;
+
+    in property <string> cal-title;
+    // Whole weeks, Sunday first, 0 for the empty cells.
+    in property <[int]> cal-cells;
+    // The day of the month that is today in the shown month (0: not this month).
+    in property <int> today;
+
+    callback dismiss(int);
+    callback clear-all();
+    callback request-access();
+    callback open-settings();
+    callback media-prev();
+    callback media-playpause();
+    callback media-next();
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback shift-month(int);
+    callback escape();
+
+    public function focus-panel() {
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+
+        content := Rectangle {
+            opacity: root.open ? 1 : 0;
+            y: root.open ? 0px : 8px;
+            transform-scale-x: root.open ? 100% : 96%;
+            transform-scale-y: root.open ? 100% : 96%;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
+            animate opacity, y, transform-scale-x, transform-scale-y {
+                duration: root.open ? Theme.enter-time : 0ms;
+                easing: ease-out;
+            }
+            background: Theme.panel-tint;
+
+            VerticalLayout {
+                // ---------------- header ----------------
+                HorizontalLayout {
+                    height: 54px;
+                    padding-left: 20px;
+                    padding-right: 16px;
+                    Text {
+                        text: root.date-text;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 650;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if root.can-clear: VerticalLayout {
+                        alignment: center;
+                        Chip {
+                            label: "Limpar tudo";
+                            clicked => { root.clear-all(); }
+                        }
+                    }
+                }
+
+                // ---------------- notifications ----------------
+                Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: list.preferred-height + 8px;
+                    list := VerticalLayout {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        spacing: 6px;
+                        if root.access == 2: NInfo {
+                            title: "Notificações indisponíveis";
+                            body: "O pacote do Choc ainda não está registrado no Windows, então a central não consegue ler as notificações.";
+                            action: "Abrir configurações";
+                            clicked => { root.open-settings(); }
+                        }
+                        if root.access == 1: NInfo {
+                            title: "Permitir acesso às notificações";
+                            body: "O Choc precisa da sua permissão para mostrar as notificações do Windows aqui.";
+                            action: "Permitir acesso";
+                            clicked => { root.request-access(); }
+                        }
+                        if root.access == 0 && root.rows.length == 0: VerticalLayout {
+                            padding-top: 36px;
+                            padding-bottom: 36px;
+                            spacing: 8px;
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                BellIcon {
+                                    size: 28px;
+                                    ink: Theme.muted;
+                                    opacity: 0.7;
+                                }
+                            }
+                            Text {
+                                text: "Sem notificações novas";
+                                color: Theme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                        if root.access == 0: VerticalLayout {
+                            spacing: 6px;
+                            for r in root.rows: VerticalLayout {
+                                if r.kind == 0: NHead { item: r; }
+                                if r.kind == 1: NCard {
+                                    item: r;
+                                    dismiss => { root.dismiss(r.id); }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------------- media, volume, calendar ----------------
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                VerticalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+
+                    if root.has-media: Rectangle {
+                        height: 72px;
+                        border-radius: 12px;
+                        background: Card.bg;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 12px;
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 9px;
+                                clip: true;
+                                background: Theme.accent.with-alpha(0.25);
+                                if root.has-art: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.media-art;
+                                    image-fit: cover;
+                                }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: root.media-title;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.media-artist;
+                                    color: Theme.muted;
+                                    font-size: 13px;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.media-app;
+                                    color: Theme.accent-strong;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 2px;
+                                alignment: end;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconBtn {
+                                        clicked => { root.media-prev(); }
+                                        PrevIcon { }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 32px;
+                                        height: 32px;
+                                        border-radius: 16px;
+                                        background: #ffffff29;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        IconBtn {
+                                            clicked => { root.media-playpause(); }
+                                            if root.media-playing: PauseIcon { }
+                                            if !root.media-playing: PlayIcon { }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconBtn {
+                                        clicked => { root.media-next(); }
+                                        NextIcon { }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        height: 36px;
+                        VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                clicked => { root.toggle-mute(); }
+                                SpeakerIcon {
+                                    size: 18px;
+                                    waves: root.vol-waves;
+                                    muted: root.vol-muted;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Slider {
+                                value: root.vol-muted ? 0 : root.volume;
+                                changed(v) => { root.volume-changed(v); }
+                            }
+                        }
+                        Text {
+                            text: "\{Math.round(root.volume * 100)}";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            width: 28px;
+                        }
+                    }
+
+                    // ---- calendar ----
+                    Rectangle {
+                        height: cal-lay.preferred-height;
+                        border-radius: 12px;
+                        background: Card.bg;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        cal-lay := VerticalLayout {
+                            padding-top: 8px;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-bottom: 10px;
+                            HorizontalLayout {
+                                padding-left: 6px;
+                                padding-right: 4px;
+                                padding-bottom: 4px;
+                                height: 32px;
+                                Text {
+                                    text: root.cal-title;
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                IconBtn {
+                                    width: 28px;
+                                    height: 28px;
+                                    clicked => { root.shift-month(-1); }
+                                    ChevronLeftIcon { size: 15px; }
+                                }
+                                IconBtn {
+                                    width: 28px;
+                                    height: 28px;
+                                    clicked => { root.shift-month(1); }
+                                    ChevronRightIcon { size: 15px; }
+                                }
+                            }
+                            HorizontalLayout {
+                                height: 18px;
+                                for w in ["D", "S", "T", "Q", "Q", "S", "S"]: Text {
+                                    text: w;
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            grid := Rectangle {
+                                height: Math.ceil(root.cal-cells.length / 7) * 32px;
+                                for d[i] in root.cal-cells: Rectangle {
+                                    property <length> col-w: grid.width / 7;
+                                    x: Math.mod(i, 7) * self.col-w + (self.col-w - self.width) / 2;
+                                    y: Math.floor(i / 7) * 32px;
+                                    width: 30px;
+                                    height: 30px;
+                                    border-radius: 15px;
+                                    background: d > 0 && d == root.today ? Theme.accent : transparent;
+                                    Text {
+                                        text: d > 0 ? "\{d}" : "";
+                                        color: d > 0 && d == root.today ? Theme.on-accent : Theme.text;
+                                        font-size: 13px;
+                                        font-weight: d > 0 && d == root.today ? 650 : 400;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -362,7 +362,10 @@ impl Controller {
       bar.on_status_clicked(move |x, y| c.status_clicked(&dev, x, y));
     }
     on!(on_status_wheel, |c, d| c.status_wheel(d));
-    on!(on_clock_clicked, |c| c.clock_clicked());
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_clock_clicked(move |x, y| c.clock_clicked(&dev, x, y));
+    }
     on!(on_gear_clicked, |c| {
       c.close_menu();
       eprintln!("[bar] settings clicked (phase 6)");
@@ -464,6 +467,7 @@ impl Controller {
 
   fn on_event(&self, ev: Event) {
     crate::quick_view::on_event(&ev);
+    crate::center_view::on_event(&ev);
     match ev {
       Event::WindowsChanged(ws) => {
         let changed = {
@@ -791,12 +795,24 @@ impl Controller {
   /// px from it, like the web), or the corner of the primary monitor when it has no bar.
   pub fn toggle_quick_hotkey(&self) {
     self.close_menu();
+    popups::toggle(PopupKind::Quick, self.hotkey_anchor(140.0), "");
+  }
+
+  /// Win+N (when Choc replaces the notification center): at the very end of the primary bar.
+  pub fn toggle_center_hotkey(&self) {
+    self.close_menu();
+    popups::toggle(PopupKind::Center, self.hotkey_anchor(0.0), "");
+  }
+
+  /// `off` logical px from the end of the primary monitor's bar, or the primary monitor's corner
+  /// when it has no bar.
+  fn hotkey_anchor(&self, off: f32) -> Anchor {
     let primary = appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device);
     let slot = primary.and_then(|d| self.bars.borrow().iter().find(|s| s.device == d).cloned());
     let anchor = slot.and_then(|slot| {
       let hwnd = slot.hwnd.get();
       let g = appbar::geom(HWND(hwnd as *mut _))?;
-      let off = (140.0 * slot.bar.window().scale_factor()).round() as i32;
+      let off = (off * slot.bar.window().scale_factor()).round() as i32;
       let (cx, cy) = ((g.bar.left + g.bar.right) / 2, (g.bar.top + g.bar.bottom) / 2);
       let point = if g.edge == settings::EDGE_LEFT || g.edge == settings::EDGE_RIGHT {
         (cx, (g.bar.bottom - off).max(g.bar.top))
@@ -805,7 +821,7 @@ impl Controller {
       };
       Some(Anchor::Bar { device: slot.device.clone(), hwnd, point })
     });
-    popups::toggle(PopupKind::Quick, anchor.unwrap_or(Anchor::Primary), "");
+    anchor.unwrap_or(Anchor::Primary)
   }
 
   /// The tray flyout is open on the monitor `device` (None: closed): that bar's button turns.
@@ -828,10 +844,13 @@ impl Controller {
     }
   }
 
-  fn clock_clicked(&self) {
+  /// The clock's center is `(x, y)` logical px in the bar window of `device`.
+  fn clock_clicked(&self, device: &str, x: f32, y: f32) {
     self.close_menu();
     if settings::replace_notifications() {
-      eprintln!("[bar] notification center clicked (phase 4)");
+      if let Some(anchor) = self.bar_anchor(device, x, y) {
+        popups::toggle(PopupKind::Center, anchor, "");
+      }
     } else {
       keyhook::win_combo(Some(VK_N));
     }

@@ -94,7 +94,10 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    clicked bar's monitor (uses the primary), browse rows not virtualized. The gear and
    "Configurações do Choc" only log until phase 6.
 4. **Tray flyout, quick settings (with the Wi-Fi and audio pages), notification center**
-   (cards, media, volume, calendar).
+   (cards, media, volume, calendar). **Done** (4a `popups.rs` + `tray_view.rs`, 4b
+   `quick_view.rs`, 4c `center_view.rs`). New popups register with `popups::register` (see
+   the doc comment in popups.rs). Not yet: page slide and dismiss animations, scrollbars,
+   tray tooltips, theme follow on settings change.
 5. **Menus.** Project, cast, clipboard, power menu (shared keyboard navigation).
 6. **Settings window, updater, single instance, quit.**
 7. **Gel material** in Rust, tuned against the web version's look.

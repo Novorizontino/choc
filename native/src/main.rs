@@ -10,6 +10,7 @@
 mod appbar;
 mod autohide;
 mod bar;
+mod center_view;
 mod clock;
 mod diag;
 mod dwm;
@@ -28,7 +29,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use choc_core::host::{self, Host};
-use choc_core::{audio, brightness, events, keyhook, media, network, power, radios, settings, taskbar, tray, windows_list};
+use choc_core::{
+  audio, brightness, events, keyhook, media, network, notifications, power, radios, settings, taskbar, tray, windows_list,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
@@ -100,7 +103,7 @@ pub(crate) fn toggle_popup(mode: &str) {
 }
 
 /// A hotkey from the core's keyboard hook (its worker thread): only posts to the UI thread.
-/// The launcher and quick settings toggle; the other popups come in later phases.
+/// The launcher, quick settings and the notification center toggle; the other popups come later.
 fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
   match action {
     keyhook::Action::Launcher(mode) => {
@@ -108,6 +111,9 @@ fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
     }
     keyhook::Action::Quick => {
       let _ = slint::invoke_from_event_loop(|| bar::with_ctl(|c| c.toggle_quick_hotkey()));
+    }
+    keyhook::Action::Center => {
+      let _ = slint::invoke_from_event_loop(|| bar::with_ctl(|c| c.toggle_center_hotkey()));
     }
     other => eprintln!("[hotkey] {other:?}: not implemented yet"),
   }
@@ -281,6 +287,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     },
   );
 
+  let center_win = CenterWindow::new()?;
+  center_view::install(&center_win);
+  popups::register(
+    &center_win,
+    popups::PopupKind::Center,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: center_view::prepare,
+      after_show: center_view::after_show,
+      hidden: center_view::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
   let _controller = bar::install(event_rx);
   {
     let s = settings::current();
@@ -291,8 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));
 
-  // Modules the bar and the popups use. The rest (notifications, clipboard) start with the
-  // popups that show them.
+  // Modules the bar and the popups use. The rest (clipboard) start with the popups that show them.
   audio::start();
   brightness::start();
   radios::start();
@@ -301,6 +320,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   taskbar::init();
   keyhook::start();
   media::start();
+  notifications::start();
   network::start();
   power::start();
   watch_quit();

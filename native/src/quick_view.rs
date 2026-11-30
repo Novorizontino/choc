@@ -150,7 +150,7 @@ pub fn error_text(e: &str) -> String {
 
 /// Coalesces writes: `send` keeps only the latest value and a worker thread delivers it, at most
 /// once per `gap` (the web's `useThrottled`, with a trailing write so the last value always lands).
-struct Throttle {
+pub(crate) struct Throttle {
   slot: Arc<Mutex<Slot>>,
   gap: Duration,
   write: fn(f32),
@@ -163,11 +163,11 @@ struct Slot {
 }
 
 impl Throttle {
-  fn new(gap: Duration, write: fn(f32)) -> Self {
+  pub(crate) fn new(gap: Duration, write: fn(f32)) -> Self {
     Throttle { slot: Arc::new(Mutex::new(Slot::default())), gap, write }
   }
 
-  fn send(&self, v: f32) {
+  pub(crate) fn send(&self, v: f32) {
     {
       let mut s = self.slot.lock().unwrap();
       s.pending = Some(v);

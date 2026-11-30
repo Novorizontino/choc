@@ -1,0 +1,15 @@
+// One line of the notification list. Rust flattens the groups: a head row per app, then its cards.
+export struct NRow {
+    // 0 app head, 1 card
+    kind: int,
+    // The notification id (cards).
+    id: int,
+    app: string,
+    // The decoded app icon (heads); the bell shows when there is none.
+    has-icon: bool,
+    icon: image,
+    title: string,
+    body: string,
+    // "há 5 min", formatted in Rust.
+    time: string,
+}

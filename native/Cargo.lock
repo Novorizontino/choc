@@ -565,6 +565,7 @@ dependencies = [
  "slint-build",
  "unicode-normalization",
  "windows",
+ "zune-jpeg",
 ]
 
 [[package]]

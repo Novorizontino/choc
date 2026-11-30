@@ -1,0 +1,48 @@
+// Icons of the notification center (paths from src/icons.tsx, 20px grid).
+import { Theme } from "../theme.slint";
+
+export component BellIcon inherits Rectangle {
+    in property <length> size: 18px;
+    in property <color> ink: Theme.text;
+    width: self.size;
+    height: self.size;
+    Path {
+        width: 100%; height: 100%; viewbox-width: 20; viewbox-height: 20;
+        commands: "M5 14.5V9a5 5 0 0 1 10 0v5.5l1.2 1.2H3.8zM8.5 17.2h3";
+        stroke: root.ink; stroke-width: 1.6 * root.size / 20;
+        stroke-line-cap: round; stroke-line-join: round;
+    }
+}
+
+// Filled transport glyphs (fill + the 1.6 stroke of the web's Svg wrapper).
+component FillIcon inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> ink: Theme.text;
+    in property <string> commands;
+    width: self.size;
+    height: self.size;
+    Path {
+        width: 100%; height: 100%; viewbox-width: 20; viewbox-height: 20;
+        commands: root.commands;
+        fill: root.ink;
+        stroke: root.ink; stroke-width: 1.6 * root.size / 20;
+        stroke-line-cap: round; stroke-line-join: round;
+    }
+}
+
+export component PrevIcon inherits FillIcon { commands: "M5 4.5v11M15 5v10l-7-5z"; }
+export component NextIcon inherits FillIcon { commands: "M15 4.5v11M5 5v10l7-5z"; }
+export component PlayIcon inherits FillIcon { commands: "M6.5 4.5v11l9-5.5z"; }
+
+export component PauseIcon inherits Rectangle {
+    in property <length> size: 16px;
+    in property <color> ink: Theme.text;
+    width: self.size;
+    height: self.size;
+    Path {
+        width: 100%; height: 100%; viewbox-width: 20; viewbox-height: 20;
+        commands: "M6.5 4.5v11M13.5 4.5v11";
+        stroke: root.ink; stroke-width: 2.6 * root.size / 20;
+        stroke-line-cap: round; stroke-line-join: round;
+    }
+}

@@ -112,6 +112,7 @@ pub enum PopupKind {
   Launcher,
   Tray,
   Quick,
+  Center,
 }
 
 /// Where a popup goes.
@@ -216,6 +217,7 @@ popup_window!(crate::LauncherWindow, |w| {
 });
 popup_window!(crate::TrayWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::QuickWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::CenterWindow, |w| (w.get_content_w(), w.get_content_h()));
 
 // --- Registry -----------------------------------------------------------------------------------------
 

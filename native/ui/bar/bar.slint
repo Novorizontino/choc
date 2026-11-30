@@ -174,7 +174,7 @@ export component Bar inherits Window {
     callback tray-clicked(length, length);
     callback status-clicked(length, length);
     callback status-wheel(float);
-    callback clock-clicked();
+    callback clock-clicked(length, length);
     callback gear-clicked();
     callback taskbar-toggle-clicked();
     callback sliver-clicked();
@@ -282,7 +282,7 @@ export component Bar inherits Window {
                 Clock {
                     time: root.time;
                     date: root.date;
-                    clicked => { root.clock-clicked(); }
+                    clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 GearButton { clicked => { root.gear-clicked(); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton {
@@ -368,7 +368,7 @@ export component Bar inherits Window {
                     hours: root.hours;
                     minutes: root.minutes;
                     date-short: root.date-short;
-                    clicked => { root.clock-clicked(); }
+                    clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 GearButton { clicked => { root.gear-clicked(); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton {
