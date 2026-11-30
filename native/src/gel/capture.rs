@@ -99,7 +99,19 @@ pub fn stop() {
   ENABLED.store(false, Ordering::SeqCst);
 }
 
+/// The capture thread, for `wake`.
+static THREAD: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+
+/// Cuts the loop's current sleep short (a window was just shown: its first frame should not wait
+/// for the next tick).
+pub fn wake() {
+  if let Some(t) = THREAD.lock().unwrap().as_ref() {
+    t.unpark();
+  }
+}
+
 fn run() {
+  *THREAD.lock().unwrap() = Some(std::thread::current());
   loop {
     capture_loop();
     RUNNING.store(false, Ordering::SeqCst);
@@ -239,7 +251,8 @@ fn capture_loop() {
         st.in_flight.store(false, Ordering::SeqCst);
       }
     }
-    std::thread::sleep(wake.saturating_duration_since(Instant::now()));
+    // `wake` (a popup was just shown) unparks early; a spurious wake-up only polls sooner.
+    std::thread::park_timeout(wake.saturating_duration_since(Instant::now()));
   }
 }
 

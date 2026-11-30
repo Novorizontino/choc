@@ -81,10 +81,13 @@ export component SettingsWindow inherits Window {
         width: root.width;
         height: root.height;
         source: root.gel-backdrop;
+        radius: Theme.radius-panel;
     }
 
     Rectangle {
         background: Theme.panel-tint;
+        border-radius: Theme.radius-panel;
+        clip: true;
 
         VerticalLayout {
             // Title bar (drag area + caption buttons)

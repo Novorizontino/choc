@@ -22,7 +22,8 @@ use crate::launcher::{
   file_action, file_candidate, letter_of, most_used, now_ms, rank_all, run, short_path, system_actions, system_items,
   web_url,
 };
-use crate::{LRow, LauncherWindow};
+use crate::menus::{Key, Nav, Out};
+use crate::{CtxItem, LRow, LauncherWindow};
 
 /// Height of the scrolling list (window 460 - search field 58 - footer 44).
 const LIST_H: f32 = 358.0;
@@ -41,6 +42,14 @@ const FILE_DEBOUNCE: Duration = Duration::from_millis(200);
 const ICON_CACHE_CAP: usize = 400;
 /// Logical size of the biggest icon (tiles).
 const ICON_LOGICAL: f32 = 34.0;
+
+/// The footer's power menu, top to bottom: (index in `POWER_ACTIONS`, glyph).
+const POWER_MENU: [(usize, &str); 5] = [(3, "lock"), (4, "user"), (2, "clock"), (1, "update"), (0, "power")];
+
+/// The power menu's entries (label, glyph), in `POWER_MENU` order.
+fn power_menu_items() -> Vec<(&'static str, &'static str)> {
+  POWER_MENU.iter().map(|&(i, glyph)| (POWER_ACTIONS[i].label, glyph)).collect()
+}
 
 /// What a selectable row does and how it looks.
 #[derive(Clone)]
@@ -95,6 +104,9 @@ struct State {
   query: String,
   sel: usize,
   power_open: bool,
+  /// Keyboard selection of the power menu; `power_active`: a row is highlighted.
+  power_nav: Nav,
+  power_active: bool,
   apps: Vec<LaunchItem>,
   pinned: Vec<PinnedApp>,
   files: Vec<FileItem>,
@@ -370,6 +382,7 @@ impl View {
       st.files.clear();
       st.sel = 0;
       st.power_open = false;
+      st.power_active = false;
       st.history = History::load();
       let base = st.base_len;
       st.pool.truncate(base);
@@ -379,6 +392,7 @@ impl View {
     self.file_timer.stop();
     win.set_query("".into());
     win.set_power_open(false);
+    win.set_power_sel(-1);
     win.set_placeholder(
       if mode == "search" { "Pesquisar apps, arquivos e web" } else { "Digite para pesquisar ou escolha um app" }.into(),
     );
@@ -553,6 +567,7 @@ impl View {
   }
 
   fn query_changed(&self, text: &str) {
+    self.set_power(false);
     let q = text.trim().to_string();
     {
       let mut st = self.st.borrow_mut();
@@ -581,6 +596,10 @@ impl View {
 
   /// Key codes: 1 up, 2 down, 3 left, 4 right, 5 enter, 6 escape. True when handled.
   fn key(&self, code: i32, ctrl: bool) -> bool {
+    if self.st.borrow().power_open {
+      self.power_key(code);
+      return true;
+    }
     let (n, cur, tiles) = {
       let st = self.st.borrow();
       (st.entries.len(), st.sel, st.tile_count)
@@ -618,10 +637,7 @@ impl View {
       (st.power_open, !st.query.is_empty())
     };
     if power {
-      self.st.borrow_mut().power_open = false;
-      if let Some(win) = self.win() {
-        win.set_power_open(false);
-      }
+      self.set_power(false);
     } else if query {
       {
         let mut st = self.st.borrow_mut();
@@ -661,15 +677,71 @@ impl View {
     crate::popups::hide_all(false);
   }
 
-  fn toggle_power(&self) {
-    let open = {
+  /// Opens or closes the power menu (nothing highlighted until a key or the pointer picks a row).
+  fn set_power(&self, open: bool) {
+    {
       let mut st = self.st.borrow_mut();
-      st.power_open = !st.power_open;
-      st.power_open
-    };
+      if st.power_open == open {
+        return;
+      }
+      st.power_open = open;
+      st.power_active = false;
+      st.power_nav.set_count(POWER_MENU.len());
+      st.power_nav.set_sel(0);
+    }
     if let Some(win) = self.win() {
+      win.set_power_sel(-1);
       win.set_power_open(open);
     }
+  }
+
+  fn push_power_sel(&self) {
+    let sel = {
+      let st = self.st.borrow();
+      if st.power_active { st.power_nav.sel() as i32 } else { -1 }
+    };
+    if let Some(win) = self.win() {
+      win.set_power_sel(sel);
+    }
+  }
+
+  /// Launcher key codes (1 up, 2 down, 5 enter, 6 escape) while the power menu is open.
+  fn power_key(&self, code: i32) {
+    let key = match code {
+      1 => Key::Up,
+      2 => Key::Down,
+      5 => Key::Enter,
+      6 => Key::Escape,
+      _ => return,
+    };
+    let out = {
+      let mut st = self.st.borrow_mut();
+      let st = &mut *st;
+      crate::context_menu::press(&mut st.power_nav, &mut st.power_active, key)
+    };
+    match out {
+      Out::Moved(_) => self.push_power_sel(),
+      Out::Activate(i) => self.power_chosen(i),
+      Out::Close => self.set_power(false),
+      Out::None | Out::Delete(_) => {}
+    }
+  }
+
+  fn power_hovered(&self, i: usize) {
+    {
+      let mut st = self.st.borrow_mut();
+      st.power_nav.set_sel(i);
+      st.power_active = true;
+    }
+    self.push_power_sel();
+  }
+
+  /// Runs the power menu's entry `i` (POWER_MENU order) and hides the launcher.
+  fn power_chosen(&self, i: usize) {
+    let Some(&(idx, _)) = POWER_MENU.get(i) else { return };
+    self.set_power(false);
+    run_async(Action::Act(POWER_ACTIONS[idx].id), None);
+    crate::popups::hide_all(false);
   }
 }
 
@@ -715,6 +787,8 @@ pub fn install(win: &LauncherWindow) {
       query: String::new(),
       sel: 0,
       power_open: false,
+      power_nav: Nav::new(1),
+      power_active: false,
       apps: Vec::new(),
       pinned: Vec::new(),
       files: Vec::new(),
@@ -750,14 +824,25 @@ pub fn install(win: &LauncherWindow) {
   win.on_activated(|i, ctrl| {
     with_view(|v| v.activate(i.max(0) as usize, ctrl));
   });
+  let power_items: Vec<CtxItem> = power_menu_items()
+    .into_iter()
+    .map(|(label, glyph)| CtxItem { label: label.into(), glyph: glyph.into(), sep: false, danger: false })
+    .collect();
+  win.set_power_items(ModelRc::new(VecModel::from(power_items)));
   win.on_power_clicked(|| {
-    with_view(|v| v.toggle_power());
+    with_view(|v| {
+      let open = v.st.borrow().power_open;
+      v.set_power(!open);
+    });
+  });
+  win.on_power_dismiss(|| {
+    with_view(|v| v.set_power(false));
+  });
+  win.on_power_hovered(|i| {
+    with_view(|v| v.power_hovered(i.max(0) as usize));
   });
   win.on_power_chosen(|i| {
-    if let Some(a) = POWER_ACTIONS.get(i.max(0) as usize) {
-      run_async(Action::Act(a.id), None);
-      crate::popups::hide_all(false);
-    }
+    with_view(|v| v.power_chosen(i.max(0) as usize));
   });
   win.on_settings_clicked(|| {
     run_async(Action::Act(ActionId::Settings), None);
@@ -797,4 +882,17 @@ pub fn after_show() {
 /// The launcher was hidden: late file results are dropped.
 pub fn hidden() {
   with_view(|v| v.hidden());
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn power_menu_lists_the_five_actions_in_menu_order() {
+    let labels: Vec<&str> = power_menu_items().into_iter().map(|(l, _)| l).collect();
+    assert_eq!(labels, ["Bloquear", "Sair da conta", "Suspender", "Reiniciar", "Desligar"]);
+    let ids: Vec<ActionId> = POWER_MENU.iter().map(|&(i, _)| POWER_ACTIONS[i].id).collect();
+    assert_eq!(ids, [ActionId::Lock, ActionId::Signout, ActionId::Sleep, ActionId::Restart, ActionId::Shutdown]);
+  }
 }

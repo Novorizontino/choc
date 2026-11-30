@@ -30,7 +30,10 @@ use crate::{AppItem, Bar, Theme, appbar, clock, dwm, status, theme};
 
 const ICON_CACHE_CAP: usize = 160;
 const ICON_RETRY: Duration = Duration::from_secs(15);
-const MENU_IDLE: Duration = Duration::from_secs(8);
+/// Ids of the app context menu's entries.
+const MENU_PIN: &str = "pin";
+const MENU_NEW_WINDOW: &str = "new-window";
+const MENU_CLOSE: &str = "close";
 const WHEEL_MIN_GAP: Duration = Duration::from_millis(40);
 
 struct State {
@@ -41,13 +44,12 @@ struct State {
   pinned_seen: bool,
   groups: Vec<AppGroup>,
   cycle: HashMap<String, usize>,
+  /// Group key of the open app context menu.
   menu_key: Option<String>,
-  /// Device of the bar the action strip is open on.
+  /// Device of the bar the app context menu was opened from.
   menu_bar: Option<String>,
   pinned_count: i32,
   taskbar_hidden: bool,
-  /// Foreground window when the action strip opened (a change closes it).
-  menu_fg: isize,
   volume: Option<VolumeInfo>,
   battery: Option<BatteryStatus>,
   net: Option<NetworkStatus>,
@@ -74,7 +76,6 @@ pub struct Controller {
   failed: RefCell<HashMap<String, Instant>>,
   icon_px: Cell<u32>,
   icon_tx: Sender<(String, u32)>,
-  menu_timer: Timer,
   clock_timer: Timer,
 }
 
@@ -121,7 +122,6 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       menu_bar: None,
       pinned_count: 0,
       taskbar_hidden: false,
-      menu_fg: 0,
       volume: None,
       battery: None,
       net: None,
@@ -133,7 +133,6 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     failed: RefCell::new(HashMap::new()),
     icon_px: Cell::new(icon_pixels(settings::bar_height(), 1.0)),
     icon_tx,
-    menu_timer: Timer::default(),
     clock_timer: Timer::default(),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
@@ -323,7 +322,6 @@ impl Controller {
       self.pending.borrow_mut().clear();
       self.failed.borrow_mut().clear();
       self.refresh_apps();
-      self.refresh_menu();
     }
   }
 
@@ -335,7 +333,6 @@ impl Controller {
     };
     bar.set_pinned_count(pc);
     bar.set_taskbar_hidden(hidden);
-    self.refresh_menu();
     self.refresh_status();
   }
 
@@ -363,16 +360,12 @@ impl Controller {
     on!(on_app_middle, |c, i| c.app_middle(i));
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_app_menu(move |i| c.open_menu(i, &dev));
+      bar.on_app_menu(move |i, x, y| c.open_menu(i, &dev, x, y));
     }
     on!(on_reorder, |c, from, to| c.reorder(from, to));
     bar.on_drag_target(|from, dx, slot, count| {
       groups::drag_target(from.max(0) as usize, dx, slot, count.max(0) as usize) as i32
     });
-    on!(on_menu_pin, |c| c.menu_pin());
-    on!(on_menu_new_window, |c| c.menu_new_window());
-    on!(on_menu_close_windows, |c| c.menu_close_windows());
-    on!(on_menu_cancel, |c| c.close_menu());
     {
       let (c, dev) = (self.clone(), dev.clone());
       bar.on_tray_clicked(move |x, y| c.tray_clicked(&dev, x, y));
@@ -499,7 +492,6 @@ impl Controller {
           changed
         };
         if changed {
-          self.close_menu_if_foreground_changed();
           self.refresh_apps();
         }
       }
@@ -561,7 +553,6 @@ impl Controller {
         let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, px, px);
         self.icons.borrow_mut().insert(key, Image::from_rgba8(buf));
         self.refresh_apps();
-        self.refresh_menu();
       }
       _ => {
         self.failed.borrow_mut().insert(key, Instant::now());
@@ -610,15 +601,13 @@ impl Controller {
       st.pinned_count = pinned_count as i32;
     }
     self.each(|bar| bar.set_pinned_count(pinned_count as i32));
-    // The group of an open action strip may be gone (window closed, unpinned).
+    // The group of an open context menu may be gone (window closed, unpinned).
     let menu_gone = {
       let st = self.st.borrow();
       st.menu_key.as_ref().is_some_and(|k| !st.groups.iter().any(|g| &g.key == k))
     };
     if menu_gone {
       self.close_menu();
-    } else {
-      self.refresh_menu();
     }
   }
 
@@ -667,45 +656,37 @@ impl Controller {
     });
   }
 
-  // --- action strip -----------------------------------------------------------------------------------
+  // --- app context menu ---------------------------------------------------------------------------
 
-  fn open_menu(&self, i: i32, device: &str) {
+  /// Right-click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
+  /// that bar's window: the context menu (crate::context_menu) opens next to the button.
+  fn open_menu(&self, i: i32, device: &str, x: f32, y: f32) {
     let Some(g) = self.group(i) else { return };
-    // Opening on another bar closes the strip of the first one.
-    self.each(|bar| bar.set_menu_open(false));
-    let fg = {
+    let Some(anchor) = self.bar_anchor(device, x, y) else { return };
+    {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(g.key.clone());
       st.menu_bar = Some(device.to_string());
-      st.windows.iter().find(|w| w.is_active).map_or(0, |w| w.hwnd)
-    };
-    self.st.borrow_mut().menu_fg = fg;
-    self.refresh_menu();
-    let slot = self.bars.borrow().iter().find(|s| s.device == device).cloned();
-    if let Some(slot) = slot {
-      // Settle the closed state first so the enter animation plays (see Bar.menu-opacity).
-      let _ = slot.bar.get_menu_opacity();
-      slot.bar.set_menu_open(true);
     }
-    self.menu_timer.start(TimerMode::SingleShot, MENU_IDLE, || with_ctl(|c| c.close_menu()));
-  }
-
-  fn refresh_menu(&self) {
-    let g = {
-      let st = self.st.borrow();
-      st.menu_key.as_ref().and_then(|k| st.groups.iter().find(|g| &g.key == k).cloned())
+    let mut items = vec![
+      crate::context_menu::Item::new(MENU_PIN, if g.pinned.is_some() { "Desafixar" } else { "Fixar" }, "pin"),
+      crate::context_menu::Item::new(MENU_NEW_WINDOW, "Nova janela", "plus"),
+    ];
+    if !g.windows.is_empty() {
+      let label = if g.windows.len() > 1 { "Fechar todas" } else { "Fechar janela" };
+      items.push(crate::context_menu::Item { sep: true, danger: true, ..crate::context_menu::Item::new(MENU_CLOSE, label, "close") });
+    }
+    let key = g.key.clone();
+    let menu = crate::context_menu::Menu {
+      heading: g.name.clone(),
+      icon: self.icon(&g.icon_key),
+      items,
+      on_choose: Box::new(move |id| with_ctl(|c| c.menu_chosen(&key, id))),
     };
-    let Some(g) = g else { return };
-    let icon = self.icon(&g.icon_key);
-    self.each(|bar| {
-      bar.set_menu_name(g.name.as_str().into());
-      bar.set_menu_has_icon(icon.is_some());
-      bar.set_menu_icon(icon.clone().unwrap_or_default());
-      bar.set_menu_pinned(g.pinned.is_some());
-      bar.set_menu_windows(g.windows.len() as i32);
-    });
+    crate::context_menu::show(menu, anchor);
   }
 
+  /// Hides the app context menu (another bar action, its group is gone, its bar removed).
   fn close_menu(&self) {
     let was_open = {
       let mut st = self.st.borrow_mut();
@@ -713,31 +694,20 @@ impl Controller {
       st.menu_key.take().is_some()
     };
     if was_open {
-      self.menu_timer.stop();
-      self.each(|bar| bar.set_menu_open(false));
+      crate::context_menu::hide();
     }
   }
 
-  /// The action strip closes when another app comes to the foreground (not on title changes).
-  fn close_menu_if_foreground_changed(&self) {
-    let changed = {
-      let st = self.st.borrow();
-      let now = st.windows.iter().find(|w| w.is_active).map_or(0, |w| w.hwnd);
-      st.menu_key.is_some() && now != st.menu_fg
-    };
-    if changed {
-      self.close_menu();
+  /// An entry of the app context menu of the group `key` was chosen (the menu is already hidden).
+  fn menu_chosen(&self, key: &str, id: &str) {
+    {
+      let mut st = self.st.borrow_mut();
+      st.menu_bar = None;
+      st.menu_key = None;
     }
-  }
-
-  fn menu_group(&self) -> Option<AppGroup> {
-    let st = self.st.borrow();
-    st.menu_key.as_ref().and_then(|k| st.groups.iter().find(|g| &g.key == k).cloned())
-  }
-
-  fn menu_pin(&self) {
-    if let Some(g) = self.menu_group() {
-      match (&g.pinned, g.windows.first()) {
+    let Some(g) = self.st.borrow().groups.iter().find(|g| g.key == key).cloned() else { return };
+    match id {
+      MENU_PIN => match (&g.pinned, g.windows.first()) {
         (Some(p), _) => {
           let id = p.id.clone();
           spawn("unpin", move || {
@@ -753,25 +723,19 @@ impl Controller {
           });
         }
         (None, None) => {}
+      },
+      MENU_NEW_WINDOW => {
+        if let Some(target) = groups::launch_target(&g) {
+          launch(target);
+        }
       }
-    }
-    self.close_menu();
-  }
-
-  fn menu_new_window(&self) {
-    if let Some(target) = self.menu_group().as_ref().and_then(groups::launch_target) {
-      launch(target);
-    }
-    self.close_menu();
-  }
-
-  fn menu_close_windows(&self) {
-    if let Some(g) = self.menu_group() {
-      for w in &g.windows {
-        windows_list::close_window(w.hwnd);
+      MENU_CLOSE => {
+        for w in &g.windows {
+          windows_list::close_window(w.hwnd);
+        }
       }
+      _ => {}
     }
-    self.close_menu();
   }
 
   // --- start / search / status / clock -----------------------------------------------------------------

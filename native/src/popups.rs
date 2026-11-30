@@ -117,6 +117,7 @@ pub enum PopupKind {
   Cast,
   Clipboard,
   PowerMenu,
+  ContextMenu,
 }
 
 /// Where a popup goes.
@@ -231,6 +232,7 @@ popup_window!(crate::ProjectWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::CastWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::ClipboardWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::PowerWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::ContextMenuWindow, |w| (w.get_content_w(), w.get_content_h()));
 
 // --- Registry -----------------------------------------------------------------------------------------
 
@@ -290,19 +292,66 @@ pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: Popup
 }
 
 /// Creates every popup window now (off screen) and hides it, so showing it later is only a
-/// visibility change. Rounded corners and the backdrop are set here. Needs the event loop.
-pub fn init_windows(material: &str, dark: bool) {
+/// visibility change. Needs the event loop.
+///
+/// The winit backend creates the OS window a few turns of the event loop after `show`, so the
+/// handle is not there yet when `show` returns: `attach_pending` polls for it and only then
+/// applies the rounded corners, the backdrop and the tool-window style, and hands the window to
+/// the gel capture. (Reading the handle right after `show` used to fail silently: no popup had
+/// rounded corners, a system backdrop or gel.)
+pub fn init_windows() {
   for p in all() {
     if let Err(e) = p.win.window().show() {
       eprintln!("[popup] create {:?} failed: {e}", p.kind);
     }
-    if let Some(h) = crate::hwnd_of(p.win.window()) {
-      p.hwnd.set(h.0 as isize);
-      dwm::backdrop(h, true, material, dark);
-      appbar::make_tool_window(h, false);
-    }
     let _ = p.win.window().hide();
   }
+  attach_pending(0);
+}
+
+/// Attaches every popup whose OS window exists by now; retries every 16 ms (up to ~3 s) while
+/// some are missing.
+fn attach_pending(tries: u32) {
+  let mut attached = false;
+  let mut missing = false;
+  for p in all() {
+    match attach(&p) {
+      Attach::New => attached = true,
+      Attach::Missing => missing = true,
+      Attach::Already => {}
+    }
+  }
+  if attached {
+    crate::gel::update_targets();
+  }
+  if missing {
+    if tries < 200 {
+      Timer::single_shot(Duration::from_millis(16), move || attach_pending(tries + 1));
+    } else {
+      eprintln!("[popup] some popup windows were never created");
+    }
+  }
+}
+
+enum Attach {
+  Already,
+  New,
+  Missing,
+}
+
+/// Records the popup's window handle once the OS window exists and sets it up: material,
+/// rounded corners, tool window. The caller tells the gel capture (`gel::update_targets`).
+fn attach(p: &Popup) -> Attach {
+  if p.hwnd.get() != 0 {
+    return Attach::Already;
+  }
+  let Some(h) = crate::hwnd_of(p.win.window()) else { return Attach::Missing };
+  p.hwnd.set(h.0 as isize);
+  let s = choc_core::settings::current();
+  let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
+  dwm::backdrop(h, true, &s.material, dark);
+  appbar::make_tool_window(h, false);
+  Attach::New
 }
 
 /// Re-applies the system material (and the dark / light frame) to every popup window.
@@ -421,15 +470,32 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   *p.anchor.borrow_mut() = Some(anchor);
   p.win.window().set_position(PhysicalPosition::new(x, y));
   p.open.set(true);
+  // Normally attached at startup; a late window is set up now (corners, material, gel target).
+  if let Attach::New = attach(&p) {
+    crate::gel::update_targets();
+  }
   // A hidden window's capture affinity is only changed right before it shows (gel/mod.rs).
   crate::gel::sync_affinity(HWND(p.hwnd.get() as *mut _));
   if let Err(e) = p.win.window().show() {
     eprintln!("[popup] show {kind:?} failed: {e}");
   }
+  // Ask the capture thread for this window's first frame now instead of at its next tick.
+  crate::gel::wake();
   dwm::force_foreground(HWND(p.hwnd.get() as *mut _));
   p.win.settle();
   p.win.set_open(true);
   (p.hooks.after_show)();
+}
+
+/// Opens `kind` even if it just hid on focus loss (a context menu: the right-click on another
+/// button that took the focus from the open menu asks for a new one). Call it closed.
+pub fn open_fresh(kind: PopupKind, anchor: Anchor, arg: &str) {
+  MGR.with(|m| {
+    if m.blur_hidden.get().is_some_and(|(k, _)| k == kind) {
+      m.blur_hidden.set(None);
+    }
+  });
+  open(kind, anchor, arg);
 }
 
 /// Opens `kind`, or hides it when it is open on the same monitor (it moves when the request

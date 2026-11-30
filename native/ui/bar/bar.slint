@@ -2,9 +2,8 @@ import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
-import { StartIcon, SearchIcon, TaskViewIcon, ChevronUpIcon, GearIcon, TaskbarIcon } from "../widgets/icons.slint";
+import { StartIcon, SearchIcon, TaskViewIcon, GearIcon, TaskbarIcon } from "../widgets/icons.slint";
 import { AppStrip } from "app-strip.slint";
-import { ActionStrip } from "action-strip.slint";
 import { StatusGroup } from "status-group.slint";
 import { Clock } from "clock.slint";
 
@@ -26,17 +25,38 @@ component TaskViewButton inherits GlassButton {
 }
 
 // The chevron points towards where the flyout opens (down on a top bar) and turns half a
-// revolution while it is open.
+// revolution while it is open, both ways, 200 ms ease-out. The software renderer does not draw
+// `transform-rotation` at in-between angles (it snapped), so the chevron's three points
+// (ChevronUpIcon's "M5 12.5l5-5 5 5" on a 20 px grid) are rotated about the centre here.
 component TrayButton inherits GlassButton {
     in property <int> edge: 1;
     in property <bool> open;
     property <angle> base: edge == 0 ? 90deg : edge == 2 ? 270deg : edge == 3 ? 0deg : 180deg;
+    property <angle> turn: root.open ? 180deg : 0deg;
+    animate turn { duration: Theme.dur-2; easing: ease-out; }
+    property <angle> rot: root.base + root.turn;
+    property <float> c: Math.cos(root.rot);
+    property <float> s: Math.sin(root.rot);
     width: Theme.btn;
-    ChevronUpIcon {
+    Rectangle {
+        width: Theme.ico;
+        height: Theme.ico;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        transform-rotation: root.base + (root.open ? 180deg : 0deg);
-        animate transform-rotation { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 20;
+            viewbox-height: 20;
+            stroke: Theme.text;
+            stroke-width: 1.6 * Theme.ico / 20;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            // (dx, dy) from the centre: (-5, 2.5), (0, -2.5), (5, 2.5).
+            MoveTo { x: 10 - 5 * root.c - 2.5 * root.s; y: 10 - 5 * root.s + 2.5 * root.c; }
+            LineTo { x: 10 + 2.5 * root.s; y: 10 - 2.5 * root.c; }
+            LineTo { x: 10 + 5 * root.c - 2.5 * root.s; y: 10 + 5 * root.s + 2.5 * root.c; }
+        }
     }
 }
 
@@ -118,13 +138,6 @@ export component Bar inherits Window {
     // Apps.
     in property <[AppItem]> apps;
     in property <int> pinned-count;
-    // Action strip.
-    in property <bool> menu-open;
-    in property <string> menu-name;
-    in property <image> menu-icon;
-    in property <bool> menu-has-icon;
-    in property <bool> menu-pinned;
-    in property <int> menu-windows;
 
     // Status / clock / toggles.
     in property <string> net-kind: "none";
@@ -148,12 +161,6 @@ export component Bar inherits Window {
     // Animated 0..1 values. They are read from Rust (out properties below) before the state
     // that drives them changes: Slint bindings are lazy, so an unevaluated closed state would
     // make the enter animation start from the open values (see docs/native-rewrite.md).
-    property <float> menu-t: root.menu-open ? 1 : 0;
-    animate menu-t {
-        duration: root.menu-open ? Theme.dur-3 : 0ms;
-        easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
-    }
-    out property <float> menu-opacity: root.menu-t;
     property <float> slide: root.hidden ? 1 : 0;
     animate slide {
         duration: root.hidden ? 280ms : 240ms;
@@ -166,13 +173,10 @@ export component Bar inherits Window {
     callback task-view-clicked();
     callback app-clicked(int);
     callback app-middle(int);
-    callback app-menu(int);
+    // An app button's right-click: its index and centre (logical px in the bar window).
+    callback app-menu(int, length, length);
     callback reorder(int, int);
     callback drag-target(int, length, length, int) -> int;
-    callback menu-pin();
-    callback menu-new-window();
-    callback menu-close-windows();
-    callback menu-cancel();
     // The button's center, logical px in the bar window.
     callback tray-clicked(length, length);
     callback status-clicked(length, length);
@@ -216,16 +220,6 @@ export component Bar inherits Window {
             }
         }
 
-        // A click on empty bar space dismisses the action strip.
-        TouchArea {
-            enabled: root.menu-open;
-            pointer-event(e) => {
-                if (e.kind == PointerEventKind.down) {
-                    root.menu-cancel();
-                }
-            }
-        }
-
         if !root.vertical: HorizontalLayout {
             padding-left: Theme.pad;
             spacing: 3px;
@@ -244,30 +238,15 @@ export component Bar inherits Window {
                 cross-axis-self-alignment: stretch;
                 clip: true;
                 AppStrip {
-                    visible: !root.menu-open;
                     apps: root.apps;
                     pinned-count: root.pinned-count;
                     align-left: root.align-left;
                     edge: root.edge;
                     app-clicked(i) => { root.app-clicked(i); }
                     app-middle(i) => { root.app-middle(i); }
-                    app-menu(i) => { root.app-menu(i); }
+                    app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
                     drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
-                }
-                ActionStrip {
-                    visible: root.menu-open || root.menu-t > 0.001;
-                    opacity: root.menu-t;
-                    y: (root.menu-t - 1) * 6px;
-                    name: root.menu-name;
-                    icon: root.menu-icon;
-                    has-icon: root.menu-has-icon;
-                    pinned: root.menu-pinned;
-                    windows: root.menu-windows;
-                    pin => { root.menu-pin(); }
-                    new-window => { root.menu-new-window(); }
-                    close-windows => { root.menu-close-windows(); }
-                    cancel => { root.menu-cancel(); }
                 }
             }
 
@@ -325,7 +304,6 @@ export component Bar inherits Window {
                 cross-axis-self-alignment: stretch;
                 clip: true;
                 AppStrip {
-                    visible: !root.menu-open;
                     apps: root.apps;
                     pinned-count: root.pinned-count;
                     align-left: root.align-left;
@@ -333,24 +311,9 @@ export component Bar inherits Window {
                     edge: root.edge;
                     app-clicked(i) => { root.app-clicked(i); }
                     app-middle(i) => { root.app-middle(i); }
-                    app-menu(i) => { root.app-menu(i); }
+                    app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
                     drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
-                }
-                ActionStrip {
-                    visible: root.menu-open || root.menu-t > 0.001;
-                    opacity: root.menu-t;
-                    x: (root.menu-t - 1) * 6px;
-                    vertical: true;
-                    name: root.menu-name;
-                    icon: root.menu-icon;
-                    has-icon: root.menu-has-icon;
-                    pinned: root.menu-pinned;
-                    windows: root.menu-windows;
-                    pin => { root.menu-pin(); }
-                    new-window => { root.menu-new-window(); }
-                    close-windows => { root.menu-close-windows(); }
-                    cancel => { root.menu-cancel(); }
                 }
             }
 

@@ -1,0 +1,95 @@
+import { GelLayer } from "../widgets/gel.slint";
+import { Theme } from "../theme.slint";
+import { MenuKeys, MenuPanel } from "parts.slint";
+import { CtxItem, CtxList } from "../widgets/context-menu.slint";
+
+export { CtxItem }
+
+// The generic context menu popup (src/context_menu.rs): opened next to a bar button (an app's
+// right-click menu today), with an optional title row (icon + name) above the entries. The size
+// is computed in Rust from the entries (context_menu::menu_height).
+export component ContextMenuWindow inherits Window {
+    title: "Choc context menu";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 220px;
+    in property <length> content-h: 120px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    in property <bool> open: false;
+    out property <float> content-opacity: panel.opacity;
+
+    in property <string> heading;
+    in property <image> heading-icon;
+    in property <bool> heading-has-icon;
+    in property <[CtxItem]> items;
+    in property <int> sel: -1;
+    callback key(int);
+    callback hovered(int);
+    callback chosen(int);
+
+    public function focus-panel() {
+        fs.focus();
+    }
+
+    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    in property <image> gel-backdrop;
+    GelLayer {
+        width: root.width;
+        height: root.height;
+        source: root.gel-backdrop;
+        radius: Theme.radius-panel;
+    }
+
+    fs := MenuKeys {
+        key(c) => { root.key(c); }
+
+        panel := MenuPanel {
+            open: root.open;
+            VerticalLayout {
+                padding: 5px;
+                spacing: 0;
+                if root.heading != "": Rectangle {
+                    height: 36px;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 12px;
+                        padding-bottom: 4px;
+                        spacing: 9px;
+                        if root.heading-has-icon: Image {
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                            source: root.heading-icon;
+                        }
+                        Text {
+                            text: root.heading;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Rectangle {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+                CtxList {
+                    items: root.items;
+                    sel: root.sel;
+                    hovered(i) => { root.hovered(i); }
+                    chosen(i) => { root.chosen(i); }
+                }
+            }
+        }
+    }
+}

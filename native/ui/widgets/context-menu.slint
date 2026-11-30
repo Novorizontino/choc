@@ -1,0 +1,129 @@
+import { Theme } from "../theme.slint";
+import { Glyph } from "../launcher/glyph.slint";
+import { PinIcon, PlusIcon, CloseIcon } from "icons.slint";
+
+// A small context menu (generic): a list of entries with an optional icon, separators and a
+// danger style. Sizes are mirrored in src/context_menu.rs (ROW_H, SEP_H, PAD, TITLE_H): keep
+// them in step. The keyboard and the actions live in Rust (src/context_menu.rs, menus::Nav).
+
+// One entry. `glyph`: a Glyph id (ui/launcher/glyph.slint) or "pin", "plus", "close"; empty for
+// no icon. `sep`: a separator line above.
+export struct CtxItem {
+    label: string,
+    glyph: string,
+    sep: bool,
+    danger: bool,
+}
+
+component CtxRow inherits Rectangle {
+    in property <CtxItem> item;
+    in property <bool> selected;
+    callback hovered();
+    callback clicked();
+    property <bool> red: root.item.danger && root.selected;
+    property <color> ink: root.red ? #fcfcfc : Theme.text;
+    height: 32px;
+    border-radius: 6px;
+    background: root.red ? #c42b1c : root.selected ? Theme.hover : transparent;
+    animate background { duration: Theme.dur-1; easing: ease-out; }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        moved => { root.hovered(); }
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+        if root.item.glyph != "": Rectangle {
+            width: 16px;
+            if root.item.glyph == "pin": PinIcon { size: 16px; ink: root.ink; y: (parent.height - self.height) / 2; }
+            if root.item.glyph == "plus": PlusIcon { size: 16px; ink: root.ink; y: (parent.height - self.height) / 2; }
+            if root.item.glyph == "close": CloseIcon { size: 16px; ink: root.ink; y: (parent.height - self.height) / 2; }
+            if root.item.glyph != "pin" && root.item.glyph != "plus" && root.item.glyph != "close": Glyph {
+                id: root.item.glyph;
+                size: 16px;
+                ink: root.ink;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: root.ink;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+// The entries, `sel` highlighted (keyboard or hover).
+export component CtxList inherits VerticalLayout {
+    in property <[CtxItem]> items;
+    in property <int> sel: -1;
+    callback hovered(int);
+    callback chosen(int);
+    spacing: 0;
+    for it[i] in root.items: VerticalLayout {
+        spacing: 0;
+        if it.sep: Rectangle {
+            height: 9px;
+            Rectangle {
+                x: 8px;
+                width: parent.width - 16px;
+                y: 4px;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+        CtxRow {
+            item: it;
+            selected: root.sel == i;
+            hovered => { root.hovered(i); }
+            clicked => { root.chosen(i); }
+        }
+    }
+}
+
+// A context menu drawn inside another window (the launcher's power menu): a near-opaque sheet
+// with a hairline and a shadow. Create it with `if` so each show plays the enter (fade in, scale
+// .96 -> 1 and a 6 px slide, 150 ms ease-out): `t` starts at 0 as a plain property and `init`
+// sets it to 1, so the animation does not depend on an evaluated closed state. `origin-bottom`:
+// the sheet grows from its bottom edge (it opens upwards).
+export component CtxSheet inherits Rectangle {
+    in property <[CtxItem]> items;
+    in property <int> sel: -1;
+    in property <bool> origin-bottom: true;
+    callback hovered(int);
+    callback chosen(int);
+    property <float> t: 0;
+    animate t { duration: 150ms; easing: ease-out; }
+    init => { root.t = 1; }
+    height: lay.preferred-height;
+
+    body := Rectangle {
+        y: (1 - root.t) * (root.origin-bottom ? 6px : -6px);
+        opacity: root.t;
+        transform-scale-x: (0.96 + 0.04 * root.t) * 100%;
+        transform-scale-y: (0.96 + 0.04 * root.t) * 100%;
+        transform-origin: { x: self.width / 2, y: root.origin-bottom ? self.height : 0px };
+        border-radius: Theme.radius-panel;
+        background: Theme.panel-tint.with-alpha(0.97);
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 18px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000059;
+        lay := VerticalLayout {
+            padding: 5px;
+            CtxList {
+                items: root.items;
+                sel: root.sel;
+                hovered(i) => { root.hovered(i); }
+                chosen(i) => { root.chosen(i); }
+            }
+        }
+    }
+}

@@ -427,7 +427,11 @@ impl View {
     let s = settings::current();
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
     dwm::backdrop_window(h, &s.material, dark);
+    // On the first open the OS window can exist before it is visible, and backdrop_window only
+    // touches the affinity of visible windows: without this the capture saw the window itself.
+    crate::gel::sync_affinity(h);
     crate::gel::update_targets();
+    crate::gel::wake();
     window.with_winit_window(|w| {
       if w.is_minimized() == Some(true) {
         w.set_minimized(false);

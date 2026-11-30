@@ -72,7 +72,7 @@ const fn act(id: ActionId, label: &'static str, keywords: &'static [&'static str
   SystemAction { id, label, keywords }
 }
 
-/// Shutdown, restart, sleep, lock, sign out (the footer's power row shows the first four).
+/// Shutdown, restart, sleep, lock, sign out (the launcher footer's power menu shows all five).
 pub static POWER_ACTIONS: [SystemAction; 5] = [
   act(ActionId::Shutdown, "Desligar", &["desligar", "shutdown", "power off", "encerrar"]),
   act(ActionId::Restart, "Reiniciar", &["reiniciar", "restart", "reboot"]),

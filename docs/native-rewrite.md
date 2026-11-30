@@ -53,6 +53,17 @@ Cargo workspace in `src-tauri/` (renamed to `native/` in the last phase):
   `--restore-taskbar`).
 - Popups are created once at startup and only hidden. The bar and popups are tool windows: no
   activation on the bar, always on top, DWM rounded corners on popups.
+  - winit creates the OS window a few event-loop turns after `show`: never read the HWND right
+    after `show`. popups.rs polls for it (`attach_pending`) and only then sets the corners, the
+    material, the tool-window style and the gel target (reading it at once left every popup
+    without any of them).
+  - Slint content of popups clips to `Theme.radius-panel` (8 px, the DWM radius).
+- The software renderer does not draw `transform-rotation` at in-between angles (it snaps):
+  animate a rotation by moving the path's points (the tray chevron in ui/bar/bar.slint).
+- Context menus: `context_menu.rs` (`PopupKind::ContextMenu`, items = id + label + glyph, one
+  callback with the chosen id) for menus that need their own window (an app button's right
+  click); `CtxSheet` (ui/widgets/context-menu.slint) for one drawn inside a popup (the
+  launcher's power menu).
 - Materials:
   - acrylic, mica and blur use `DWMWA_SYSTEMBACKDROP_TYPE` on a transparent Slint window, with
     the tint and accent drawn by Slint.

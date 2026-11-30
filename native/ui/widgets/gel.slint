@@ -1,6 +1,18 @@
+import { Theme } from "../theme.slint";
+
 // Gel material: the filtered capture of what is behind the window (gel/ in Rust), a low
 // resolution buffer stretched over the window. Empty (draws nothing) with the other materials.
-export component GelLayer inherits Image {
-    image-fit: fill;
-    image-rendering: smooth;
+// Popups pass `radius: Theme.radius-panel` so the image follows the rounded window corners.
+export component GelLayer inherits Rectangle {
+    in property <image> source;
+    in property <length> radius: 0px;
+    border-radius: root.radius;
+    clip: true;
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.source;
+        image-fit: fill;
+        image-rendering: smooth;
+    }
 }

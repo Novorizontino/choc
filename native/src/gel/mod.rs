@@ -67,6 +67,13 @@ pub fn update_targets() {
   }
 }
 
+/// A gel window was just shown: capture it now rather than at the capture loop's next tick.
+pub fn wake() {
+  if active() {
+    capture::wake();
+  }
+}
+
 /// Stops the capture (quit).
 pub fn stop() {
   capture::stop();

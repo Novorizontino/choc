@@ -5,7 +5,7 @@ import { ResultRow } from "result-row.slint";
 import { Tile } from "tile.slint";
 import { Glyph } from "glyph.slint";
 import { SearchIcon, GearIcon } from "../widgets/icons.slint";
-import { Chip } from "../widgets/chip.slint";
+import { CtxItem, CtxSheet } from "../widgets/context-menu.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 
@@ -52,19 +52,6 @@ component FadeIn inherits Rectangle {
     init => { root.t = 1; }
 }
 
-component PowerChip inherits Rectangle {
-    in property <string> label;
-    callback clicked();
-    width: chip.min-width;
-    chip := Chip {
-        width: parent.width;
-        height: 28px;
-        y: (parent.height - self.height) / 2;
-        label: root.label;
-        clicked => { root.clicked(); }
-    }
-}
-
 export component LauncherWindow inherits Window {
     title: "Choc launcher";
     no-frame: true;
@@ -81,7 +68,11 @@ export component LauncherWindow inherits Window {
     in property <length> content-h;
     // Index (among the selectable entries) of the highlighted row.
     in property <int> selected;
+    // The power menu: a small context menu above the footer's power button.
     in property <bool> power-open;
+    in property <[CtxItem]> power-items;
+    // Highlighted power entry, -1 for none.
+    in property <int> power-sel: -1;
     in-out property <string> query;
     // The Flickable's content-y (zero or negative).
     in-out property <length> scroll-y;
@@ -96,6 +87,9 @@ export component LauncherWindow inherits Window {
     callback activated(int, bool);
     callback power-clicked();
     callback power-chosen(int);
+    callback power-hovered(int);
+    // A click outside the open power menu.
+    callback power-dismiss();
     callback settings-clicked();
 
     public function focus-input() {
@@ -108,6 +102,7 @@ export component LauncherWindow inherits Window {
         width: root.width;
         height: root.height;
         source: root.gel-backdrop;
+        radius: Theme.radius-panel;
     }
 
     FocusScope {
@@ -133,6 +128,8 @@ export component LauncherWindow inherits Window {
                 easing: ease-out;
             }
             background: Theme.panel-tint;
+            border-radius: Theme.radius-panel;
+            clip: true;
 
             VerticalLayout {
                 // Search field
@@ -231,7 +228,7 @@ export component LauncherWindow inherits Window {
                 Rectangle {
                     height: 44px;
                     Rectangle { height: 1px; background: Theme.line; }
-                    if !root.power-open: HorizontalLayout {
+                    HorizontalLayout {
                         x: 20px;
                         width: parent.width - 120px;
                         spacing: 16px;
@@ -239,16 +236,6 @@ export component LauncherWindow inherits Window {
                         Hint { key: "↵"; label: "abrir"; }
                         Hint { key: "Ctrl ↵"; label: "mostrar na pasta"; }
                         Hint { key: "Esc"; label: "fechar"; }
-                    }
-                    if root.power-open: HorizontalLayout {
-                        x: 20px;
-                        width: parent.width - 120px;
-                        spacing: 6px;
-                        alignment: start;
-                        PowerChip { label: "Desligar"; clicked => { root.power-chosen(0); } }
-                        PowerChip { label: "Reiniciar"; clicked => { root.power-chosen(1); } }
-                        PowerChip { label: "Suspender"; clicked => { root.power-chosen(2); } }
-                        PowerChip { label: "Bloquear"; clicked => { root.power-chosen(3); } }
                     }
                     HorizontalLayout {
                         x: parent.width - 10px - 66px;
@@ -288,6 +275,27 @@ export component LauncherWindow inherits Window {
                         }
                     }
                 }
+            }
+
+            // Power menu: a click anywhere else closes it (this catches the power button too,
+            // so a second click on it closes the menu as well).
+            if root.power-open: TouchArea {
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        root.power-dismiss();
+                    }
+                }
+            }
+            // Right edge on the power button's (footer: 10 px margin, then the gear and the power
+            // button, 32 px each with 2 px between), just above the footer (44 px).
+            if root.power-open: CtxSheet {
+                width: 196px;
+                x: parent.width - 10px - 34px - self.width;
+                y: parent.height - 44px - 4px - self.height;
+                items: root.power-items;
+                sel: root.power-sel;
+                hovered(i) => { root.power-hovered(i); }
+                chosen(i) => { root.power-chosen(i); }
             }
         }
     }

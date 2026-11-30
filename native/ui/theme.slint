@@ -32,4 +32,6 @@ export global Theme {
     out property <duration> dur-3: 320ms;
     out property <duration> hover-time: 200ms;
     out property <duration> enter-time: 180ms;
+    // Windows 11 rounds popup windows by 8 px (DWMWCP_ROUND): panels clip to the same radius.
+    out property <length> radius-panel: 8px;
 }

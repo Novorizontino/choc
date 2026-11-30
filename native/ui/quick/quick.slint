@@ -188,6 +188,7 @@ export component QuickWindow inherits Window {
         width: root.width;
         height: root.height;
         source: root.gel-backdrop;
+        radius: Theme.radius-panel;
     }
 
     fs := FocusScope {
@@ -215,6 +216,8 @@ export component QuickWindow inherits Window {
                 easing: ease-out;
             }
             background: Theme.panel-tint;
+            border-radius: Theme.radius-panel;
+            clip: true;
 
             pager := Rectangle {
               x: (1 - root.slide-t) * 18px;

@@ -15,6 +15,7 @@ mod autohide;
 mod bar;
 mod center_view;
 mod clock;
+mod context_menu;
 mod diag;
 mod dwm;
 mod gel;
@@ -221,11 +222,10 @@ pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Se
 
 /// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popups.
 fn init_windows(timers: &'static Timers) {
-  let s = settings::current();
-  let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   layout::apply_layout();
-  // Create the popups now (off screen, rounded corners) so showing one later is only a visibility change.
-  popups::init_windows(&s.material, dark);
+  // Create the popups now (off screen) so showing one later is only a visibility change. Their
+  // corners, material and gel capture are set once the OS windows exist (popups.rs).
+  popups::init_windows();
   gel::apply();
 
   if diag::enabled() {
@@ -468,6 +468,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       prepare: menus::power_menu::prepare,
       after_show: menus::power_menu::after_show,
       hidden: menus::power_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
+  // Generic context menu (an app button's right-click menu), next to the button that opened it.
+  let context_win = ContextMenuWindow::new()?;
+  context_menu::install(&context_win);
+  popups::register(
+    &context_win,
+    popups::PopupKind::ContextMenu,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: context_menu::prepare,
+      after_show: context_menu::after_show,
+      hidden: context_menu::hidden,
       ..popups::Hooks::NONE
     },
   );

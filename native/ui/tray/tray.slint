@@ -78,6 +78,7 @@ export component TrayWindow inherits Window {
         width: root.width;
         height: root.height;
         source: root.gel-backdrop;
+        radius: Theme.radius-panel;
     }
 
     fs := FocusScope {
@@ -101,6 +102,8 @@ export component TrayWindow inherits Window {
                 easing: ease-out;
             }
             background: Theme.panel-tint;
+            border-radius: Theme.radius-panel;
+            clip: true;
 
             if root.items.length == 0: Text {
                 text: "Nenhum ícone na bandeja";
