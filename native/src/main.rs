@@ -15,6 +15,7 @@ mod diag;
 mod dwm;
 mod groups;
 mod icon_cache;
+mod launcher;
 mod layout;
 mod status;
 mod theme;
