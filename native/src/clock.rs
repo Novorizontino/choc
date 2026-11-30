@@ -102,6 +102,13 @@ mod tests {
   }
 
   #[test]
+  fn formats_day_month_and_hour() {
+    assert_eq!(format_day_month(&t(0, 0, 0, 0)), "09/03");
+    assert_eq!(format_hour(&t(15, 0, 0, 0), false), "03");
+    assert_eq!(format_hour(&t(15, 0, 0, 0), true), "15");
+  }
+
+  #[test]
   fn ticks_at_the_next_boundary() {
     assert_eq!(next_tick_ms(true, &t(1, 1, 1, 250)), 780);
     assert_eq!(next_tick_ms(false, &t(1, 1, 15, 500)), 44_530);
