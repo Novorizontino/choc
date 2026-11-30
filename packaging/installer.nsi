@@ -16,7 +16,7 @@
 ;   fixes that (it re-reads taskbar.json); otherwise the installer runs `choc.exe
 ;   --restore-taskbar`.
 ; - The uninstaller quits Choc, gives the taskbar back (`--restore-taskbar`), then deletes the
-;   files, the shortcut and the registry keys. Settings in %APPDATA%\dev.choc.bar are kept.
+;   files, the shortcut and the registry keys. Settings in %APPDATA%\dev.choc.bar are kept unless the user asks.
 ;
 ; Notifications need the sparse package in this folder (package identity, see AppxManifest.xml).
 ; Registering it needs a trusted certificate (admin) and the Windows SDK, so the installer does not
@@ -100,6 +100,12 @@ LangString CloseFailed ${LANG_ENGLISH} "Choc is still running and could not be c
 LangString CloseFailed ${LANG_PORTUGUESEBR} "O Choc ainda está aberto e não pôde ser fechado. Feche-o e tente de novo."
 LangString Closing ${LANG_ENGLISH} "Closing Choc..."
 LangString Closing ${LANG_PORTUGUESEBR} "Fechando o Choc..."
+
+; Asked when the uninstaller opens (not with /S). Yes keeps Choc.
+LangString OneMoreChance ${LANG_ENGLISH} "Are you sure? Without Choc you go back to the same old stuttering Windows and leave all this comfort behind.$\r$\n$\r$\nWon't you give us one more chance?$\r$\n$\r$\nYes: keep Choc    No: uninstall"
+LangString OneMoreChance ${LANG_PORTUGUESEBR} "Tem certeza? Sem o Choc você volta para o trava-trava de sempre do Windows e deixa todo esse conforto para trás.$\r$\n$\r$\nNão quer nos dar mais uma chance?$\r$\n$\r$\nSim: ficar com o Choc    Não: desinstalar"
+LangString DeleteSettings ${LANG_ENGLISH} "Also delete your Choc settings and pinned apps?"
+LangString DeleteSettings ${LANG_PORTUGUESEBR} "Apagar também suas configurações e apps fixados do Choc?"
 
 ; --- Closing a running Choc (installer and uninstaller) ----------------------------------------
 
@@ -313,6 +319,11 @@ SectionEnd
 
 Function un.onInit
   StrCpy $Killed 0
+  !insertmacro MUI_UNGETLANGUAGE
+  IfSilent done
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 "$(OneMoreChance)" IDNO done
+  Abort
+  done:
 FunctionEnd
 
 Section "Uninstall"
@@ -334,6 +345,12 @@ Section "Uninstall"
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
   RMDir /r "${WEBVIEW_DATA}\EBWebView"
   RMDir "${WEBVIEW_DATA}"
+
+  ; Settings and pinned apps (%APPDATA%\dev.choc.bar) are kept unless the user asks.
+  IfSilent keepsettings
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(DeleteSettings)" IDNO keepsettings
+  RMDir /r "$APPDATA\dev.choc.bar"
+  keepsettings:
 
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "${MANUKEY}"

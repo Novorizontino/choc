@@ -72,7 +72,7 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 $setupName = "Choc_${version}_x64-setup.exe"
 $setup = Join-Path $outDir $setupName
 if (Test-Path $setup) { Remove-Item $setup }
-& $makensis /V2 "/DVERSION=$version" "/DVIVERSION=$($numeric.Value).0" "/DEXE=$exe" "/DOUTFILE=$setup" "packaging/installer.nsi"
+& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DVIVERSION=$($numeric.Value).0" "/DEXE=$exe" "/DOUTFILE=$setup" "packaging/installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
 # --- Signature -----------------------------------------------------------------------------------
