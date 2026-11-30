@@ -1,6 +1,9 @@
 //! Choc native: the Slint bar registered as an AppBar, plus the popups (launcher, tray flyout), on top of
 //! choc-core (the same system modules as the Tauri app).
 //!
+//! One instance per user session (named mutex): a second launch without flags exits at once,
+//! like the Tauri app's single-instance plugin (whose handler does nothing).
+//!
 //! Flags: `--restore-taskbar` (gives the Windows taskbar back after a crash), `--quit` (asks a
 //! running instance to exit cleanly), `--diag` (logs raw-input registrations and memory every
 //! 10 s), `--renderer <femtovg|skia|software>` (or env CHOC_RENDERER; software is the default).
@@ -26,6 +29,7 @@ mod settings_view;
 mod status;
 mod theme;
 mod tray_view;
+mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -45,6 +49,8 @@ use windows::core::w;
 slint::include_modules!();
 
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
+/// Held for the life of the process: one Choc per user session.
+const INSTANCE_MUTEX: windows::core::PCWSTR = w!("Local\\ChocNativeInstance");
 
 fn hwnd_of(w: &slint::Window) -> Option<HWND> {
   match w.window_handle().window_handle().ok()?.as_raw() {
@@ -144,8 +150,12 @@ fn install_host() {
 }
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
+static SHUT_DOWN: AtomicBool = AtomicBool::new(false);
 
-/// Restores everything Choc changed in the shell. Idempotent; called on exit, Ctrl+C and panic.
+/// Restores everything Choc changed in the shell: the AppBar strips, the tray icons (handed back
+/// to Explorer), the Windows taskbar, the keyboard hook. Idempotent, any thread; called by the
+/// quit path, after the event loop and on Ctrl+C (the panic hook restores the taskbar and the
+/// appbars itself).
 fn cleanup() {
   if CLEANED_UP.swap(true, Ordering::SeqCst) {
     return;
@@ -153,6 +163,25 @@ fn cleanup() {
   appbar::remove();
   tray::shutdown();
   taskbar::restore_for_exit();
+  keyhook::stop();
+}
+
+/// The first half of quitting: hides every window, then `cleanup`. Runs once. UI thread. The
+/// updater calls it before starting the installer.
+pub(crate) fn shutdown() {
+  if SHUT_DOWN.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  popups::hide_all(false);
+  settings_view::hide();
+  cleanup();
+}
+
+/// The one quit path ("Sair do Choc", `--quit` from another process, the updater): shutdown,
+/// then end the event loop (main returns). UI thread.
+pub(crate) fn quit() {
+  shutdown();
+  let _ = slint::quit_event_loop();
 }
 
 /// Applies `s` to every window: the theme tokens of the popups and the settings window, and (with
@@ -226,10 +255,24 @@ fn watch_quit() {
   let _ = std::thread::Builder::new().name("choc-quit".into()).spawn(|| unsafe {
     let Ok(ev) = CreateEventW(None, true, false, QUIT_EVENT) else { return };
     WaitForSingleObject(ev, INFINITE);
-    let _ = slint::invoke_from_event_loop(|| {
-      let _ = slint::quit_event_loop();
-    });
+    let _ = slint::invoke_from_event_loop(quit);
   });
+}
+
+/// Takes the per-session instance mutex. False when another Choc already holds it.
+fn claim_instance() -> bool {
+  use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+  use windows::Win32::System::Threading::CreateMutexW;
+  unsafe {
+    match CreateMutexW(None, false, INSTANCE_MUTEX) {
+      // The handle stays open until the process ends.
+      Ok(_handle) => GetLastError() != ERROR_ALREADY_EXISTS,
+      Err(e) => {
+        eprintln!("[instance] CreateMutex failed: {e}");
+        true
+      }
+    }
+  }
 }
 
 unsafe extern "system" fn console_ctrl(_ctrl: u32) -> windows::core::BOOL {
@@ -245,6 +288,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   }
   if args.iter().any(|a| a == "--quit") {
     signal_quit();
+    return Ok(());
+  }
+  if !claim_instance() {
+    println!("already running");
     return Ok(());
   }
   if args.iter().any(|a| a == "--diag") {
@@ -420,6 +467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   network::start();
   power::start();
   watch_quit();
+  updater::check_on_start();
 
   slint::run_event_loop_until_quit()?;
   cleanup();

@@ -241,6 +241,31 @@ pub fn open() {
   view.show();
 }
 
+/// Hides the window if it was opened (quit path). UI thread.
+pub fn hide() {
+  with_view(|v| {
+    let _ = v.win.hide();
+  });
+}
+
+/// The updater's status changed (`updater::set_status`). A no-op before the first open: the
+/// window reads the status when it is created. UI thread.
+pub fn update_status(s: &crate::updater::Status) {
+  with_view(|v| show_update(&v.win.global::<Ctl>(), s));
+}
+
+fn show_update(ctl: &Ctl, s: &crate::updater::Status) {
+  use crate::updater::Status;
+  ctl.set_update_text(crate::updater::status_text(s).into());
+  ctl.set_update_enabled(!matches!(s, Status::Checking | Status::Installing(_)));
+  ctl.set_update_available(matches!(s, Status::Available { .. }));
+  let notes = match s {
+    Status::Available { notes: Some(n), .. } => n.as_str(),
+    _ => "",
+  };
+  ctl.set_update_notes(notes.into());
+}
+
 /// Theme and material of the window (called by `crate::apply_settings`). A no-op before the
 /// first open: the window takes the current settings when it is created.
 pub fn apply_theme(colors: &theme::Colors, material: &str, dark: bool) {
@@ -267,7 +292,7 @@ fn create() -> Option<Rc<View>> {
   let ctl = view.win.global::<Ctl>();
   ctl.set_swatches(ModelRc::new(VecModel::from(SWATCHES.iter().map(|h| color_of(h)).collect::<Vec<_>>())));
   ctl.set_version(env!("CARGO_PKG_VERSION").into());
-  ctl.set_update_text("As atualizações automáticas ainda não estão disponíveis nesta versão do Choc.".into());
+  show_update(&ctl, &crate::updater::status());
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   theme::apply_colors!(view.win, crate::Theme, &theme::derive(&s, dark), 40.0);
   VIEW.with(|v| *v.borrow_mut() = Some(view.clone()));
@@ -312,10 +337,9 @@ impl View {
         on_ui(move |v| v.set_access(&status));
       });
     });
-    ctl.on_check_update(|| {});
-    ctl.on_quit(|| {
-      let _ = slint::quit_event_loop();
-    });
+    ctl.on_check_update(crate::updater::check);
+    ctl.on_install_update(crate::updater::install);
+    ctl.on_quit(crate::quit);
     win.on_drag(|| {
       with_view(|v| {
         v.win.window().with_winit_window(|w| {

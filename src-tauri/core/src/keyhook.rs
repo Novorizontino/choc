@@ -451,6 +451,16 @@ fn run_session_watch() {
   }
 }
 
+/// Removes the LL hook and ends the hook thread (quit path). Hotkeys stop working.
+pub fn stop() {
+  let t = HOOK_THREAD.swap(0, Ordering::SeqCst);
+  if t != 0 {
+    unsafe {
+      let _ = PostThreadMessageW(t, windows::Win32::UI::WindowsAndMessaging::WM_QUIT, WPARAM(0), LPARAM(0));
+    }
+  }
+}
+
 /// Starts the worker, the hook thread and the session watch. Call once, after the app handle is stored.
 pub fn start() {
   let (tx, rx) = channel();
@@ -488,6 +498,10 @@ pub fn start() {
         }
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
+      }
+      // stop(): WM_QUIT ended the loop.
+      if let Some(h) = HOOK.with(|h| h.take()) {
+        let _ = windows::Win32::UI::WindowsAndMessaging::UnhookWindowsHookEx(h);
       }
     })
     .ok();

@@ -248,12 +248,24 @@ export component AboutPage inherits VerticalLayout {
         label: "Atualizações";
         hint: Ctl.update-text;
         hint-lines: 2;
+        if Ctl.update-available && Ctl.update-notes != "": Text {
+            text: Ctl.update-notes;
+            color: Theme.muted;
+            font-size: 11.5px;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
             alignment: start;
             Btn {
-                label: "Procurar atualizações";
+                label: Ctl.update-available ? "Atualizar agora" : "Procurar atualizações";
                 enabled: Ctl.update-enabled;
-                clicked => { Ctl.check-update(); }
+                clicked => {
+                    if Ctl.update-available {
+                        Ctl.install-update();
+                    } else {
+                        Ctl.check-update();
+                    }
+                }
             }
         }
     }

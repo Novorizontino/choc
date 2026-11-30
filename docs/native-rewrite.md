@@ -101,13 +101,25 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
 5. **Menus. Done** (`native/src/menus/`, shared `Nav`). Project, cast, clipboard, power menu
    (shared keyboard navigation). Open by hotkey only (Win+P/K/V/X): the web bar has no
    buttons for them. The clipboard history now records in the native app.
-6. **Settings window, updater, single instance, quit.**
+6. **Settings window, updater, single instance, quit. Done** (6a `settings_view.rs`, 6b
+   `updater.rs` (WinHTTP, minisign-verify), instance mutex `Local\ChocNativeInstance` and the
+   one quit path `quit()` in main.rs).
 7. **Gel material** in Rust, tuned against the web version's look.
 8. **Switch.**
    - Delete src/ (React), Tauri, tauri.conf.json and webview2-com.
    - The installer and release script build the native binary, keeping the sparse-package
      identity for notifications.
    - Updater migration: the last web release installs the native one.
+   - latest.json contract (native/src/updater.rs, phase 6b). Same endpoint
+     (`updater::ENDPOINT`), same minisign key, same top-level `version` and `notes`. The native
+     app reads only `platforms["windows-x86_64-native"]` (`url` to an NSIS `.exe` over https,
+     `signature` = base64 of the `.sig`); the web reads only `windows-x86_64`. A release without
+     the native key counts as "up to date" for the native app, so it never installs a web
+     installer. From phase 8 the release script writes both keys: `windows-x86_64-native` with
+     the native installer, and, in the last web release, `windows-x86_64` pointing at the native
+     installer too (the migration). The native `version` in Cargo.toml must then be above the
+     last web version (0.1.0 today; the native crate is 0.0.1). The installer runs with
+     `/P /UPDATE /R /ARGS` like the Tauri updater in passive mode, after the shell is given back.
 
 The full feature inventory (views, commands, events, settings) was taken from src/shell.ts and
 src-tauri/src at commit time. Check it against the code at the start of each phase.

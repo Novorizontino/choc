@@ -58,6 +58,9 @@ export global Ctl {
     in property <string> version;
     in property <string> update-text;
     in property <bool> update-enabled: false;
+    // A newer version was found: the button installs it, and its notes are shown.
+    in property <bool> update-available: false;
+    in property <string> update-notes;
 
     callback bool-changed(string, bool);
     callback unit-changed(string, float);
@@ -65,5 +68,6 @@ export global Ctl {
     callback accent-edited(string);
     callback request-access();
     callback check-update();
+    callback install-update();
     callback quit();
 }
