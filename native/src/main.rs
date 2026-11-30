@@ -13,6 +13,7 @@
 mod appbar;
 mod autohide;
 mod bar;
+mod caret;
 mod center_view;
 mod clock;
 mod context_menu;
@@ -30,6 +31,7 @@ mod quick_view;
 mod settings_view;
 mod status;
 mod theme;
+mod tray_menu_fix;
 mod tray_view;
 mod updater;
 
@@ -443,13 +445,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     },
   );
 
-  // Clipboard history: centered, in the upper third of the free area (like the web).
+  // Clipboard history: next to the text caret of the window in front; centered in the upper third
+  // of the free area of its monitor when no caret is found.
   let clipboard_win = ClipboardWindow::new()?;
   menus::clipboard_menu::install(&clipboard_win);
   popups::register(
     &clipboard_win,
     popups::PopupKind::Clipboard,
-    popups::Placement::Centered { y_frac: 1.0 / 3.0 },
+    popups::Placement::NearCaret { y_frac: 1.0 / 3.0 },
     popups::Hooks {
       prepare: menus::clipboard_menu::prepare,
       after_show: menus::clipboard_menu::after_show,

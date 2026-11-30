@@ -6,8 +6,13 @@
 //! arrive as JPEG or PNG data URLs: they are decoded on one worker thread, once per item id, and
 //! come back as `SharedPixelBuffer`s (the `slint::Image` is made on the UI thread).
 //!
+//! The popup opens next to the text caret of the window in front (`Placement::NearCaret`, see
+//! `caret.rs`), centered when there is none.
+//!
 //! A paste is three steps, like the web: put the item on the system clipboard (worker), hide the
-//! popup so the window that had the focus gets it back (UI thread), then send Ctrl+V (worker).
+//! popup so the window that had the focus gets it back, foreground and focused control (UI
+//! thread, `popups::hide_inner` + `caret::restore_focus`), then send Ctrl+V (worker) once that
+//! focus give-back has settled.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -34,6 +39,8 @@ const TEXT_MAX_CHARS: usize = 600;
 const TEXT_MAX_LINES: usize = 8;
 /// How long the paste waits for the popup to be hidden before sending the keys anyway.
 const HIDE_WAIT: Duration = Duration::from_millis(500);
+/// Margin after the popup's second focus give-back before Ctrl+V goes out.
+const FOCUS_SETTLE: Duration = Duration::from_millis(20);
 
 // --- Pure logic -----------------------------------------------------------------------------------------
 
@@ -207,8 +214,10 @@ impl View {
         popups::hide(PopupKind::Clipboard, false);
         let _ = tx.send(());
       });
-      if sent.is_ok() {
-        let _ = rx.recv_timeout(HIDE_WAIT);
+      if sent.is_ok() && rx.recv_timeout(HIDE_WAIT).is_ok() {
+        // The popup gives the focus back to the field now and checks again after
+        // FOCUS_RECHECK (the app's own re-activation may move it): paste after that.
+        std::thread::sleep(popups::FOCUS_RECHECK + FOCUS_SETTLE);
       }
       clipboard::send_paste_keys();
     });

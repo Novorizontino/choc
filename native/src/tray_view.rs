@@ -3,6 +3,11 @@
 //! to the icon's owner window (`choc_core::tray::tray_click`); `Event::TrayChanged` updates the
 //! icons. Escape closes it.
 //!
+//! Where the app's menu opens: the click posts the icon's center (physical screen px) as the
+//! cursor point, the core answers `Shell_NotifyIconGetRect` with the icon's cell
+//! (`tray::set_icon_rects`, refreshed whenever the flyout is placed or its icons change), and
+//! `tray_menu_fix` moves the menu next to the icon when the app put it elsewhere anyway.
+//!
 //! Focus loss: right after an icon click the icon's own menu or window takes the foreground;
 //! the flyout then stays open until the foreground moves somewhere that is not from that click
 //! (`keep_on_blur`, polled by the popup manager).
@@ -13,13 +18,14 @@ use std::time::Duration;
 
 use choc_core::tray::{self, TrayIcon};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-  GW_OWNER, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+  GW_OWNER, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
 };
 
 use crate::icon_cache::{decode_data_url, resize_square};
-use crate::popups::{self, OpenCtx, PopupKind};
+use crate::tray_menu_fix;
+use crate::popups::{self, Anchor, Area, OpenCtx, PopupKind};
 use crate::{TrayItem, TrayWindow};
 
 const COLS: usize = 5;
@@ -39,6 +45,16 @@ pub fn flyout_size(n: usize) -> (f32, f32) {
   }
   let rows = n.div_ceil(COLS) as f32;
   (w, rows * CELL + (rows - 1.0) * GAP + 2.0 * PAD)
+}
+
+/// Cell `index` of the grid (as laid out in tray.slint) in physical screen px, for a flyout
+/// whose top-left is `origin` at display `scale`.
+pub fn cell_rect(index: usize, origin: (i32, i32), scale: f32) -> Area {
+  let (col, row) = ((index % COLS) as f32, (index / COLS) as f32);
+  let x = PAD + col * (CELL + GAP);
+  let y = PAD + row * (CELL + GAP);
+  let px = |v: f32| (v * scale).round() as i32;
+  Area { left: origin.0 + px(x), top: origin.1 + px(y), right: origin.0 + px(x + CELL), bottom: origin.1 + px(y + CELL) }
 }
 
 /// A decoded tray icon, kept at source size until a scale is known.
@@ -103,19 +119,67 @@ impl View {
     }
   }
 
+  /// The icons' cells on screen, for the core's `Shell_NotifyIconGetRect` answers. Only while
+  /// the flyout is open (its position is known); the last ones stay until then.
+  fn publish_rects(&self) {
+    let Some(origin) = popups::position_of(PopupKind::Tray) else { return };
+    let scale = self.scale.get();
+    let rects = self
+      .items
+      .borrow()
+      .iter()
+      .enumerate()
+      .map(|(i, it)| {
+        let r = cell_rect(i, origin, scale);
+        (it.id.clone(), (r.left, r.top, r.right, r.bottom))
+      })
+      .collect();
+    tray::set_icon_rects(rects);
+  }
+
   fn click(&self, index: i32, button: &str, double: bool) {
-    let id = match self.items.borrow().get(index.max(0) as usize) {
+    let index = index.max(0) as usize;
+    let id = match self.items.borrow().get(index) {
       Some(it) => it.id.clone(),
       None => return,
     };
-    let mut p = POINT::default();
-    unsafe {
-      let _ = GetCursorPos(&mut p);
-    }
+    let scale = self.scale.get();
+    let icon = popups::position_of(PopupKind::Tray).map(|o| cell_rect(index, o, scale));
+    self.publish_rects();
+    // The icon's center, not the cursor: what the app places its menu by.
+    let (x, y) = match icon {
+      Some(r) => ((r.left + r.right) / 2, (r.top + r.bottom) / 2),
+      None => cursor(),
+    };
     let button = if double { "double" } else { button };
-    if let Err(e) = tray::tray_click(id, button.to_string(), p.x, p.y) {
+    if let Err(e) = tray::tray_click(id, button.to_string(), x, y) {
       eprintln!("[tray] click failed: {e}");
+      return;
     }
+    // Left or right click can open a menu or a small popup: keep it by the icon.
+    if let (Some(icon), "left" | "right") = (icon, button)
+      && let Some((_, pid)) = tray::last_click()
+    {
+      tray_menu_fix::watch(pid, icon, bar_edge(), scale);
+    }
+  }
+}
+
+fn cursor() -> (i32, i32) {
+  let mut p = windows::Win32::Foundation::POINT::default();
+  unsafe {
+    let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+  }
+  (p.x, p.y)
+}
+
+/// Edge of the bar the flyout hangs from (`EDGE_*`); bottom when it was not opened from a bar.
+fn bar_edge() -> u32 {
+  match popups::anchor_of(PopupKind::Tray) {
+    Some(Anchor::Bar { hwnd, .. }) => {
+      crate::appbar::geom(HWND(hwnd as *mut _)).map(|g| g.edge).unwrap_or(choc_core::settings::EDGE_BOTTOM)
+    }
+    _ => choc_core::settings::EDGE_BOTTOM,
   }
 }
 
@@ -162,6 +226,7 @@ pub fn on_changed(icons: Vec<TrayIcon>) {
   });
   // The grid may have grown or shrunk while open: its anchor edge decides where it grows.
   popups::reposition(PopupKind::Tray);
+  with_view(|v| v.publish_rects());
 }
 
 pub fn prepare(ctx: &OpenCtx) {
@@ -178,6 +243,7 @@ pub fn after_show() {
     if let Some(win) = v.win.upgrade() {
       win.invoke_focus_panel();
     }
+    v.publish_rects();
     let dev = v.device.borrow().clone();
     set_bar_open(Some(&dev));
   });
@@ -219,6 +285,14 @@ pub fn keep_on_blur() -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn cells_follow_the_slint_grid() {
+    // tray.slint: x 10 + col * 42, y 10 + row * 42, 36 px cells
+    assert_eq!(cell_rect(0, (100, 200), 1.0), Area { left: 110, top: 210, right: 146, bottom: 246 });
+    assert_eq!(cell_rect(6, (100, 200), 1.0), Area { left: 152, top: 252, right: 188, bottom: 288 });
+    assert_eq!(cell_rect(4, (0, 0), 1.5), Area { left: 267, top: 15, right: 321, bottom: 69 });
+  }
 
   #[test]
   fn size_follows_the_icon_count() {

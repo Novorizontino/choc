@@ -2,8 +2,9 @@
 //! center, menus) is created once at startup and only shown and hidden afterwards.
 //!
 //! One popup is open at a time: opening one hides the other. The manager owns what they share:
-//! placement (centered on a monitor, or a flyout next to the bar button that opened it), the
-//! foreground window to give back on hide, hiding on focus loss, the "reopen" guard (a click on
+//! placement (centered on a monitor, a flyout next to the bar button that opened it, or next to
+//! the text caret of the app in front), the foreground window to give back on hide (and, for a
+//! caret-placed popup, the keyboard focus inside it: `caret::restore_focus`), hiding on focus loss, the "reopen" guard (a click on
 //! the bar button that hid the popup by blur must not open it again) and DWM rounded corners.
 //!
 //! To add a popup kind:
@@ -24,16 +25,21 @@ use std::time::{Duration, Instant};
 use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{
+  GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
+  MonitorFromWindow,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
 
-use crate::{appbar, dwm, theme};
+use crate::{appbar, caret, dwm, theme};
 
 /// How long after a blur-hide a request to open the same popup is ignored.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 /// How often a popup that kept its place on blur checks whether it should go now.
 const WATCH_EVERY: Duration = Duration::from_millis(80);
+/// When a `NearCaret` popup's focus give-back checks again (after the app's own activation).
+pub const FOCUS_RECHECK: Duration = Duration::from_millis(50);
 
 // --- Pure placement math (physical px) --------------------------------------------------------------
 
@@ -97,6 +103,29 @@ pub fn flyout_position(
   }
 }
 
+/// Top-left of a popup next to a text caret (`caret`, physical screen px): below it and
+/// left-aligned with it, `gap` away; above it when it does not fit below; then clamped inside
+/// `work` (`margin` from its left and right edges when there is room).
+pub fn near_rect_position(caret: Area, size: (i32, i32), work: Area, gap: i32, margin: i32) -> (i32, i32) {
+  let (w, h) = size;
+  let below = caret.bottom + gap;
+  let above = caret.top - gap - h;
+  let y = if below + h <= work.bottom {
+    below
+  } else if above >= work.top {
+    above
+  } else if work.bottom - caret.bottom >= caret.top - work.top {
+    // Fits neither side: the side with more room, clamped below.
+    below
+  } else {
+    above
+  };
+  (
+    clamp(caret.left, work.left + margin, work.right - w - margin),
+    clamp(y, work.top, work.bottom - h),
+  )
+}
+
 /// Bottom-right corner of the work area: where a flyout goes when nothing anchors it (a hotkey).
 pub fn corner_position(work: Area, size: (i32, i32), margin: i32) -> (i32, i32) {
   (
@@ -127,6 +156,11 @@ pub enum Placement {
   Centered { y_frac: f64 },
   /// Next to the bar that opened it (corner of the primary monitor without a bar).
   Flyout,
+  /// Below (or above) the text caret of the window in front when it opens (Win+V), on that
+  /// caret's monitor; centered like `Centered` on the foreground window's monitor when no caret
+  /// is found. The anchor is ignored. On hide it also gives the keyboard focus back to the
+  /// control that had it (taking the foreground can leave that window without one).
+  NearCaret { y_frac: f64 },
 }
 
 /// What opened the popup.
@@ -246,12 +280,18 @@ struct Popup {
   /// Device of the monitor it is open on.
   device: RefCell<String>,
   anchor: RefCell<Option<Anchor>>,
+  /// `NearCaret`: the caret it opened by (None: centered).
+  caret: Cell<Option<Area>>,
+  /// Where it was last placed (physical screen px, top-left).
+  pos: Cell<(i32, i32)>,
 }
 
 struct Mgr {
   popups: RefCell<Vec<Rc<Popup>>>,
   /// Foreground window before the first popup opened, given back on hide.
   prev_fg: Cell<isize>,
+  /// Foreground window and focused control when a `NearCaret` popup opened (focus give-back).
+  target: Cell<caret::Target>,
   /// The popup that last hid on focus loss, and when.
   blur_hidden: Cell<Option<(PopupKind, Instant)>>,
   watch: Timer,
@@ -261,6 +301,7 @@ thread_local! {
   static MGR: Mgr = Mgr {
     popups: RefCell::new(Vec::new()),
     prev_fg: Cell::new(0),
+    target: Cell::new(caret::Target { fg: 0, focus: 0, caret: None }),
     blur_hidden: Cell::new(None),
     watch: Timer::default(),
   };
@@ -287,6 +328,8 @@ pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: Popup
     open: Cell::new(false),
     device: RefCell::new(String::new()),
     anchor: RefCell::new(None),
+    caret: Cell::new(None),
+    pos: Cell::new((-32000, -32000)),
   });
   MGR.with(|m| m.popups.borrow_mut().push(popup));
 }
@@ -413,6 +456,24 @@ fn resolve_monitor(device: Option<&str>) -> MonInfo {
     Some(m) => HMONITOR(m.handle as *mut _),
     None => unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) },
   };
+  mon_info(handle, found.map(|m| m.device.clone()).unwrap_or_default())
+}
+
+/// The monitor `handle` (its device name looked up).
+fn monitor_by_handle(handle: HMONITOR) -> MonInfo {
+  let device =
+    appbar::monitors().into_iter().find(|m| m.handle == handle.0 as isize).map(|m| m.device).unwrap_or_default();
+  mon_info(handle, device)
+}
+
+/// Work area and display scale of the monitor nearest to `point` (physical screen px).
+pub fn work_area_at(point: (i32, i32)) -> (Area, f32) {
+  let handle = unsafe { MonitorFromPoint(POINT { x: point.0, y: point.1 }, MONITOR_DEFAULTTONEAREST) };
+  let m = mon_info(handle, String::new());
+  (m.work, m.scale)
+}
+
+fn mon_info(handle: HMONITOR, device: String) -> MonInfo {
   let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
   let ok = unsafe { GetMonitorInfoW(handle, &mut mi) }.as_bool();
   let (mut dx, mut dy) = (96u32, 96u32);
@@ -420,7 +481,7 @@ fn resolve_monitor(device: Option<&str>) -> MonInfo {
     dy = 96;
   }
   MonInfo {
-    device: found.map(|m| m.device.clone()).unwrap_or_default(),
+    device,
     work: if ok { mi.rcWork.into() } else { Area { left: 0, top: 0, right: 1920, bottom: 1080 } },
     scale: dy as f32 / 96.0,
   }
@@ -438,7 +499,37 @@ fn position_for(p: &Popup, anchor: &Anchor, mon: &MonInfo) -> (i32, i32) {
       None => corner_position(mon.work, size, margin),
     },
     (Placement::Flyout, _) => corner_position(mon.work, size, margin),
+    (Placement::NearCaret { y_frac }, _) => match p.caret.get() {
+      Some(c) => near_rect_position(c, size, mon.work, gap, margin),
+      None => center_position(mon.work, size, y_frac),
+    },
   }
+}
+
+/// The monitor a popup opens on: the anchor's, or for `NearCaret` the caret's (else the one of
+/// the window in front). Records the caret and the focus target for `NearCaret`.
+fn monitor_for_open(p: &Popup, anchor: &Anchor) -> MonInfo {
+  let Placement::NearCaret { .. } = p.placement else { return resolve_monitor(anchor.device()) };
+  // The window the foreground goes back to (another popup may be in front right now).
+  let t = caret::capture_for(MGR.with(|m| m.prev_fg.get()));
+  MGR.with(|m| m.target.set(t));
+  p.caret.set(t.caret);
+  let handle = match t.caret {
+    Some(c) => unsafe { MonitorFromPoint(POINT { x: c.left, y: (c.top + c.bottom) / 2 }, MONITOR_DEFAULTTONEAREST) },
+    None if t.fg != 0 => unsafe { MonitorFromWindow(HWND(t.fg as *mut _), MONITOR_DEFAULTTOPRIMARY) },
+    None => return resolve_monitor(None),
+  };
+  monitor_by_handle(handle)
+}
+
+/// Top-left of `kind`'s window where it was last placed (physical screen px); None when closed.
+pub fn position_of(kind: PopupKind) -> Option<(i32, i32)> {
+  find(kind).filter(|p| p.open.get()).map(|p| p.pos.get())
+}
+
+/// What opened `kind` last (None before its first open).
+pub fn anchor_of(kind: PopupKind) -> Option<Anchor> {
+  find(kind).and_then(|p| p.anchor.borrow().clone())
 }
 
 // --- Open / hide --------------------------------------------------------------------------------------
@@ -462,13 +553,14 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   if others.is_empty() {
     MGR.with(|m| m.prev_fg.set(unsafe { GetForegroundWindow() }.0 as isize));
   }
-  let mon = resolve_monitor(anchor.device());
+  let mon = monitor_for_open(&p, &anchor);
   *p.device.borrow_mut() = mon.device.clone();
   // Fresh state and model first, so the first painted frame is already the right one.
   (p.hooks.prepare)(&OpenCtx { arg, scale: mon.scale, device: &mon.device });
   let (x, y) = position_for(&p, &anchor, &mon);
   *p.anchor.borrow_mut() = Some(anchor);
   p.win.window().set_position(PhysicalPosition::new(x, y));
+  p.pos.set((x, y));
   p.open.set(true);
   // Normally attached at startup; a late window is set up now (corners, material, gel target).
   if let Attach::New = attach(&p) {
@@ -506,7 +598,9 @@ pub fn toggle(kind: PopupKind, anchor: Anchor, arg: &str) {
     open(kind, anchor, arg);
     return;
   }
-  let same = resolve_monitor(anchor.device()).device == *p.device.borrow();
+  // A caret-placed popup ignores its anchor: the hotkey again always closes it.
+  let same = matches!(p.placement, Placement::NearCaret { .. })
+    || resolve_monitor(anchor.device()).device == *p.device.borrow();
   hide_inner(&p, false, true);
   if !same {
     open(kind, anchor, arg);
@@ -520,9 +614,13 @@ pub fn reposition(kind: PopupKind) {
     return;
   }
   let Some(anchor) = p.anchor.borrow().clone() else { return };
-  let mon = resolve_monitor(anchor.device());
+  let mon = match p.placement {
+    Placement::NearCaret { .. } => resolve_monitor(Some(p.device.borrow().as_str())),
+    _ => resolve_monitor(anchor.device()),
+  };
   let (x, y) = position_for(&p, &anchor, &mon);
   p.win.window().set_position(PhysicalPosition::new(x, y));
+  p.pos.set((x, y));
 }
 
 /// Hides `kind`. `blur`: because it lost the focus (arms the reopen guard).
@@ -558,10 +656,28 @@ fn hide_inner(p: &Popup, blur: bool, give_back: bool) {
         let _ = SetForegroundWindow(prev);
       }
     }
+    // Not on blur: the click that took the focus may have picked another field on purpose.
+    if !blur && matches!(p.placement, Placement::NearCaret { .. }) {
+      give_focus_back();
+    }
   }
   p.win.set_open(false);
   let _ = p.win.window().hide();
   (p.hooks.hidden)();
+}
+
+/// Puts the keyboard focus back on the control that had it when the `NearCaret` popup opened:
+/// now, and once more after the target app handled its re-activation (it may focus its main
+/// window there). The clipboard paste waits for both before sending Ctrl+V.
+fn give_focus_back() {
+  let t = MGR.with(|m| m.target.get());
+  if t.focus == 0 || t.fg != MGR.with(|m| m.prev_fg.get()) {
+    return;
+  }
+  caret::restore_focus(t.fg, t.focus);
+  Timer::single_shot(FOCUS_RECHECK, move || {
+    caret::restore_focus(t.fg, t.focus);
+  });
 }
 
 // --- Focus loss ---------------------------------------------------------------------------------------
@@ -667,6 +783,43 @@ mod tests {
     let bar = Area { left: 0, top: 0, right: 200, bottom: 40 };
     let work = Area { left: 0, top: 40, right: 200, bottom: 140 };
     assert_eq!(flyout_position(bar, EDGE_TOP, (100, 20), (300, 300), work, 6, 8), (8, 40));
+  }
+
+  #[test]
+  fn near_caret_goes_below_left_aligned() {
+    let caret = Area { left: 500, top: 300, right: 502, bottom: 318 };
+    assert_eq!(near_rect_position(caret, (360, 420), WORK, 6, 8), (500, 324));
+  }
+
+  #[test]
+  fn near_caret_flips_above_when_it_does_not_fit_below() {
+    let caret = Area { left: 500, top: 900, right: 502, bottom: 918 };
+    assert_eq!(near_rect_position(caret, (360, 420), WORK, 6, 8), (500, 900 - 6 - 420));
+  }
+
+  #[test]
+  fn near_caret_is_clamped_horizontally() {
+    let caret = Area { left: 1800, top: 300, right: 1802, bottom: 318 };
+    assert_eq!(near_rect_position(caret, (360, 420), WORK, 6, 8).0, 1920 - 360 - 8);
+    let caret = Area { left: -5, top: 300, right: -3, bottom: 318 };
+    assert_eq!(near_rect_position(caret, (360, 420), WORK, 6, 8).0, 8);
+  }
+
+  #[test]
+  fn near_caret_uses_the_carets_monitor_work_area() {
+    // a second monitor on the right, no taskbar, 150 %
+    let work = Area { left: 1920, top: 0, right: 4480, bottom: 1440 };
+    let caret = Area { left: 4400, top: 1400, right: 4402, bottom: 1427 };
+    assert_eq!(near_rect_position(caret, (540, 630), work, 9, 12), (4480 - 540 - 12, 1400 - 9 - 630));
+  }
+
+  #[test]
+  fn near_caret_fitting_neither_side_stays_inside() {
+    let work = Area { left: 0, top: 0, right: 800, bottom: 500 };
+    let caret = Area { left: 100, top: 240, right: 102, bottom: 260 };
+    let (x, y) = near_rect_position(caret, (300, 400), work, 6, 8);
+    assert_eq!(x, 100);
+    assert!(y >= 0 && y + 400 <= 500, "{y}");
   }
 
   #[test]

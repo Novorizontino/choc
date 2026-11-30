@@ -6,6 +6,10 @@
 //! WM_COPYDATA is also forwarded to explorer's real Shell_TrayWnd and its answer returned, so
 //! explorer's tray and AppBar bookkeeping stay intact. The window lives on its own thread with
 //! its own message loop and never blocks for long.
+//!
+//! `Shell_NotifyIconGetRect` (WM_COPYDATA, dwData = 3) is answered here with the icon's cell in
+//! the host's flyout (`set_icon_rects`) instead of explorer's answer: explorer only knows its own
+//! hidden tray, and apps that place their menu by it open it in a screen corner.
 
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -89,6 +93,20 @@ struct ShellTrayData {
 }
 
 const SHELLTRAY_SIGNATURE: u32 = 0x3475_3423;
+
+/// `Shell_NotifyIconGetRect`'s request (WINNOTIFYICONIDENTIFIER, 32-bit handles), dwData = 3.
+/// `message` 1 asks for the top-left corner, 2 for the size, each packed like MAKELONG.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct NotifyIconIdentifier32 {
+  magic: u32,
+  message: u32,
+  cb_size: u32,
+  padding: u32,
+  hwnd: u32,
+  uid: u32,
+  guid_item: GUID,
+}
 const NIM_ADD: u32 = 0;
 const NIM_MODIFY: u32 = 1;
 const NIM_DELETE: u32 = 2;
@@ -115,6 +133,8 @@ static LAST_EMITTED: LazyLock<Mutex<Vec<TrayIcon>>> = LazyLock::new(|| Mutex::ne
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static DONE: LazyLock<Mutex<Option<Receiver<()>>>> = LazyLock::new(|| Mutex::new(None));
+/// Where each icon is on screen (id, (left, top, right, bottom) physical px), from the host's UI.
+static ICON_RECTS: Mutex<Vec<(String, (i32, i32, i32, i32))>> = Mutex::new(Vec::new());
 
 thread_local! {
   static SELF_BROADCAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -261,11 +281,48 @@ fn convert_icon(handle: u32) -> Option<String> {
   }
 }
 
+/// The host's answer to a `Shell_NotifyIconGetRect` request; None when it does not know the icon
+/// (explorer is asked then).
+fn icon_rect_answer(req: &NotifyIconIdentifier32) -> Option<LRESULT> {
+  if req.magic != SHELLTRAY_SIGNATURE {
+    return None;
+  }
+  let owner = req.hwnd as i32 as isize;
+  let id = ITEMS
+    .lock()
+    .unwrap()
+    .iter()
+    .find(|i| match i.guid {
+      Some(g) if req.guid_item != GUID::zeroed() => g == req.guid_item,
+      _ => req.guid_item == GUID::zeroed() && i.owner == owner && i.uid == req.uid,
+    })
+    .map(|i| i.id())?;
+  let (l, t, r, b) = ICON_RECTS.lock().unwrap().iter().find(|(i, _)| *i == id).map(|(_, r)| *r)?;
+  let packed = match req.message {
+    1 => make_long(l as i16 as u16, t as i16 as u16),
+    2 => make_long((r - l) as i16 as u16, (b - t) as i16 as u16),
+    _ => return None,
+  };
+  Some(LRESULT(packed as i32 as isize))
+}
+
+/// The host's UI tells where the icons are (its flyout's cells, physical screen px), for
+/// `Shell_NotifyIconGetRect`. Icons not listed are answered by explorer.
+pub fn set_icon_rects(rects: Vec<(String, (i32, i32, i32, i32))>) {
+  *ICON_RECTS.lock().unwrap() = rects;
+}
+
 fn handle_copydata(h: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
   let cds = lparam.0 as *const COPYDATASTRUCT;
   let mut is_tray = false;
   if !cds.is_null() {
     let cds = unsafe { &*cds };
+    if cds.dwData == 3 && !cds.lpData.is_null() && cds.cbData as usize >= size_of::<NotifyIconIdentifier32>() {
+      let req: NotifyIconIdentifier32 = unsafe { std::ptr::read_unaligned(cds.lpData as *const NotifyIconIdentifier32) };
+      if let Some(r) = icon_rect_answer(&req) {
+        return r;
+      }
+    }
     if cds.dwData == 1 && !cds.lpData.is_null() && cds.cbData as usize >= 8 + 24 {
       is_tray = true;
       let len = (cds.cbData as usize).min(size_of::<ShellTrayData>());
