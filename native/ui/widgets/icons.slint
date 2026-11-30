@@ -61,6 +61,11 @@ export component GearIcon inherits Rectangle {
     // it goes false, eases on to the next tooth position (the gear has 8 teeth, 45 deg apart).
     in property <bool> spinning;
     property <angle> angle;
+    // The software renderer ignores `transform-rotation` (its `rotate` is a TODO in Slint 1.19),
+    // so the outline's 32 points are rotated about the centre (10, 10) here, like the tray
+    // chevron in ui/bar/bar.slint. The hole is a circle: it needs no rotation.
+    property <float> c: Math.cos(root.angle);
+    property <float> s: Math.sin(root.angle);
     width: self.size;
     height: self.size;
     Timer {
@@ -75,11 +80,47 @@ export component GearIcon inherits Rectangle {
     }
     animate angle { duration: root.spinning ? 0ms : 450ms; easing: ease-out; }
     Path {
-        transform-rotation: root.angle;
         width: 100%; height: 100%; viewbox-width: 20; viewbox-height: 20;
-        commands: "M15.34 8.69L17.32 8.89L17.32 11.11L15.34 11.31L14.70 12.85L15.96 14.39L14.39 15.96L12.85 14.70L11.31 15.34L11.11 17.32L8.89 17.32L8.69 15.34L7.15 14.70L5.61 15.96L4.04 14.39L5.30 12.85L4.66 11.31L2.68 11.11L2.68 8.89L4.66 8.69L5.30 7.15L4.04 5.61L5.61 4.04L7.15 5.30L8.69 4.66L8.89 2.68L11.11 2.68L11.31 4.66L12.85 5.30L14.39 4.04L15.96 5.61L14.70 7.15ZM7.7 10A2.3 2.3 0 1 0 12.3 10A2.3 2.3 0 1 0 7.7 10Z";
         stroke: root.ink; stroke-width: 1.6 * root.size / 20;
         stroke-line-cap: round; stroke-line-join: round;
+        // Outline from "M15.34 8.69L17.32 8.89...Z" as (dx, dy) from the centre.
+        MoveTo { x: 10 + (5.34) * root.c - (-1.31) * root.s; y: 10 + (5.34) * root.s + (-1.31) * root.c; }
+        LineTo { x: 10 + (7.32) * root.c - (-1.11) * root.s; y: 10 + (7.32) * root.s + (-1.11) * root.c; }
+        LineTo { x: 10 + (7.32) * root.c - (1.11) * root.s; y: 10 + (7.32) * root.s + (1.11) * root.c; }
+        LineTo { x: 10 + (5.34) * root.c - (1.31) * root.s; y: 10 + (5.34) * root.s + (1.31) * root.c; }
+        LineTo { x: 10 + (4.7) * root.c - (2.85) * root.s; y: 10 + (4.7) * root.s + (2.85) * root.c; }
+        LineTo { x: 10 + (5.96) * root.c - (4.39) * root.s; y: 10 + (5.96) * root.s + (4.39) * root.c; }
+        LineTo { x: 10 + (4.39) * root.c - (5.96) * root.s; y: 10 + (4.39) * root.s + (5.96) * root.c; }
+        LineTo { x: 10 + (2.85) * root.c - (4.7) * root.s; y: 10 + (2.85) * root.s + (4.7) * root.c; }
+        LineTo { x: 10 + (1.31) * root.c - (5.34) * root.s; y: 10 + (1.31) * root.s + (5.34) * root.c; }
+        LineTo { x: 10 + (1.11) * root.c - (7.32) * root.s; y: 10 + (1.11) * root.s + (7.32) * root.c; }
+        LineTo { x: 10 + (-1.11) * root.c - (7.32) * root.s; y: 10 + (-1.11) * root.s + (7.32) * root.c; }
+        LineTo { x: 10 + (-1.31) * root.c - (5.34) * root.s; y: 10 + (-1.31) * root.s + (5.34) * root.c; }
+        LineTo { x: 10 + (-2.85) * root.c - (4.7) * root.s; y: 10 + (-2.85) * root.s + (4.7) * root.c; }
+        LineTo { x: 10 + (-4.39) * root.c - (5.96) * root.s; y: 10 + (-4.39) * root.s + (5.96) * root.c; }
+        LineTo { x: 10 + (-5.96) * root.c - (4.39) * root.s; y: 10 + (-5.96) * root.s + (4.39) * root.c; }
+        LineTo { x: 10 + (-4.7) * root.c - (2.85) * root.s; y: 10 + (-4.7) * root.s + (2.85) * root.c; }
+        LineTo { x: 10 + (-5.34) * root.c - (1.31) * root.s; y: 10 + (-5.34) * root.s + (1.31) * root.c; }
+        LineTo { x: 10 + (-7.32) * root.c - (1.11) * root.s; y: 10 + (-7.32) * root.s + (1.11) * root.c; }
+        LineTo { x: 10 + (-7.32) * root.c - (-1.11) * root.s; y: 10 + (-7.32) * root.s + (-1.11) * root.c; }
+        LineTo { x: 10 + (-5.34) * root.c - (-1.31) * root.s; y: 10 + (-5.34) * root.s + (-1.31) * root.c; }
+        LineTo { x: 10 + (-4.7) * root.c - (-2.85) * root.s; y: 10 + (-4.7) * root.s + (-2.85) * root.c; }
+        LineTo { x: 10 + (-5.96) * root.c - (-4.39) * root.s; y: 10 + (-5.96) * root.s + (-4.39) * root.c; }
+        LineTo { x: 10 + (-4.39) * root.c - (-5.96) * root.s; y: 10 + (-4.39) * root.s + (-5.96) * root.c; }
+        LineTo { x: 10 + (-2.85) * root.c - (-4.7) * root.s; y: 10 + (-2.85) * root.s + (-4.7) * root.c; }
+        LineTo { x: 10 + (-1.31) * root.c - (-5.34) * root.s; y: 10 + (-1.31) * root.s + (-5.34) * root.c; }
+        LineTo { x: 10 + (-1.11) * root.c - (-7.32) * root.s; y: 10 + (-1.11) * root.s + (-7.32) * root.c; }
+        LineTo { x: 10 + (1.11) * root.c - (-7.32) * root.s; y: 10 + (1.11) * root.s + (-7.32) * root.c; }
+        LineTo { x: 10 + (1.31) * root.c - (-5.34) * root.s; y: 10 + (1.31) * root.s + (-5.34) * root.c; }
+        LineTo { x: 10 + (2.85) * root.c - (-4.7) * root.s; y: 10 + (2.85) * root.s + (-4.7) * root.c; }
+        LineTo { x: 10 + (4.39) * root.c - (-5.96) * root.s; y: 10 + (4.39) * root.s + (-5.96) * root.c; }
+        LineTo { x: 10 + (5.96) * root.c - (-4.39) * root.s; y: 10 + (5.96) * root.s + (-4.39) * root.c; }
+        LineTo { x: 10 + (4.7) * root.c - (-2.85) * root.s; y: 10 + (4.7) * root.s + (-2.85) * root.c; }
+        Close { }
+        MoveTo { x: 7.7; y: 10; }
+        ArcTo { x: 12.3; y: 10; radius-x: 2.3; radius-y: 2.3; large-arc: true; sweep: false; }
+        ArcTo { x: 7.7; y: 10; radius-x: 2.3; radius-y: 2.3; large-arc: true; sweep: false; }
+        Close { }
     }
 }
 

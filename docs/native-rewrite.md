@@ -58,8 +58,9 @@ Two crates (after phase 8): `core/` (`choc-core`) and `native/` (`choc-native`, 
     material, the tool-window style and the gel target (reading it at once left every popup
     without any of them).
   - Slint content of popups clips to `Theme.radius-panel` (8 px, the DWM radius).
-- The software renderer does not draw `transform-rotation` at in-between angles (it snaps):
-  animate a rotation by moving the path's points (the tray chevron in ui/bar/bar.slint).
+- The software renderer ignores `transform-rotation` (its `rotate` is a TODO in Slint 1.19):
+  rotate by moving the path's points (the tray chevron in ui/bar/bar.slint, GearIcon in
+  ui/widgets/icons.slint; src/gear_render_test.rs renders it offscreen to prove it turns).
 - Context menus: `context_menu.rs` (`PopupKind::ContextMenu`, items = id + label + glyph, one
   callback with the chosen id) for menus that need their own window (an app button's right
   click); `CtxSheet` (ui/widgets/context-menu.slint) for one drawn inside a popup (the

@@ -34,6 +34,8 @@ mod theme;
 mod tray_menu_fix;
 mod tray_view;
 mod updater;
+#[cfg(test)]
+mod gear_render_test;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
