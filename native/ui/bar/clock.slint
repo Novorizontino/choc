@@ -1,32 +1,20 @@
 import { Theme } from "../theme.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
 
-// Shows the time only; while the pointer is over it the date animates in (the strings are
-// formatted in Rust, src/clock.rs). `date` / `date-short` are empty when the date is turned off,
-// in which case nothing expands. Horizontal bar: the pill widens and the date slides in on the
-// left of the time. Vertical bar: the pill grows taller and the day/month fades in below the
-// minutes. `reveal` (0..1) drives both, so the width/height change is one smooth animation and
-// the neighbours in the bar layout glide along with it.
+// Shows the time only (strings are formatted in Rust, src/clock.rs). Vertical bar: hours over minutes.
 export component Clock inherits GlassButton {
     in property <string> time;
-    in property <string> date;
     in property <bool> vertical;
     in property <string> hours;
     in property <string> minutes;
-    in property <string> date-short;
 
     property <length> v-font: clamp(Theme.bar-h * 0.3, 11px, 14px);
     property <length> pad: Theme.bar-h * 0.25;
-    property <length> gap: 10px;
-    property <bool> has-date: root.vertical ? root.date-short != "" : root.date != "";
-    property <float> reveal: root.has-date && root.has-hover ? 1 : 0;
-    animate reveal { duration: Theme.dur-3; easing: ease-in-out; }
 
     clip: true;
-    width: root.vertical ? Theme.btn : 2 * root.pad + time-text.preferred-width + root.reveal * (date-text.preferred-width + root.gap);
-    height: root.vertical ? 12px + 2 * root.v-font * 1.25 + root.reveal * 14px : Theme.btn;
+    width: root.vertical ? Theme.btn : 2 * root.pad + time-text.preferred-width;
+    height: root.vertical ? 12px + 2 * root.v-font * 1.25 : Theme.btn;
 
-    // Horizontal: the time keeps its place against the right edge, the date comes in from the left.
     time-text := Text {
         visible: !root.vertical;
         x: parent.width - self.width - root.pad;
@@ -36,16 +24,6 @@ export component Clock inherits GlassButton {
         font-size: root.v-font;
         font-weight: 600;
         horizontal-alignment: right;
-    }
-    date-text := Text {
-        visible: !root.vertical;
-        x: root.pad - (1 - root.reveal) * 8px;
-        y: (parent.height - self.height) / 2;
-        opacity: root.reveal;
-        text: root.date;
-        color: Theme.muted;
-        font-size: root.v-font;
-        font-weight: 500;
     }
     if root.vertical: VerticalLayout {
         alignment: start;
@@ -62,15 +40,6 @@ export component Clock inherits GlassButton {
             color: Theme.text;
             font-size: root.v-font;
             font-weight: 600;
-            horizontal-alignment: center;
-        }
-        Text {
-            height: 14px;
-            opacity: root.reveal;
-            text: root.date-short;
-            color: Theme.muted;
-            font-size: 9.5px;
-            font-weight: 500;
             horizontal-alignment: center;
         }
     }

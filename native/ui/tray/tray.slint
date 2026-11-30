@@ -5,28 +5,28 @@ import { TrayItem } from "types.slint";
 
 export { TrayItem }
 
-// One icon cell (.tray__cell): 36 px glass square with a 20 px icon. Every mouse button reports
+// One icon cell (.tray__cell): 34 px glass square with a 16 px icon (Windows 11 size). Every mouse button reports
 // on release (the web flyout forwards mouseup), a double click reports separately.
 component TrayCell inherits Rectangle {
     in property <TrayItem> item;
     // 0 left, 1 right, 2 middle
     callback released(int);
     callback double-clicked();
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
 
     GlassSurface {
         width: parent.width;
         height: parent.height;
-        border-radius: 10px;
+        border-radius: 8px;
         hovered: ta.has-hover;
         pressed: ta.pressed;
     }
     if root.item.has-icon: Image {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 20px;
-        height: 20px;
+        width: 16px;
+        height: 16px;
         source: root.item.icon;
         image-fit: contain;
     }
@@ -52,7 +52,7 @@ export component TrayWindow inherits Window {
     always-on-top: true;
     background: transparent;
     // Rust sizes the flyout to its icons (5 columns).
-    in property <length> content-w: 224px;
+    in property <length> content-w: 202px;
     in property <length> content-h: 64px;
     width: root.content-w;
     height: root.content-h;
@@ -113,8 +113,8 @@ export component TrayWindow inherits Window {
                 vertical-alignment: center;
             }
             for item[i] in root.items: TrayCell {
-                x: 10px + Math.mod(i, 5) * 42px;
-                y: 10px + Math.floor(i / 5) * 42px;
+                x: 8px + Math.mod(i, 5) * 38px;
+                y: 8px + Math.floor(i / 5) * 38px;
                 item: item;
                 released(b) => { root.icon-click(i, b); }
                 double-clicked => { root.icon-double(i); }

@@ -55,16 +55,6 @@ pub fn format_hour(t: &LocalTime, clock24h: bool) -> String {
   format!("{h:02}")
 }
 
-/// `dd/mm` (vertical bar)
-pub fn format_day_month(t: &LocalTime) -> String {
-  format!("{:02}/{:02}", t.day, t.month)
-}
-
-/// `dd/mm/yyyy`
-pub fn format_date(t: &LocalTime) -> String {
-  format!("{:02}/{:02}/{:04}", t.day, t.month, t.year)
-}
-
 /// Milliseconds until the text changes (plus a small margin so the new second has begun).
 pub fn next_tick_ms(seconds: bool, t: &LocalTime) -> u64 {
   let (step, into) = if seconds {
@@ -97,13 +87,7 @@ mod tests {
   }
 
   #[test]
-  fn formats_date() {
-    assert_eq!(format_date(&t(0, 0, 0, 0)), "09/03/2026");
-  }
-
-  #[test]
-  fn formats_day_month_and_hour() {
-    assert_eq!(format_day_month(&t(0, 0, 0, 0)), "09/03");
+  fn formats_hour() {
     assert_eq!(format_hour(&t(15, 0, 0, 0), false), "03");
     assert_eq!(format_hour(&t(15, 0, 0, 0), true), "15");
   }

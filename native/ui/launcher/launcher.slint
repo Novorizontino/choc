@@ -260,12 +260,13 @@ export component LauncherWindow inherits Window {
                         }
                         Rectangle {
                             width: 32px;
-                            GlassButton {
+                            gear-btn := GlassButton {
                                 width: parent.width;
                                 height: 32px;
                                 y: (parent.height - self.height) / 2;
                                 clicked => { root.settings-clicked(); }
                                 GearIcon {
+                                    spinning: gear-btn.has-hover;
                                     size: 17px;
                                     ink: Theme.text;
                                     x: (parent.width - self.width) / 2;

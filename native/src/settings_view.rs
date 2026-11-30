@@ -98,7 +98,6 @@ fn apply_bool(s: &mut Settings, key: &str, v: bool) -> bool {
     "showBatteryPercent" => s.show_battery_percent = v,
     "clock24h" => s.clock24h = v,
     "clockSeconds" => s.clock_seconds = v,
-    "showDate" => s.show_date = v,
     "replaceStartMenu" => s.replace_start_menu = v,
     "replaceSearch" => s.replace_search = v,
     "replaceNotifications" => s.replace_notifications = v,
@@ -191,7 +190,6 @@ fn to_view(s: &Settings) -> SView {
     battery_pct: s.show_battery_percent,
     clock24: s.clock24h,
     seconds: s.clock_seconds,
-    date: s.show_date,
     r_start: s.replace_start_menu,
     r_search: s.replace_search,
     r_notif: s.replace_notifications,
@@ -561,7 +559,7 @@ mod tests {
     let mut s = Settings::default();
     for key in [
       "barAllMonitors", "barAutoHide", "showSearchButton", "showTaskViewButton", "showTaskbarToggle", "showBatteryPercent",
-      "clock24h", "clockSeconds", "showDate", "replaceStartMenu", "replaceSearch", "replaceNotifications",
+      "clock24h", "clockSeconds", "replaceStartMenu", "replaceSearch", "replaceNotifications",
       "replaceQuickSettings", "replaceProjectMenu", "replaceCastMenu", "replaceClipboard", "replacePowerMenu",
     ] {
       assert!(apply_bool(&mut s, key, true), "{key}");

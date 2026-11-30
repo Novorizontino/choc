@@ -439,16 +439,12 @@ impl Controller {
     };
     let t = clock::now();
     let time: SharedString = clock::format_time(&t, s.clock24h, s.clock_seconds).into();
-    let date: SharedString = if s.show_date { clock::format_date(&t).into() } else { SharedString::new() };
     let hours: SharedString = clock::format_hour(&t, s.clock24h).into();
     let minutes: SharedString = format!("{:02}", t.minute).into();
-    let short: SharedString = if s.show_date { clock::format_day_month(&t).into() } else { SharedString::new() };
     self.each(|bar| {
       bar.set_time(time.clone());
-      bar.set_date(date.clone());
       bar.set_hours(hours.clone());
       bar.set_minutes(minutes.clone());
-      bar.set_date_short(short.clone());
     });
     let wait = Duration::from_millis(clock::next_tick_ms(s.clock_seconds, &t));
     self.clock_timer.start(TimerMode::SingleShot, wait, move || {

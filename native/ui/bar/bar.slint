@@ -62,7 +62,7 @@ component TrayButton inherits GlassButton {
 
 component GearButton inherits GlassButton {
     width: Theme.btn;
-    GearIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+    GearIcon { spinning: root.has-hover; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
 }
 
 component TaskbarToggleButton inherits GlassButton {
@@ -148,10 +148,8 @@ export component Bar inherits Window {
     in property <int> battery-percent;
     in property <bool> battery-charging;
     in property <string> time;
-    in property <string> date;
     in property <string> hours;
     in property <string> minutes;
-    in property <string> date-short;
     in property <bool> taskbar-hidden;
     in property <bool> tray-open;
     // Multi-line tooltip text of the status group (shown by the tooltip popup, a later phase).
@@ -273,7 +271,6 @@ export component Bar inherits Window {
                 }
                 Clock {
                     time: root.time;
-                    date: root.date;
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 GearButton { clicked => { root.gear-clicked(); } }
@@ -345,7 +342,6 @@ export component Bar inherits Window {
                     vertical: true;
                     hours: root.hours;
                     minutes: root.minutes;
-                    date-short: root.date-short;
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 GearButton { clicked => { root.gear-clicked(); } }

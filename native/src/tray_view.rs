@@ -29,11 +29,11 @@ use crate::popups::{self, Anchor, Area, OpenCtx, PopupKind};
 use crate::{TrayItem, TrayWindow};
 
 const COLS: usize = 5;
-const CELL: f32 = 36.0;
-const GAP: f32 = 6.0;
-const PAD: f32 = 10.0;
+const CELL: f32 = 34.0;
+const GAP: f32 = 4.0;
+const PAD: f32 = 8.0;
 /// Logical size of an icon in its cell.
-const ICON: f32 = 20.0;
+const ICON: f32 = 16.0;
 /// How long after an icon click a loss of focus is assumed to come from that click.
 const CLICK_GRACE: Duration = Duration::from_secs(5);
 
@@ -288,18 +288,18 @@ mod tests {
 
   #[test]
   fn cells_follow_the_slint_grid() {
-    // tray.slint: x 10 + col * 42, y 10 + row * 42, 36 px cells
-    assert_eq!(cell_rect(0, (100, 200), 1.0), Area { left: 110, top: 210, right: 146, bottom: 246 });
-    assert_eq!(cell_rect(6, (100, 200), 1.0), Area { left: 152, top: 252, right: 188, bottom: 288 });
-    assert_eq!(cell_rect(4, (0, 0), 1.5), Area { left: 267, top: 15, right: 321, bottom: 69 });
+    // tray.slint: x 8 + col * 38, y 8 + row * 38, 34 px cells
+    assert_eq!(cell_rect(0, (100, 200), 1.0), Area { left: 108, top: 208, right: 142, bottom: 242 });
+    assert_eq!(cell_rect(6, (100, 200), 1.0), Area { left: 146, top: 246, right: 180, bottom: 280 });
+    assert_eq!(cell_rect(4, (0, 0), 1.5), Area { left: 240, top: 12, right: 291, bottom: 63 });
   }
 
   #[test]
   fn size_follows_the_icon_count() {
-    assert_eq!(flyout_size(0), (224.0, 64.0));
-    assert_eq!(flyout_size(1), (224.0, 56.0));
-    assert_eq!(flyout_size(5), (224.0, 56.0));
-    assert_eq!(flyout_size(6), (224.0, 98.0));
-    assert_eq!(flyout_size(11), (224.0, 140.0));
+    assert_eq!(flyout_size(0), (202.0, 64.0));
+    assert_eq!(flyout_size(1), (202.0, 50.0));
+    assert_eq!(flyout_size(5), (202.0, 50.0));
+    assert_eq!(flyout_size(6), (202.0, 88.0));
+    assert_eq!(flyout_size(11), (202.0, 126.0));
   }
 }

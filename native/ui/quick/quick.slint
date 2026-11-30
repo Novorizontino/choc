@@ -334,9 +334,9 @@ export component QuickWindow inherits Window {
                             }
                         }
                         if !root.battery-present: Rectangle { horizontal-stretch: 1; }
-                        IconBtn {
+                        gear-btn := IconBtn {
                             clicked => { root.open-settings("ms-settings:"); }
-                            GearIcon { size: 18px; }
+                            GearIcon { size: 18px; spinning: gear-btn.has-hover; }
                         }
                     }
                 }
