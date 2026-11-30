@@ -9,14 +9,20 @@
 //! The popup opens next to the text caret of the window in front (`Placement::NearCaret`, see
 //! `caret.rs`), centered when there is none.
 //!
-//! A paste is three steps, like the web: put the item on the system clipboard (worker), hide the
-//! popup so the window that had the focus gets it back, foreground and focused control (UI
-//! thread, `popups::hide_inner` + `caret::restore_focus`), then send Ctrl+V (worker) once that
-//! focus give-back has settled.
+//! Like the Windows Win+V panel, the popup never takes the foreground (`Hooks::no_activate`, see
+//! popups.rs): the field the user is typing in keeps its focus, caret and selection. Clicks reach
+//! the popup without activating it. Keys don't: while it is open, Choc's keyboard hook asks
+//! `key_filter`, which claims Up, Down, Home, End, Enter, Esc and Delete (posted to the UI thread
+//! as the same codes `MenuKeys` sends) and closes the popup on any other key press, letting that
+//! key reach the field (typing goes on where it was). Modifiers, lock and media keys do nothing.
+//!
+//! A paste: put the item on the system clipboard (worker), hide the popup (UI thread), send
+//! Ctrl+V (worker). The field never lost the focus, so nothing has to be given back first.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,7 +32,15 @@ use choc_core::host::Menu;
 use choc_core::windows_list;
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 
-use super::{Key, Nav, Out, set_shown, spawn};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+  GetAsyncKeyState, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LAUNCH_APP2,
+  VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN,
+  VK_SCROLL, VK_SHIFT, VK_UP, VK_VOLUME_MUTE,
+};
+
+use super::{
+  KEY_DELETE, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, Key, Nav, Out, set_shown, spawn,
+};
 use crate::center_view::{decode_image, parse_iso_utc};
 use crate::popups::{self, OpenCtx, PopupKind};
 use crate::{ClipRow, ClipboardWindow};
@@ -39,8 +53,6 @@ const TEXT_MAX_CHARS: usize = 600;
 const TEXT_MAX_LINES: usize = 8;
 /// How long the paste waits for the popup to be hidden before sending the keys anyway.
 const HIDE_WAIT: Duration = Duration::from_millis(500);
-/// Margin after the popup's second focus give-back before Ctrl+V goes out.
-const FOCUS_SETTLE: Duration = Duration::from_millis(20);
 
 // --- Pure logic -----------------------------------------------------------------------------------------
 
@@ -80,6 +92,80 @@ pub fn preview(text: &str) -> String {
     out.push_str(line);
   }
   out.chars().take(TEXT_MAX_CHARS).collect()
+}
+
+/// What a key press does while the popup is open (the keyboard hook asks, see `key_filter`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookKey {
+  /// A menu key: swallowed, sent to the menu as this `MenuKeys` code.
+  Menu(i32),
+  /// Typing: the popup closes and the key goes on to the field.
+  Close,
+  /// Modifiers, lock and media keys: passed through, the popup stays.
+  Ignore,
+}
+
+fn is(vk: u32, k: VIRTUAL_KEY) -> bool {
+  vk == k.0 as u32
+}
+
+/// The decision for a key-down `vk`; `ctrl_or_alt`: Ctrl or Alt is held (a shortcut for the app,
+/// not a menu key).
+pub fn hook_key(vk: u32, ctrl_or_alt: bool) -> HookKey {
+  let passive = [
+    VK_SHIFT, VK_LSHIFT, VK_RSHIFT, VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_MENU, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN,
+    VK_CAPITAL, VK_NUMLOCK, VK_SCROLL,
+  ];
+  if passive.iter().any(|k| is(vk, *k)) || (VK_VOLUME_MUTE.0 as u32..=VK_LAUNCH_APP2.0 as u32).contains(&vk) {
+    return HookKey::Ignore;
+  }
+  if ctrl_or_alt {
+    return HookKey::Close;
+  }
+  let menu = [
+    (VK_UP, KEY_UP),
+    (VK_DOWN, KEY_DOWN),
+    (VK_HOME, KEY_HOME),
+    (VK_END, KEY_END),
+    (VK_RETURN, KEY_ENTER),
+    (VK_ESCAPE, KEY_ESCAPE),
+    (VK_DELETE, KEY_DELETE),
+  ];
+  match menu.iter().find(|(k, _)| is(vk, *k)) {
+    Some((_, code)) => HookKey::Menu(*code),
+    None => HookKey::Close,
+  }
+}
+
+/// The popup is open: `key_filter` routes the keys (set in `after_show`, cleared in `hidden`,
+/// or by the filter itself when a key closes it).
+static KEYS_ON: AtomicBool = AtomicBool::new(false);
+
+/// `keyhook::KeyFilter`, inside the keyboard hook's callback: an atomic, a state read, a post.
+pub fn key_filter(vk: u32, repeat: bool) -> bool {
+  if !KEYS_ON.load(Ordering::SeqCst) {
+    return false;
+  }
+  let held = |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0;
+  match hook_key(vk, held(VK_CONTROL) || held(VK_MENU)) {
+    HookKey::Menu(code) => {
+      if code == KEY_ESCAPE {
+        KEYS_ON.store(false, Ordering::SeqCst);
+      }
+      let _ = slint::invoke_from_event_loop(move || {
+        with_view(|v| v.key(code));
+      });
+      true
+    }
+    // Not for the repeat of a key swallowed before (the V of Win+V): that is not typing.
+    HookKey::Close if !repeat => {
+      // Off now: the next keys must reach the field even before the UI thread hides it.
+      KEYS_ON.store(false, Ordering::SeqCst);
+      let _ = slint::invoke_from_event_loop(|| popups::hide(PopupKind::Clipboard, false));
+      false
+    }
+    HookKey::Close | HookKey::Ignore => false,
+  }
 }
 
 fn now_secs() -> i64 {
@@ -208,16 +294,14 @@ impl View {
         eprintln!("[clipboard] {e}");
         return;
       }
-      // Hide the popup (the previous window gets the focus back), then Ctrl+V into it.
+      // Hide the popup, then Ctrl+V into the field, which kept the focus all along.
       let (tx, rx) = mpsc::channel::<()>();
       let sent = slint::invoke_from_event_loop(move || {
         popups::hide(PopupKind::Clipboard, false);
         let _ = tx.send(());
       });
-      if sent.is_ok() && rx.recv_timeout(HIDE_WAIT).is_ok() {
-        // The popup gives the focus back to the field now and checks again after
-        // FOCUS_RECHECK (the app's own re-activation may move it): paste after that.
-        std::thread::sleep(popups::FOCUS_RECHECK + FOCUS_SETTLE);
+      if sent.is_ok() {
+        let _ = rx.recv_timeout(HIDE_WAIT);
       }
       clipboard::send_paste_keys();
     });
@@ -365,13 +449,14 @@ pub fn after_show() {
   with_view(|v| {
     if let Some(win) = v.win.upgrade() {
       win.invoke_reset_scroll();
-      win.invoke_focus_panel();
     }
   });
+  KEYS_ON.store(true, Ordering::SeqCst);
   refresh();
 }
 
 pub fn hidden() {
+  KEYS_ON.store(false, Ordering::SeqCst);
   set_shown(Menu::Clipboard, false);
 }
 
@@ -398,6 +483,36 @@ mod tests {
     assert_eq!(fit(400, 400, 324.0, 110.0), (110.0, 110.0));
     assert_eq!(fit(1000, 100, 324.0, 110.0), (324.0, 32.0));
     assert_eq!(fit(0, 10, 324.0, 110.0), (0.0, 0.0));
+  }
+
+  #[test]
+  fn menu_keys_are_claimed() {
+    assert_eq!(hook_key(VK_UP.0 as u32, false), HookKey::Menu(KEY_UP));
+    assert_eq!(hook_key(VK_DOWN.0 as u32, false), HookKey::Menu(KEY_DOWN));
+    assert_eq!(hook_key(VK_HOME.0 as u32, false), HookKey::Menu(KEY_HOME));
+    assert_eq!(hook_key(VK_END.0 as u32, false), HookKey::Menu(KEY_END));
+    assert_eq!(hook_key(VK_RETURN.0 as u32, false), HookKey::Menu(KEY_ENTER));
+    assert_eq!(hook_key(VK_ESCAPE.0 as u32, false), HookKey::Menu(KEY_ESCAPE));
+    assert_eq!(hook_key(VK_DELETE.0 as u32, false), HookKey::Menu(KEY_DELETE));
+  }
+
+  #[test]
+  fn typing_closes_and_modifiers_do_nothing() {
+    assert_eq!(hook_key(b'A' as u32, false), HookKey::Close);
+    assert_eq!(hook_key(b' ' as u32, false), HookKey::Close);
+    assert_eq!(hook_key(0x25, false), HookKey::Close); // Left
+    assert_eq!(hook_key(0x09, false), HookKey::Close); // Tab
+    assert_eq!(hook_key(VK_LSHIFT.0 as u32, false), HookKey::Ignore);
+    assert_eq!(hook_key(VK_RCONTROL.0 as u32, true), HookKey::Ignore);
+    assert_eq!(hook_key(VK_CAPITAL.0 as u32, false), HookKey::Ignore);
+    assert_eq!(hook_key(VK_VOLUME_MUTE.0 as u32, false), HookKey::Ignore);
+  }
+
+  #[test]
+  fn shortcuts_with_ctrl_or_alt_go_to_the_app() {
+    assert_eq!(hook_key(VK_DOWN.0 as u32, true), HookKey::Close);
+    assert_eq!(hook_key(VK_RETURN.0 as u32, true), HookKey::Close);
+    assert_eq!(hook_key(b'V' as u32, true), HookKey::Close);
   }
 
   #[test]

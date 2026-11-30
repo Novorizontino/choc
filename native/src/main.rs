@@ -153,6 +153,7 @@ fn install_host() {
     request_zorder: appbar::request_zorder,
   });
   keyhook::set_handler(on_hotkey);
+  keyhook::set_key_filter(menus::clipboard_menu::key_filter);
 }
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
@@ -350,7 +351,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .with_winit_window_attributes_hook(|a| {
       use winit::platform::windows::WindowAttributesExtWindows;
       // Every Choc window is a tool window; only the settings window keeps its taskbar button.
-      a.with_skip_taskbar(!settings_view::take_normal_next())
+      let a = a.with_skip_taskbar(!settings_view::take_normal_next());
+      // A non-activating popup (the clipboard history): winit shows it with SW_SHOWNOACTIVATE.
+      if popups::take_no_activate_next() { a.with_active(false) } else { a }
     });
   if let Some(r) = &renderer {
     selector = selector.renderer_name(r.clone());
@@ -386,6 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       after_show: tray_view::after_show,
       hidden: tray_view::hidden,
       keep_on_blur: tray_view::keep_on_blur,
+      ..popups::Hooks::NONE
     },
   );
 
@@ -446,7 +450,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   );
 
   // Clipboard history: next to the text caret of the window in front; centered in the upper third
-  // of the free area of its monitor when no caret is found.
+  // of the free area of its monitor when no caret is found. It never takes the foreground (the
+  // field keeps its focus); its keys come from the keyboard hook (`key_filter`).
+  popups::set_no_activate_next();
   let clipboard_win = ClipboardWindow::new()?;
   menus::clipboard_menu::install(&clipboard_win);
   popups::register(
@@ -457,6 +463,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       prepare: menus::clipboard_menu::prepare,
       after_show: menus::clipboard_menu::after_show,
       hidden: menus::clipboard_menu::hidden,
+      no_activate: true,
       ..popups::Hooks::NONE
     },
   );

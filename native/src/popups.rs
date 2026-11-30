@@ -7,6 +7,21 @@
 //! caret-placed popup, the keyboard focus inside it: `caret::restore_focus`), hiding on focus loss, the "reopen" guard (a click on
 //! the bar button that hid the popup by blur must not open it again) and DWM rounded corners.
 //!
+//! **Non-activating popups** (`Hooks::no_activate`, the clipboard history): like the Windows
+//! Win+V panel, the window never takes the foreground, so the field the user was typing in keeps
+//! its keyboard focus, caret and selection. Three things make that hold:
+//! - the winit window is created with `with_active(false)` (main.rs's attributes hook reads
+//!   `take_no_activate_next`): winit then shows it with `SW_SHOWNOACTIVATE` on every
+//!   `set_visible(true)` (window_state.rs `apply_diff`), never `SW_SHOW`;
+//! - `WS_EX_NOACTIVATE` (set in `attach`, kept across winit's style rewrites by the frame
+//!   subclass in dwm.rs) and a subclass answering `WM_MOUSEACTIVATE` with `MA_NOACTIVATE`: clicks
+//!   work without activating it;
+//! - no `force_foreground` on open and no foreground / focus give-back on hide.
+//!
+//! It never has the focus, so it can't close on blur: `outside_tick` closes it when the
+//! foreground window changes or a mouse button goes down outside it. Its keys come from the
+//! keyboard hook (`menus::clipboard_menu::key_filter`).
+//!
 //! To add a popup kind:
 //! 1. A Slint `Window` component with `in property <bool> open` (drives the enter animation: the
 //!    close has duration 0) and `out property <float> content-opacity` (read before `open` is set,
@@ -20,17 +35,23 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
   GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
   MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::{
+  GetCursorPos, GetForegroundWindow, GetWindowRect, HWND_TOPMOST, IsWindow, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
+  SWP_NOSIZE, SetForegroundWindow, SetWindowPos, WM_MOUSEACTIVATE,
+};
 
 use crate::{appbar, caret, dwm, theme};
 
@@ -39,7 +60,11 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 /// How often a popup that kept its place on blur checks whether it should go now.
 const WATCH_EVERY: Duration = Duration::from_millis(80);
 /// When a `NearCaret` popup's focus give-back checks again (after the app's own activation).
-pub const FOCUS_RECHECK: Duration = Duration::from_millis(50);
+const FOCUS_RECHECK: Duration = Duration::from_millis(50);
+/// How often an open non-activating popup checks the foreground window and the mouse buttons.
+const OUTSIDE_EVERY: Duration = Duration::from_millis(40);
+/// Subclass id of the non-activating popups (`WM_MOUSEACTIVATE`); dwm.rs uses 0xC40D.
+const NO_ACTIVATE_SUBCLASS_ID: usize = 0xC40E;
 
 // --- Pure placement math (physical px) --------------------------------------------------------------
 
@@ -127,6 +152,20 @@ pub fn near_rect_position(caret: Area, size: (i32, i32), work: Area, gap: i32, m
 }
 
 /// Bottom-right corner of the work area: where a flyout goes when nothing anchors it (a hotkey).
+impl Area {
+  fn contains(&self, p: (i32, i32)) -> bool {
+    p.0 >= self.left && p.0 < self.right && p.1 >= self.top && p.1 < self.bottom
+  }
+}
+
+/// Whether an open non-activating popup (`me`, at `rect`) closes now: the foreground moved away
+/// from the window that had it at open (`fg_open`; 0 and the popup itself don't count, they are
+/// transient), or a mouse button is (or was just) down while the pointer is outside the popup.
+pub fn outside_close(fg_now: isize, fg_open: isize, me: isize, button: bool, cursor: (i32, i32), rect: Area) -> bool {
+  let fg_moved = fg_now != 0 && fg_now != fg_open && fg_now != me;
+  fg_moved || (button && !rect.contains(cursor))
+}
+
 pub fn corner_position(work: Area, size: (i32, i32), margin: i32) -> (i32, i32) {
   (
     clamp(work.right - size.0 - margin, work.left, work.right - size.0),
@@ -159,7 +198,8 @@ pub enum Placement {
   /// Below (or above) the text caret of the window in front when it opens (Win+V), on that
   /// caret's monitor; centered like `Centered` on the foreground window's monitor when no caret
   /// is found. The anchor is ignored. On hide it also gives the keyboard focus back to the
-  /// control that had it (taking the foreground can leave that window without one).
+  /// control that had it (taking the foreground can leave that window without one), unless the
+  /// popup is non-activating (`Hooks::no_activate`: the focus never moved).
   NearCaret { y_frac: f64 },
 }
 
@@ -205,10 +245,28 @@ pub struct Hooks {
   /// Asked when the window loses focus: `true` keeps it open for now (the manager asks again
   /// every 80 ms until the answer is `false` or the focus is back).
   pub keep_on_blur: fn() -> bool,
+  /// The window never takes the foreground (see the module docs). Create it right after
+  /// `set_no_activate_next()` so its winit window gets `with_active(false)`.
+  pub no_activate: bool,
 }
 
 impl Hooks {
-  pub const NONE: Hooks = Hooks { prepare: |_| {}, after_show: || {}, hidden: || {}, keep_on_blur: || false };
+  pub const NONE: Hooks =
+    Hooks { prepare: |_| {}, after_show: || {}, hidden: || {}, keep_on_blur: || false, no_activate: false };
+}
+
+static NO_ACTIVATE_NEXT: AtomicBool = AtomicBool::new(false);
+
+/// The next window adapter Slint creates is a non-activating popup's. Call right before its
+/// `Window::new()`; `register` checks that the flag was used.
+pub fn set_no_activate_next() {
+  NO_ACTIVATE_NEXT.store(true, Ordering::SeqCst);
+}
+
+/// Read (and cleared) by the winit attributes hook in main.rs: the window being created must be
+/// shown without activation (`WindowAttributes::with_active(false)`).
+pub fn take_no_activate_next() -> bool {
+  NO_ACTIVATE_NEXT.swap(false, Ordering::SeqCst)
 }
 
 /// What the manager needs from a Slint popup window component (see `popup_window!`).
@@ -295,6 +353,9 @@ struct Mgr {
   /// The popup that last hid on focus loss, and when.
   blur_hidden: Cell<Option<(PopupKind, Instant)>>,
   watch: Timer,
+  /// A non-activating popup: the foreground window when it opened, and its close watch.
+  outside_fg: Cell<isize>,
+  outside: Timer,
 }
 
 thread_local! {
@@ -304,6 +365,8 @@ thread_local! {
     target: Cell::new(caret::Target { fg: 0, focus: 0, caret: None }),
     blur_hidden: Cell::new(None),
     watch: Timer::default(),
+    outside_fg: Cell::new(0),
+    outside: Timer::default(),
   };
 }
 
@@ -318,7 +381,11 @@ fn find(kind: PopupKind) -> Option<Rc<Popup>> {
 /// Registers a popup window. Call once per kind at startup, before `init_windows`. The window
 /// is parked off screen until it is created.
 pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: PopupKind, placement: Placement, hooks: Hooks) {
+  // `window()` creates the window adapter (and runs the winit attributes hook) if `new()` didn't.
   ComponentHandle::window(win).set_position(PhysicalPosition::new(-32000, -32000));
+  if hooks.no_activate && take_no_activate_next() {
+    eprintln!("[popup] {kind:?}: set_no_activate_next was not consumed, the window may take the foreground");
+  }
   let popup = Rc::new(Popup {
     kind,
     win: Box::new(win.clone_strong()),
@@ -393,7 +460,13 @@ fn attach(p: &Popup) -> Attach {
   let s = choc_core::settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   dwm::backdrop(h, true, &s.material, dark);
-  appbar::make_tool_window(h, false);
+  // WS_EX_NOACTIVATE survives winit's style rewrites: dwm's frame subclass keeps it.
+  appbar::make_tool_window(h, p.hooks.no_activate);
+  if p.hooks.no_activate
+    && !unsafe { SetWindowSubclass(h, Some(no_activate_subclass), NO_ACTIVATE_SUBCLASS_ID, 0) }.as_bool()
+  {
+    eprintln!("[popup] {:?}: SetWindowSubclass failed", p.kind);
+  }
   Attach::New
 }
 
@@ -548,7 +621,8 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   }
   let others: Vec<Rc<Popup>> = all().into_iter().filter(|o| o.kind != kind && o.open.get()).collect();
   for o in &others {
-    hide_inner(o, false, false);
+    // A non-activating popup won't take the foreground over: hand it back to the app now.
+    hide_inner(o, false, p.hooks.no_activate);
   }
   if others.is_empty() {
     MGR.with(|m| m.prev_fg.set(unsafe { GetForegroundWindow() }.0 as isize));
@@ -573,7 +647,17 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   }
   // Ask the capture thread for this window's first frame now instead of at its next tick.
   crate::gel::wake();
-  dwm::force_foreground(HWND(p.hwnd.get() as *mut _));
+  let me = HWND(p.hwnd.get() as *mut _);
+  if p.hooks.no_activate {
+    unsafe {
+      // Shown with SW_SHOWNOACTIVATE (winit, `with_active(false)`): only raise it in the
+      // topmost band, above the bars and the app in front.
+      let _ = SetWindowPos(me, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    start_outside_watch(kind);
+  } else {
+    dwm::force_foreground(me);
+  }
   p.win.settle();
   p.win.set_open(true);
   (p.hooks.after_show)();
@@ -646,7 +730,10 @@ fn hide_inner(p: &Popup, blur: bool, give_back: bool) {
   if blur {
     MGR.with(|m| m.blur_hidden.set(Some((p.kind, Instant::now()))));
   }
-  if give_back {
+  if p.hooks.no_activate {
+    // It never had the foreground nor the focus: nothing to give back.
+    MGR.with(|m| m.outside.stop());
+  } else if give_back {
     unsafe {
       // Hand the foreground back first: if Windows picks the next window itself, it can pick the
       // cloaked Start menu host, which then opens.
@@ -668,7 +755,7 @@ fn hide_inner(p: &Popup, blur: bool, give_back: bool) {
 
 /// Puts the keyboard focus back on the control that had it when the `NearCaret` popup opened:
 /// now, and once more after the target app handled its re-activation (it may focus its main
-/// window there). The clipboard paste waits for both before sending Ctrl+V.
+/// window there). Not for non-activating popups (the clipboard history).
 fn give_focus_back() {
   let t = MGR.with(|m| m.target.get());
   if t.focus == 0 || t.fg != MGR.with(|m| m.prev_fg.get()) {
@@ -687,7 +774,7 @@ pub fn focus_lost(hwnd: isize) {
   if hwnd == 0 {
     return;
   }
-  if let Some(p) = all().into_iter().find(|p| p.open.get() && p.hwnd.get() == hwnd) {
+  if let Some(p) = all().into_iter().find(|p| p.open.get() && p.hwnd.get() == hwnd && !p.hooks.no_activate) {
     let kind = p.kind;
     Timer::single_shot(Duration::ZERO, move || blur(kind));
   }
@@ -717,6 +804,58 @@ fn watch_tick(kind: PopupKind) {
   if !(p.hooks.keep_on_blur)() {
     stop();
     hide_inner(&p, true, true);
+  }
+}
+
+// --- Non-activating popups -----------------------------------------------------------------------------
+
+/// Clicks on a non-activating popup must not activate it (not left to DefWindowProc).
+unsafe extern "system" fn no_activate_subclass(
+  h: HWND,
+  msg: u32,
+  wparam: WPARAM,
+  lparam: LPARAM,
+  _id: usize,
+  _data: usize,
+) -> LRESULT {
+  if msg == WM_MOUSEACTIVATE {
+    return LRESULT(MA_NOACTIVATE as isize);
+  }
+  unsafe { DefSubclassProc(h, msg, wparam, lparam) }
+}
+
+/// A mouse button is down, or was pressed since the last call (a click shorter than a tick).
+fn mouse_button_pressed() -> bool {
+  [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().fold(false, |any, vk| {
+    let s = unsafe { GetAsyncKeyState(vk.0 as i32) } as u16;
+    any | (s & 0x8001 != 0)
+  })
+}
+
+/// Records the window in front and starts the close watch of the non-activating popup `kind`.
+fn start_outside_watch(kind: PopupKind) {
+  let fg = unsafe { GetForegroundWindow() }.0 as isize;
+  // Clears the "pressed since the last call" bits of clicks made before the popup opened.
+  let _ = mouse_button_pressed();
+  MGR.with(|m| {
+    m.outside_fg.set(fg);
+    m.outside.start(TimerMode::Repeated, OUTSIDE_EVERY, move || outside_tick(kind));
+  });
+}
+
+fn outside_tick(kind: PopupKind) {
+  let Some(p) = find(kind).filter(|p| p.open.get()) else {
+    return MGR.with(|m| m.outside.stop());
+  };
+  let me = p.hwnd.get();
+  let fg = unsafe { GetForegroundWindow() }.0 as isize;
+  let button = mouse_button_pressed();
+  let mut cursor = POINT::default();
+  let mut rect = RECT::default();
+  let known = unsafe { GetCursorPos(&mut cursor).is_ok() && GetWindowRect(HWND(me as *mut _), &mut rect).is_ok() };
+  let fg_open = MGR.with(|m| m.outside_fg.get());
+  if outside_close(fg, fg_open, me, button && known, (cursor.x, cursor.y), rect.into()) {
+    hide_inner(&p, false, false);
   }
 }
 
@@ -825,5 +964,26 @@ mod tests {
   #[test]
   fn corner_fallback_is_bottom_right() {
     assert_eq!(corner_position(WORK, SIZE, 8), (1920 - 224 - 8, 1080 - 100 - 8));
+  }
+
+  const POPUP: Area = Area { left: 100, top: 100, right: 500, bottom: 600 };
+
+  #[test]
+  fn non_activating_popup_stays_while_nothing_happens() {
+    assert!(!outside_close(7, 7, 9, false, (0, 0), POPUP));
+    // A click inside it (a row, a button).
+    assert!(!outside_close(7, 7, 9, true, (300, 300), POPUP));
+    // Transient foreground values.
+    assert!(!outside_close(0, 7, 9, false, (0, 0), POPUP));
+    assert!(!outside_close(9, 7, 9, false, (0, 0), POPUP));
+  }
+
+  #[test]
+  fn non_activating_popup_closes_on_foreground_change_or_outside_click() {
+    assert!(outside_close(8, 7, 9, false, (300, 300), POPUP));
+    assert!(outside_close(7, 7, 9, true, (50, 300), POPUP));
+    // The right and bottom edges are outside.
+    assert!(outside_close(7, 7, 9, true, (500, 300), POPUP));
+    assert!(outside_close(7, 7, 9, true, (300, 600), POPUP));
   }
 }

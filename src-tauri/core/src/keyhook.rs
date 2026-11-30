@@ -31,6 +31,12 @@
 //! process's WH_KEYBOARD_LL hook. Measured live: zero callbacks, the Win key reached the system
 //! and opened Start. See tauri-apps/wry#1761.
 //!
+//! **Key filter (`set_key_filter`)** - the host can claim plain key presses while one of its
+//! non-activating popups is open (the native clipboard history keeps the user's field focused,
+//! so its arrows / Enter / Esc come from here). The filter is asked about every key-down while
+//! no Win key is held; it must be as cheap as the rest of the callback (an atomic, a post). A
+//! claimed key-down is swallowed with its repeats and key-up.
+//!
 //! **Start not replaced** — Win passes through as usual; only the Win+key combos Choc owns are
 //! swallowed, and the Win key-up is then re-sent after a dummy key (VK 0xE8, the AutoHotkey
 //! "menu mask") so Start doesn't open on it.
@@ -99,6 +105,17 @@ static HANDLER: OnceLock<Handler> = OnceLock::new();
 /// Installs the host's handler (before `start`); hotkeys do nothing until then.
 pub fn set_handler(handler: Handler) {
   let _ = HANDLER.set(handler);
+}
+
+/// Asked about a key-down (`vk`; `repeat`: an auto-repeat of a key already swallowed) while no
+/// Win key is held: `true` swallows it. Runs inside the hook callback: no blocking, no I/O.
+pub type KeyFilter = fn(vk: u32, repeat: bool) -> bool;
+
+static FILTER: OnceLock<KeyFilter> = OnceLock::new();
+
+/// Installs the host's key filter (once).
+pub fn set_key_filter(filter: KeyFilter) {
+  let _ = FILTER.set(filter);
 }
 
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -220,6 +237,13 @@ fn handle(vk: u32, scan: u32, extended: bool, up: bool) -> bool {
         return true;
       }
       return false;
+    }
+    if st.win.is_none()
+      && let Some(filter) = FILTER.get()
+      && filter(vk, st.eaten[idx])
+    {
+      st.eaten[idx] = true;
+      return true;
     }
     if st.eaten[idx] {
       return true; // auto-repeat of a swallowed key

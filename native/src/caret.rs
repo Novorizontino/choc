@@ -1,7 +1,7 @@
 //! Where the user is typing: the text caret of another app's window, in physical screen px, and
 //! the window that has the keyboard focus (so it can get it back when a popup closes).
 //!
-//! `capture_for` runs on the UI thread before a popup takes the foreground. The caret comes from the
+//! `capture_for` runs on the UI thread before a popup is shown. The caret comes from the
 //! first source that knows it:
 //! 1. `GetGUIThreadInfo` of the foreground thread: the system caret (classic Win32 edits, many
 //!    native apps). Cheap, sends no message: done inline.
@@ -15,7 +15,9 @@
 //! the caller falls back to a centered popup.
 //!
 //! `restore_focus` gives the keyboard focus back to the recorded child (AttachThreadInput +
-//! SetFocus): taking the foreground can leave the target thread with no focused control.
+//! SetFocus): taking the foreground can leave the target thread with no focused control. Only an
+//! activating popup needs it: the clipboard history (Win+V) never takes the foreground, so the
+//! field keeps its focus (see popups.rs, non-activating popups).
 
 use std::sync::mpsc;
 use std::time::Duration;
