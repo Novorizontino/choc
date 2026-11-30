@@ -1,5 +1,5 @@
 //! Self-update, a port of src-tauri/src/updater.rs without Tauri: the same latest.json on the
-//! public releases repo, the same minisign key (tauri.conf.json > plugins.updater.pubkey) and the
+//! releases of the public repo, the same minisign key (tauri.conf.json > plugins.updater.pubkey) and the
 //! same NSIS launch (`/P /UPDATE /R /ARGS`, like tauri-plugin-updater in passive mode).
 //!
 //! The native build reads only its own platform key, [`PLATFORM`] (`windows-x86_64-native`): the
@@ -18,7 +18,7 @@ use base64::Engine;
 use minisign_verify::{PublicKey, Signature};
 
 /// latest.json of the releases repo. Phase 8 publishes the native releases here too.
-pub const ENDPOINT: &str = "https://github.com/Fooyer/choc-releases/releases/latest/download/latest.json";
+pub const ENDPOINT: &str = "https://github.com/Novorizontino/choc/releases/latest/download/latest.json";
 /// The platform key the native build reads in latest.json (the web reads `windows-x86_64`).
 pub const PLATFORM: &str = "windows-x86_64-native";
 /// tauri.conf.json > plugins.updater.pubkey (base64 of the minisign public key file).
@@ -448,8 +448,8 @@ mod tests {
     "notes": "Barra nativa",
     "pub_date": "2026-12-01T00:00:00Z",
     "platforms": {
-      "windows-x86_64": { "signature": "d2Vi", "url": "https://github.com/Fooyer/choc-releases/releases/download/v0.2.0/Choc_0.2.0_x64-setup.exe" },
-      "windows-x86_64-native": { "signature": "bmF0aXZl", "url": "https://github.com/Fooyer/choc-releases/releases/download/v0.2.0/Choc-native_0.2.0_x64-setup.exe" }
+      "windows-x86_64": { "signature": "d2Vi", "url": "https://github.com/Novorizontino/choc/releases/download/v0.2.0/Choc_0.2.0_x64-setup.exe" },
+      "windows-x86_64-native": { "signature": "bmF0aXZl", "url": "https://github.com/Novorizontino/choc/releases/download/v0.2.0/Choc-native_0.2.0_x64-setup.exe" }
     }
   }"#;
 
@@ -466,7 +466,7 @@ mod tests {
   fn web_only_releases_are_skipped() {
     // What scripts/release.ps1 publishes today: only the web installer.
     let web = r#"{"version":"0.1.0","notes":"","pub_date":"2026-11-01T00:00:00Z",
-      "platforms":{"windows-x86_64":{"signature":"c2ln","url":"https://github.com/Fooyer/choc-releases/releases/download/v0.1.0/Choc_0.1.0_x64-setup.exe"}}}"#;
+      "platforms":{"windows-x86_64":{"signature":"c2ln","url":"https://github.com/Novorizontino/choc/releases/download/v0.1.0/Choc_0.1.0_x64-setup.exe"}}}"#;
     assert_eq!(parse_manifest(web).unwrap(), None);
     assert_eq!(parse_manifest(r#"{"version":"9.0.0"}"#).unwrap(), None);
   }

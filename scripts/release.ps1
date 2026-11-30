@@ -1,4 +1,4 @@
-# Builds a signed Choc installer and publishes it as a release on the public releases repo,
+# Builds a signed Choc installer and publishes it as a release on the public repo (Novorizontino/choc),
 # with the latest.json the in-app updater reads (tauri.conf.json > plugins.updater).
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\release.ps1 -Notes "What changed"
@@ -8,7 +8,7 @@
 # copies can never be updated again).
 param(
   [string]$Notes = "",
-  [string]$Repo = "Fooyer/choc-releases"
+  [string]$Repo = "Novorizontino/choc"
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

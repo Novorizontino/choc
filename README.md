@@ -2,6 +2,10 @@
 
 Barra de tarefas no topo da tela para Windows 11, feita com Tauri 2 + React + Vite, com o visual Gel do Novorizontino.
 
+## Instalar
+
+Baixe o instalador em [Releases](https://github.com/Novorizontino/choc/releases/latest). O app se atualiza sozinho pelos releases deste repositório.
+
 ## Rodar
 
 ```
@@ -37,3 +41,7 @@ src-tauri\target\debug\choc.exe --restore-taskbar
 - O desfoque vem do acrílico nativo do Windows; o CSS faz o brilho, as bordas e o reflexo do Gel.
 - Iniciar, Pesquisa e Configurações rápidas abrem os painéis do próprio Windows, na posição deles.
 - Apps que posicionam o menu ao lado do ícone da bandeja podem abri-lo no lugar errado.
+
+## Licença
+
+[MIT](LICENSE).

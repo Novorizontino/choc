@@ -1,4 +1,4 @@
-//! Self-update from the public releases repo (Fooyer/choc-releases, see tauri.conf.json
+//! Self-update from the public releases repo (Novorizontino/choc, see tauri.conf.json
 //! plugins.updater). Updates are signed with the key in ~/.tauri/choc.key (scripts/release.ps1).
 //!
 //! On Windows installing launches the NSIS installer and exits the process at once, without the
