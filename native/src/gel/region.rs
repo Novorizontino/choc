@@ -1,7 +1,7 @@
-//! Pure geometry of the capture: a window's client rect (desktop px) to a crop of its output's
-//! duplicated image, the downscaled buffer size, and how many buffer px one CSS px is.
+//! Pure geometry of the capture: a window's client rect (desktop px) to a crop of its monitor,
+//! the downscaled buffer size, and how many buffer px one CSS px is.
 
-/// A rectangle in physical pixels (desktop or output coordinates).
+/// A rectangle in physical pixels (desktop or monitor coordinates).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
   pub left: i32,
@@ -17,9 +17,6 @@ impl Rect {
   pub fn height(&self) -> i32 {
     self.bottom - self.top
   }
-  pub fn intersects(&self, o: &Rect) -> bool {
-    self.left < o.right && o.left < self.right && self.top < o.bottom && o.top < self.bottom
-  }
 }
 
 impl From<windows::Win32::Foundation::RECT> for Rect {
@@ -28,12 +25,12 @@ impl From<windows::Win32::Foundation::RECT> for Rect {
   }
 }
 
-/// `r` (desktop px) relative to an output whose top-left is `origin` (desktop px).
+/// `r` (desktop px) relative to a monitor whose top-left is `origin` (desktop px).
 pub fn to_local(r: &Rect, origin: (i32, i32)) -> Rect {
   Rect { left: r.left - origin.0, top: r.top - origin.1, right: r.right - origin.0, bottom: r.bottom - origin.1 }
 }
 
-/// `r` (output px) clamped to an output of `w` x `h`; None when nothing of it is on the output.
+/// `r` (monitor px) clamped to a monitor of `w` x `h`; None when nothing of it is on the monitor.
 pub fn crop(r: &Rect, w: u32, h: u32) -> Option<Rect> {
   let c = Rect {
     left: r.left.clamp(0, w as i32),
@@ -112,11 +109,5 @@ mod tests {
     assert_eq!(downscaled(7, 5, 3), (3, 2));
     assert_eq!(downscaled(1, 1, 3), (1, 1));
     assert_eq!(downscaled(9, 9, 0), (9, 9));
-  }
-
-  #[test]
-  fn intersection() {
-    assert!(r(0, 0, 10, 10).intersects(&r(9, 9, 20, 20)));
-    assert!(!r(0, 0, 10, 10).intersects(&r(10, 0, 20, 10)));
   }
 }

@@ -1,10 +1,10 @@
-//! Gel material: what is behind each Choc window, captured (capture.rs, DXGI duplication on a
-//! worker thread), bent, blurred and saturated (filter.rs, a CPU port of the web's SVG filter)
+//! Gel material: what is behind each Choc window, captured (capture.rs, a GDI copy of the screen on
+//! a worker thread), bent, blurred and saturated (filter.rs, a CPU port of the web's SVG filter)
 //! at 1/2 (bars) or 1/3 (popups, settings) resolution, and shown stretched under the window's
 //! content as its `gel-backdrop` image. The tint stays a Slint layer on top.
 //!
 //! While gel is on, Choc windows are excluded from capture (`WDA_EXCLUDEFROMCAPTURE`), so the
-//! duplication sees the desktop under them. The affinity is changed only on visible windows
+//! screen copy sees the desktop under them. The affinity is changed only on visible windows
 //! (on a hidden one DWM keeps drawing its last frame as a ghost): hidden popups and the hidden
 //! settings window are synced right before they are shown (`sync_affinity`).
 //!

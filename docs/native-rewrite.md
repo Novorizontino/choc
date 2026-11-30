@@ -56,9 +56,11 @@ Cargo workspace in `src-tauri/` (renamed to `native/` in the last phase):
 - Materials:
   - acrylic, mica and blur use `DWMWA_SYSTEMBACKDROP_TYPE` on a transparent Slint window, with
     the tint and accent drawn by Slint.
-  - gel keeps the DXGI duplication (backdrop.rs) and `WDA_EXCLUDEFROMCAPTURE`, but drops the JPEG
-    round trip. Raw BGRA goes to an image filter in Rust: blur, a precomputed noise displacement
-    map, saturation. The filter runs at low resolution (2x to 3x downscale) and is shown
+  - gel keeps `WDA_EXCLUDEFROMCAPTURE` but replaces the DXGI duplication (backdrop.rs) with a GDI
+    `BitBlt` of each gel window's area from the screen DC (no JPEG round trip). Why: same pixels
+    (BitBlt honours the exclusion), but a D3D11 device costs ~50 MB private in the driver and
+    is not given back on release (see phase 7). Raw BGRA goes to an image filter in Rust: blur,
+    a precomputed noise displacement map, saturation. The filter runs at low resolution (2x to 3x downscale) and is shown
     stretched as a `slint::Image`.
 - Icons are handed over as BGRA `slint::Image` with an LRU cache. No PNG data URLs.
 - Launcher usage history (now in the frontend's rank.ts) moves to Rust, persisted in
@@ -105,9 +107,21 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    `updater.rs` (WinHTTP, minisign-verify), instance mutex `Local\ChocNativeInstance` and the
    one quit path `quit()` in main.rs).
 7. **Gel material** in Rust, tuned against the web version's look. **Built** (`native/src/gel/`),
-   not yet tuned on screen. Filter 0.5-2.7 ms/frame in release. With gel the idle private
-   memory is ~86 MB (vs ~16 MB with acrylic), almost all D3D11 device / driver cost: over the
-   60 MB target. Tuning constants in gel/filter.rs and gel/capture.rs.
+   not yet tuned on screen. Filter 0.5-2.7 ms/frame in release. Tuning constants in
+   gel/filter.rs and gel/capture.rs.
+   Capture backend, measured 2026-11-30 (release, RTX 4070 S, 1920x1080 + a second display,
+   Win 11 26300): D3D11CreateDevice alone is +49 MB private (same with SINGLETHREADED, feature
+   level 9_1, no BGRA flag); the first frame adds ~10 MB (full-desktop copy). Releasing the
+   device frees only ~34 MB, each re-create leaks ~8-10 MB more and takes 160-210 ms (too slow
+   for a popup), so releasing DXGI when idle is no fix. Windows.Graphics.Capture needs a D3D11
+   device too (ruled out). GDI BitBlt: +1.4 MB, honours `WDA_EXCLUDEFROMCAPTURE` (excluded
+   window: 0 of 268,800 px leaked), pixels identical to DXGI (max diff 0 on an SDR display;
+   HDR not tested). BitBlt takes ~4 ms wall / 0.3-0.4 ms CPU per region, bar or popup.
+   Choc with gel, private memory: DXGI ~81 MB, GDI ~16 MB (acrylic ~15 MB). CPU (one core),
+   static / animated backdrop under both bars: DXGI 0.3 % / 16.7 %, GDI 0.9 % / 8.3 %
+   (acrylic 0.3 %). **Decision: GDI** (gel/capture.rs). It has no dirty rects, so each window
+   is polled at its frame interval (bar 33 ms, panels 66 ms) with the pixel-hash skip, and at
+   a third of that rate after 15 unchanged polls; a popup gets its first frame within ~25 ms.
 8. **Switch.**
    - Delete src/ (React), Tauri, tauri.conf.json and webview2-com.
    - The installer and release script build the native binary, keeping the sparse-package
