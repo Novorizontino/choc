@@ -8,19 +8,29 @@
 //! (`tray::set_icon_rects`, refreshed whenever the flyout is placed or its icons change), and
 //! `tray_menu_fix` moves the menu next to the icon when the app put it elsewhere anyway.
 //!
-//! Focus loss: right after an icon click the icon's own menu or window takes the foreground;
-//! the flyout then stays open until the foreground moves somewhere that is not from that click
-//! (`keep_on_blur`, polled by the popup manager).
+//! Focus loss: after an icon click the icon's own menu or window takes the foreground, and the
+//! item chosen in that menu may bring up a window (the app's, or a browser). The flyout stays
+//! open through all of it (it is topmost, so it stays visible) and closes only on a mouse-down
+//! outside it and outside the icon's menus and popups, on a switch to another app with Alt+Tab
+//! or a Win-key shortcut, or the usual ways (Escape, the bar's tray button). Without an icon
+//! click it closes on focus loss like the other popups. `keep_on_blur`, polled every 40 ms by
+//! the popup manager while the flyout is not in front, reads the mouse buttons, the cursor and
+//! the foreground (no hook: `GetAsyncKeyState`) and decides with `stays_open`; it never takes
+//! the foreground back.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use choc_core::tray::{self, TrayIcon};
 use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+  GetAsyncKeyState, VIRTUAL_KEY, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-  GW_OWNER, GetClassNameW, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+  GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow,
+  GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, WindowFromPoint,
 };
 
 use crate::icon_cache::{decode_data_url, resize_square};
@@ -34,8 +44,9 @@ const GAP: f32 = 4.0;
 const PAD: f32 = 8.0;
 /// Logical size of an icon in its cell.
 const ICON: f32 = 16.0;
-/// How long after an icon click a loss of focus is assumed to come from that click.
-const CLICK_GRACE: Duration = Duration::from_secs(5);
+/// A look older than this says nothing about where the cursor was at the previous tick (the
+/// watch was stopped meanwhile: the flyout had the focus back).
+const LOOK_FRESH: Duration = Duration::from_millis(200);
 
 /// Logical size (w, h) of the flyout for `n` icons: a 5-column grid, or the empty message.
 pub fn flyout_size(n: usize) -> (f32, f32) {
@@ -75,8 +86,20 @@ struct View {
   device: RefCell<String>,
 }
 
+/// What `keep_on_blur` saw at its previous look: the foreground window, whether the cursor was
+/// inside (the flyout or an app menu), and when.
+#[derive(Clone, Copy)]
+struct Seen {
+  fg: isize,
+  inside: bool,
+  at: Option<Instant>,
+}
+
+const UNSEEN: Seen = Seen { fg: 0, inside: false, at: None };
+
 thread_local! {
   static VIEW: RefCell<Option<Rc<View>>> = const { RefCell::new(None) };
+  static SEEN: Cell<Seen> = const { Cell::new(UNSEEN) };
 }
 
 fn with_view<R>(f: impl FnOnce(&Rc<View>) -> R) -> Option<R> {
@@ -236,6 +259,7 @@ pub fn prepare(ctx: &OpenCtx) {
     v.refresh();
   });
   tray::clear_last_click();
+  SEEN.with(|s| s.set(UNSEEN));
 }
 
 pub fn after_show() {
@@ -274,12 +298,95 @@ fn foreground_is_from_click(fg: HWND, pid: u32) -> bool {
   unsafe { GetWindow(fg, GW_OWNER) }.is_ok_and(|o| !o.is_invalid() && window_pid(o) == pid)
 }
 
-/// Stay open while the focus is in a menu or window the last clicked icon opened.
-pub fn keep_on_blur() -> bool {
-  match tray::last_click() {
-    Some((t, pid)) if t.elapsed() < CLICK_GRACE => foreground_is_from_click(unsafe { GetForegroundWindow() }, pid),
-    _ => false,
+/// One look at the input while the flyout is open but not in front, after an icon click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+  /// A mouse button is down now.
+  pub down: bool,
+  /// A mouse button went down since the previous look (a click shorter than a tick).
+  pub pressed: bool,
+  /// The cursor is over the flyout or over one of the clicked icon's menus or popups.
+  pub inside: bool,
+  /// It was at the previous look (a recent one).
+  pub was_inside: bool,
+  /// The foreground window is not the one of the previous look.
+  pub fg_changed: bool,
+  /// The foreground is the flyout, nothing, a menu, or a window of the clicked icon's process.
+  pub fg_related: bool,
+  /// Alt or a Win key is held (Alt+Tab, Win+number, Win+D...).
+  pub switch_key: bool,
+}
+
+/// Whether the flyout stays open after `look`. It goes on a mouse-down outside it and outside
+/// the icon's menus (a click shorter than a tick is also judged by where the cursor was at the
+/// previous look: the menu it chose from may be gone by now), or when Alt or Win moves the
+/// foreground to an unrelated window. A window brought up by the chosen menu item alone (an app
+/// window, a browser) does not close it.
+pub fn stays_open(look: Look) -> bool {
+  let clicked_outside = if look.down { !look.inside } else { look.pressed && !look.inside && !look.was_inside };
+  let switched_away = look.switch_key && look.fg_changed && !look.fg_related;
+  !(clicked_outside || switched_away)
+}
+
+/// (a mouse button is down now, one went down since the last call).
+fn mouse_buttons() -> (bool, bool) {
+  [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().fold((false, false), |(down, pressed), vk| {
+    let s = unsafe { GetAsyncKeyState(vk.0 as i32) } as u16;
+    (down || s & 0x8000 != 0, pressed || s & 0x0001 != 0)
+  })
+}
+
+fn key_held(vk: VIRTUAL_KEY) -> bool {
+  unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 }
+}
+
+/// The window under `p` is a menu (#32768) or a menu-like popup of the process `pid`
+/// (`tray_menu_fix::menu_like`). A captioned app window is not: a click there is outside.
+fn over_app_popup(p: POINT, pid: u32) -> bool {
+  let h = unsafe { WindowFromPoint(p) };
+  if h.is_invalid() {
+    return false;
   }
+  let root = unsafe { GetAncestor(h, GA_ROOT) };
+  let root = if root.is_invalid() { h } else { root };
+  let mut class = [0u16; 64];
+  let n = unsafe { GetClassNameW(root, &mut class) }.max(0) as usize;
+  let class = String::from_utf16_lossy(&class[..n]);
+  if class == "#32768" {
+    return true;
+  }
+  if window_pid(root) != pid {
+    return false;
+  }
+  let (style, ex_style) = unsafe { (GetWindowLongW(root, GWL_STYLE) as u32, GetWindowLongW(root, GWL_EXSTYLE) as u32) };
+  tray_menu_fix::menu_like(&class, style, ex_style)
+}
+
+/// Asked by the popup manager while the flyout is open but not in front: after an icon click it
+/// stays until `stays_open` says otherwise; without one it closes at once (plain focus loss).
+pub fn keep_on_blur() -> bool {
+  let Some((_, pid)) = tray::last_click() else { return false };
+  let Some(me) = popups::hwnd_of(PopupKind::Tray) else { return false };
+  let (down, pressed) = mouse_buttons();
+  let mut cursor = POINT::default();
+  let mut rect = RECT::default();
+  let known = unsafe { GetCursorPos(&mut cursor).is_ok() && GetWindowRect(HWND(me as *mut _), &mut rect).is_ok() };
+  // Unknown cursor or rect: count it as inside, never close on a guess.
+  let inside = !known || Area::from(rect).contains((cursor.x, cursor.y)) || over_app_popup(cursor, pid);
+  let fg = unsafe { GetForegroundWindow() };
+  let seen = SEEN.with(|s| s.get());
+  let recent = seen.at.is_some_and(|t| t.elapsed() < LOOK_FRESH);
+  let look = Look {
+    down,
+    pressed,
+    inside,
+    was_inside: recent && seen.inside,
+    fg_changed: fg.0 as isize != seen.fg,
+    fg_related: fg.0 as isize == me || foreground_is_from_click(fg, pid),
+    switch_key: key_held(VK_MENU) || key_held(VK_LWIN) || key_held(VK_RWIN),
+  };
+  SEEN.with(|s| s.set(Seen { fg: fg.0 as isize, inside, at: Some(Instant::now()) }));
+  stays_open(look)
 }
 
 #[cfg(test)]
@@ -292,6 +399,50 @@ mod tests {
     assert_eq!(cell_rect(0, (100, 200), 1.0), Area { left: 108, top: 208, right: 142, bottom: 242 });
     assert_eq!(cell_rect(6, (100, 200), 1.0), Area { left: 146, top: 246, right: 180, bottom: 280 });
     assert_eq!(cell_rect(4, (0, 0), 1.5), Area { left: 240, top: 12, right: 291, bottom: 63 });
+  }
+
+  const QUIET: Look = Look {
+    down: false,
+    pressed: false,
+    inside: false,
+    was_inside: false,
+    fg_changed: false,
+    fg_related: true,
+    switch_key: false,
+  };
+
+  #[test]
+  fn flyout_stays_while_nothing_happens_or_the_menu_is_used() {
+    assert!(stays_open(QUIET));
+    // Mouse down on a menu item (or on the flyout).
+    assert!(stays_open(Look { down: true, inside: true, ..QUIET }));
+    // A click shorter than a tick: the menu is gone, but the cursor was on it at the last look.
+    assert!(stays_open(Look { pressed: true, was_inside: true, ..QUIET }));
+  }
+
+  #[test]
+  fn a_window_opened_by_the_chosen_item_keeps_it() {
+    // "Open settings" brings the app's window up; "Open website" a browser (another process).
+    assert!(stays_open(Look { fg_changed: true, fg_related: true, ..QUIET }));
+    assert!(stays_open(Look { fg_changed: true, fg_related: false, ..QUIET }));
+    // Alt held in that browser (its menu bar) without a switch: still open.
+    assert!(stays_open(Look { switch_key: true, fg_related: false, ..QUIET }));
+  }
+
+  #[test]
+  fn flyout_closes_on_a_click_outside() {
+    assert!(!stays_open(Look { down: true, ..QUIET }));
+    // Still down: what counts is where the cursor is now.
+    assert!(!stays_open(Look { down: true, pressed: true, was_inside: true, ..QUIET }));
+    // A click shorter than a tick, nowhere near the flyout or a menu.
+    assert!(!stays_open(Look { pressed: true, ..QUIET }));
+  }
+
+  #[test]
+  fn flyout_closes_on_alt_tab_or_win_to_another_app() {
+    assert!(!stays_open(Look { switch_key: true, fg_changed: true, fg_related: false, ..QUIET }));
+    // Alt+Tab back to the icon's own app keeps it.
+    assert!(stays_open(Look { switch_key: true, fg_changed: true, fg_related: true, ..QUIET }));
   }
 
   #[test]

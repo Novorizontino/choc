@@ -57,8 +57,9 @@ use crate::{appbar, caret, dwm, theme};
 
 /// How long after a blur-hide a request to open the same popup is ignored.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
-/// How often a popup that kept its place on blur checks whether it should go now.
-const WATCH_EVERY: Duration = Duration::from_millis(80);
+/// How often a popup that kept its place on blur checks whether it should go now (the tray
+/// flyout looks for a mouse-down outside it then: short enough to see most clicks while down).
+const WATCH_EVERY: Duration = Duration::from_millis(40);
 /// When a `NearCaret` popup's focus give-back checks again (after the app's own activation).
 const FOCUS_RECHECK: Duration = Duration::from_millis(50);
 /// How often an open non-activating popup checks the foreground window and the mouse buttons.
@@ -153,7 +154,7 @@ pub fn near_rect_position(caret: Area, size: (i32, i32), work: Area, gap: i32, m
 
 /// Bottom-right corner of the work area: where a flyout goes when nothing anchors it (a hotkey).
 impl Area {
-  fn contains(&self, p: (i32, i32)) -> bool {
+  pub fn contains(&self, p: (i32, i32)) -> bool {
     p.0 >= self.left && p.0 < self.right && p.1 >= self.top && p.1 < self.bottom
   }
 }
@@ -243,7 +244,7 @@ pub struct Hooks {
   /// After it was hidden.
   pub hidden: fn(),
   /// Asked when the window loses focus: `true` keeps it open for now (the manager asks again
-  /// every 80 ms until the answer is `false` or the focus is back).
+  /// every 40 ms until the answer is `false` or the focus is back).
   pub keep_on_blur: fn() -> bool,
   /// The window never takes the foreground (see the module docs). Create it right after
   /// `set_no_activate_next()` so its winit window gets `with_active(false)`.
@@ -598,6 +599,11 @@ fn monitor_for_open(p: &Popup, anchor: &Anchor) -> MonInfo {
 /// Top-left of `kind`'s window where it was last placed (physical screen px); None when closed.
 pub fn position_of(kind: PopupKind) -> Option<(i32, i32)> {
   find(kind).filter(|p| p.open.get()).map(|p| p.pos.get())
+}
+
+/// `kind`'s window handle while it is open (None when closed or not created yet).
+pub fn hwnd_of(kind: PopupKind) -> Option<isize> {
+  find(kind).filter(|p| p.open.get() && p.hwnd.get() != 0).map(|p| p.hwnd.get())
 }
 
 /// What opened `kind` last (None before its first open).
