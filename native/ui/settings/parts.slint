@@ -4,25 +4,55 @@ import { Slider } from "../widgets/slider.slint";
 import { Toggle } from "../widgets/toggle.slint";
 import { Segmented } from "../widgets/segmented.slint";
 
-// A row card (.row): the surface every setting sits on.
+// A group card: related rows on one surface, separated by `Divider`s.
 export component Card inherits Rectangle {
-    border-radius: 12px;
+    border-radius: 10px;
     background: Theme.text.with-alpha(0.06);
     border-width: 1px;
     border-color: Theme.line;
 }
 
+export component Group inherits Card {
+    lay := VerticalLayout {
+        padding: 1px;
+        alignment: start;
+        @children
+    }
+    height: lay.preferred-height + 2px;
+}
+
+// A hairline between two rows of a group.
+export component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+// A section: a small muted title above its group.
+export component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    alignment: start;
+    if root.title != "": Text {
+        text: root.title;
+        color: Theme.muted;
+        font-size: 12px;
+        font-weight: 600;
+        overflow: elide;
+    }
+    @children
+}
+
 // label (+ hint) on the left, the control (children) on the right. Hints stay on one line.
-export component SRow inherits Card {
+export component SRow inherits Rectangle {
     in property <string> label;
     in property <string> hint;
-    height: max(46px, lay.preferred-height + 22px);
+    height: max(48px, lay.preferred-height + 24px);
 
     lay := HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 11px;
-        padding-bottom: 11px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
         spacing: 16px;
         VerticalLayout {
             horizontal-stretch: 1;
@@ -51,19 +81,19 @@ export component SRow inherits Card {
 
 // label (+ hint) on top, the control (children) below (.row--stack). `hint-lines` is the number
 // of lines the hint needs (Slint cannot size wrapped text inside a layout).
-export component SStack inherits Card {
+export component SStack inherits Rectangle {
     in property <string> label;
     in property <string> hint;
     in property <string> value;
     in property <int> hint-lines: 1;
-    height: lay.preferred-height + 24px;
+    height: lay.preferred-height + 2px;
 
     lay := VerticalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        padding-top: 11px;
-        padding-bottom: 13px;
-        spacing: 10px;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 14px;
+        spacing: 12px;
         HorizontalLayout {
             spacing: 12px;
             VerticalLayout {
@@ -74,6 +104,7 @@ export component SStack inherits Card {
                     color: Theme.text;
                     font-size: 13px;
                     font-weight: 550;
+                    overflow: elide;
                 }
                 if root.hint != "": Text {
                     text: root.hint;
@@ -88,8 +119,8 @@ export component SStack inherits Card {
                 color: Theme.muted;
                 font-size: 12px;
                 horizontal-alignment: right;
-                vertical-alignment: center;
-                min-width: 46px;
+                vertical-alignment: top;
+                min-width: 48px;
             }
         }
         @children

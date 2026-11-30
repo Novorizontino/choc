@@ -17,7 +17,7 @@ use std::time::Duration;
 use choc_core::notifications;
 use choc_core::settings::{self, Settings};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, ModelRc, PhysicalPosition, PhysicalSize, SharedString, Timer, TimerMode, VecModel};
 
 use crate::{Ctl, SView, SettingsWindow, dwm, theme};
 
@@ -25,6 +25,8 @@ use crate::{Ctl, SView, SettingsWindow, dwm, theme};
 const SLIDER_DELAY: u64 = 150;
 /// Logical size of the window (the web: 760 x 560).
 const SIZE: (f32, f32) = (760.0, 560.0);
+/// The smallest logical size the layout supports (min-width/min-height in settings.slint).
+const MIN_SIZE: (f32, f32) = (640.0, 420.0);
 
 const MATERIALS: [&str; 5] = ["acrylic", "mica", "blur", "gel", "none"];
 const THEMES: [&str; 3] = ["auto", "dark", "light"];
@@ -388,7 +390,8 @@ impl View {
     let window = self.win.window();
     if !self.placed.get() {
       self.placed.set(true);
-      if let Some(p) = primary_center() {
+      if let Some((p, size)) = primary_placement() {
+        window.set_size(size);
         window.set_position(p);
       }
     }
@@ -494,8 +497,19 @@ impl View {
   }
 }
 
-/// Top-left that centers the window on the primary monitor's work area.
-fn primary_center() -> Option<PhysicalPosition> {
+/// Physical size of the window: the design size, shrunk to fit `work` (left, top, right, bottom)
+/// with a margin, never below the Slint minimum (the layout follows the window size).
+fn fit_size(work: (i32, i32, i32, i32), scale: f32) -> (i32, i32) {
+  let margin = (24.0 * scale).round() as i32;
+  let fit = |want: f32, min: f32, avail: i32| -> i32 {
+    let want = (want * scale).round() as i32;
+    want.min((avail - margin).max((min * scale).round() as i32))
+  };
+  (fit(SIZE.0, MIN_SIZE.0, work.2 - work.0), fit(SIZE.1, MIN_SIZE.1, work.3 - work.1))
+}
+
+/// Top-left and size that center the window on the primary monitor's work area.
+fn primary_placement() -> Option<(PhysicalPosition, PhysicalSize)> {
   use windows::Win32::Foundation::POINT;
   use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
   use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
@@ -510,16 +524,27 @@ fn primary_center() -> Option<PhysicalPosition> {
       dx = 96;
     }
     let scale = dx as f32 / 96.0;
-    let size = ((SIZE.0 * scale).round() as i32, (SIZE.1 * scale).round() as i32);
     let w = mi.rcWork;
-    let (x, y) = center_in((w.left, w.top, w.right, w.bottom), size);
-    Some(PhysicalPosition::new(x, y))
+    let work = (w.left, w.top, w.right, w.bottom);
+    let size = fit_size(work, scale);
+    let (x, y) = center_in(work, size);
+    Some((PhysicalPosition::new(x, y), PhysicalSize::new(size.0 as u32, size.1 as u32)))
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn window_fits_the_work_area() {
+    // 1080p at 100%: the design size.
+    assert_eq!(fit_size((0, 0, 1920, 1040), 1.0), (760, 560));
+    // 1080p at 200% (960 x 520 logical): shrinks to the work area minus the margin.
+    assert_eq!(fit_size((0, 0, 1920, 1040), 2.0), (1520, 992));
+    // Never below the layout minimum.
+    assert_eq!(fit_size((0, 0, 500, 300), 1.0), (640, 420));
+  }
 
   #[test]
   fn booleans_map_by_key() {

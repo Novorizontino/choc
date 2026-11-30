@@ -27,8 +27,8 @@ component NavItem inherits Rectangle {
     in property <string> label;
     in property <bool> current;
     callback clicked();
-    height: 34px;
-    border-radius: 17px;
+    height: 36px;
+    border-radius: 8px;
     background: root.current ? Theme.accent.with-alpha(0.22) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.current ? 1px : 0px;
     border-color: Theme.accent.with-alpha(0.4);
@@ -39,17 +39,19 @@ component NavItem inherits Rectangle {
     // The accent mark on the left of the current item.
     Rectangle {
         x: 1px;
-        y: 9px;
+        y: 10px;
         width: 3px;
-        height: parent.height - 18px;
+        height: parent.height - 20px;
         border-radius: 1.5px;
         background: Theme.accent;
         opacity: root.current ? 1 : 0;
         animate opacity { duration: Theme.dur-2; }
     }
     Text {
-        x: 14px;
+        x: 16px;
+        width: parent.width - 24px;
         text: root.label;
+        overflow: elide;
         color: root.current || ta.has-hover ? Theme.text : Theme.muted;
         font-size: 13px;
         font-weight: 550;
@@ -66,12 +68,20 @@ export component SettingsWindow inherits Window {
     title: "Configurações do Choc";
     no-frame: true;
     background: transparent;
-    width: 760px;
-    height: 560px;
+    // The size the window opens with (settings_view.rs shrinks it to fit a small work area); the
+    // whole layout follows `root.width` / `root.height`, so a resize keeps everything inside.
+    preferred-width: 760px;
+    preferred-height: 560px;
+    min-width: 640px;
+    min-height: 420px;
 
     callback drag();
     callback minimize();
     callback close();
+
+    // A page change starts at the top.
+    property <int> page: Ctl.page;
+    changed page => { flick.content-y = 0px; }
 
     property <[string]> nav: ["Aparência", "Barra", "Relógio", "Atalhos", "Notificações", "Sobre"];
 
@@ -147,9 +157,7 @@ export component SettingsWindow inherits Window {
                     width: 176px;
                     VerticalLayout {
                         padding: 12px;
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 2px;
+                        spacing: 4px;
                         alignment: start;
                         for label[i] in root.nav: NavItem {
                             label: label;
@@ -164,19 +172,25 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                // Page
+                // Page: the Flickable is exactly the pane (clipped), the content scrolls inside it
+                // and the scrollbar sits on the pane's right edge, inside the window.
                 Rectangle {
                     horizontal-stretch: 1;
                     clip: true;
                     flick := Flickable {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
                         content-width: self.width;
-                        content-height: max(self.height, col.preferred-height + 40px);
+                        content-height: max(self.height, col.preferred-height + 48px);
 
                         col := VerticalLayout {
-                            x: 22px;
-                            y: 18px;
-                            width: parent.width - 44px;
-                            spacing: 14px;
+                            x: 24px;
+                            y: 20px;
+                            width: parent.width - 48px;
+                            spacing: 16px;
+                            alignment: start;
                             Text {
                                 text: root.nav[Ctl.page];
                                 color: Theme.text;
@@ -192,6 +206,10 @@ export component SettingsWindow inherits Window {
                         }
                     }
                     OverlayScrollbar {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
                         content-h: flick.content-height;
                         view-h: flick.height;
                         offset <=> flick.content-y;
