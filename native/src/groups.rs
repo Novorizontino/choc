@@ -1,4 +1,5 @@
-//! Grouping of pinned apps with running windows, click behaviour and drag-reorder arithmetic.
+//! Grouping of pinned apps with running windows, the user's order, click behaviour and
+//! drag-reorder arithmetic.
 //! Pure logic, ported from src/useAppGroups.ts and src/bar/AppStrip.tsx (unit tested).
 
 use std::collections::HashMap;
@@ -143,8 +144,52 @@ pub fn click_action(g: &AppGroup, cycle: &mut HashMap<String, usize>) -> ClickAc
   ClickAction::Focus(g.windows[next].hwnd)
 }
 
-/// Target slot of a dragged pinned button: its slot moved by `dx` (pixels), rounded to the
-/// nearest slot and clamped to the pinned range.
+/// The key that places a group in the user's bar order (`choc_core::pinned` order list): the
+/// app id (AUMID, else lowercase exe path), the same for a pin and the app's windows, so pinning
+/// or unpinning keeps the button where it is. A pin without an app id falls back to its id.
+pub fn order_key(g: &AppGroup) -> String {
+  match &g.pinned {
+    Some(p) if !p.app_id.is_empty() => p.app_id.clone(),
+    Some(p) => format!("p:{}", p.id),
+    None => g.windows.first().map_or_else(|| g.key.clone(), |w| w.app_id.clone()),
+  }
+}
+
+/// Sorts the groups by the saved order: groups whose key is in `order` by its position, the rest
+/// after them in their natural order (stable sort).
+pub fn apply_order(groups: &mut [AppGroup], order: &[String]) {
+  let pos: HashMap<&str, usize> = order.iter().enumerate().rev().map(|(i, k)| (k.as_str(), i)).collect();
+  groups.sort_by_cached_key(|g| pos.get(order_key(g).as_str()).copied().unwrap_or(usize::MAX));
+}
+
+/// Distance (logical px, along the bar) a pressed pointer must travel before a press becomes a
+/// drag; anything shorter stays a click.
+pub const DRAG_THRESHOLD: f32 = 6.0;
+/// Distance (logical px, across the bar) from the pressed button past which a drag is cancelled:
+/// the pointer left the bar far away.
+pub const DRAG_CANCEL_ACROSS: f32 = 120.0;
+
+/// Whether a press that moved `along` px along the bar and `across` px across it becomes a drag.
+pub fn starts_drag(along: f32, across: f32) -> bool {
+  along.abs() > DRAG_THRESHOLD && across.abs() < DRAG_CANCEL_ACROSS
+}
+
+/// Whether a drag whose pointer is `across` px away from the button, across the bar, is cancelled.
+pub fn cancels_drag(across: f32) -> bool {
+  across.abs() >= DRAG_CANCEL_ACROSS
+}
+
+/// Offset of the dragged button: `dx` clamped so it stays inside the app area (slot 0 to
+/// `count - 1`).
+pub fn drag_offset(from: usize, dx: f32, slot: f32, count: usize) -> f32 {
+  if count == 0 || from >= count {
+    return 0.0;
+  }
+  dx.clamp(-(from as f32) * slot, (count - 1 - from) as f32 * slot)
+}
+
+/// Target slot of a dragged button: its slot moved by `dx` (pixels), rounded to the nearest slot
+/// and clamped to `0..count`. Every button is one `slot` long (a fixed grid).
 pub fn drag_target(from: usize, dx: f32, slot: f32, count: usize) -> usize {
   if count == 0 || slot <= 0.0 {
     return from;
@@ -153,7 +198,7 @@ pub fn drag_target(from: usize, dx: f32, slot: f32, count: usize) -> usize {
   to.clamp(0.0, (count - 1) as f32) as usize
 }
 
-/// The pin ids with the one at `from` moved to `to`.
+/// The keys with the one at `from` moved to `to`.
 pub fn reordered_ids(mut ids: Vec<String>, from: usize, to: usize) -> Vec<String> {
   if from < ids.len() && to < ids.len() && from != to {
     let moved = ids.remove(from);
@@ -273,6 +318,60 @@ mod tests {
     assert_eq!(drag_target(2, 500.0, 40.0, 5), 4);
     assert_eq!(drag_target(1, 80.0, 40.0, 2), 1);
     assert_eq!(drag_target(0, 10.0, 0.0, 3), 0);
+  }
+
+  #[test]
+  fn order_keys_are_the_app_id_for_pins_and_windows() {
+    let g = build_groups(&[pin("a", "app.a", "")], &[win(1, "app.b", "b.exe", false)]);
+    assert_eq!(order_key(&g[0]), "app.a");
+    assert_eq!(order_key(&g[1]), "app.b");
+    let g = build_groups(&[pin("a", "", "")], &[]);
+    assert_eq!(order_key(&g[0]), "p:a");
+  }
+
+  #[test]
+  fn apply_order_interleaves_and_puts_unknown_groups_last() {
+    let pins = [pin("a", "app.a", ""), pin("b", "app.b", "")];
+    let ws = [win(1, "app.c", "c.exe", false), win(2, "app.d", "d.exe", false), win(3, "app.e", "e.exe", false)];
+    let mut g = build_groups(&pins, &ws);
+    let order: Vec<String> = ["app.d", "gone", "app.a", "app.c"].iter().map(|s| s.to_string()).collect();
+    apply_order(&mut g, &order);
+    let keys: Vec<_> = g.iter().map(order_key).collect();
+    // Listed first in list order, then b and e in their natural order.
+    assert_eq!(keys, ["app.d", "app.a", "app.c", "app.b", "app.e"]);
+    // An empty list keeps the natural order (pins first).
+    let mut g = build_groups(&pins, &ws);
+    apply_order(&mut g, &[]);
+    let keys: Vec<_> = g.iter().map(order_key).collect();
+    assert_eq!(keys, ["app.a", "app.b", "app.c", "app.d", "app.e"]);
+  }
+
+  #[test]
+  fn pinning_keeps_the_order_key() {
+    let ws = [win(1, "app.c", "c.exe", false)];
+    let before = order_key(&build_groups(&[], &ws)[0]);
+    let after = order_key(&build_groups(&[pin("x", "app.c", "c.exe")], &ws)[0]);
+    assert_eq!(before, after);
+  }
+
+  #[test]
+  fn threshold_and_cancel() {
+    assert!(!starts_drag(0.0, 0.0));
+    assert!(!starts_drag(6.0, 0.0));
+    assert!(starts_drag(6.5, 2.0));
+    assert!(starts_drag(-7.0, 0.0));
+    assert!(!starts_drag(30.0, 200.0));
+    assert!(!cancels_drag(40.0));
+    assert!(cancels_drag(-120.0));
+  }
+
+  #[test]
+  fn drag_offset_stays_in_the_app_area() {
+    assert_eq!(drag_offset(1, -100.0, 40.0, 4), -40.0);
+    assert_eq!(drag_offset(1, 300.0, 40.0, 4), 80.0);
+    assert_eq!(drag_offset(1, 15.0, 40.0, 4), 15.0);
+    assert_eq!(drag_offset(0, 15.0, 40.0, 1), 0.0);
+    assert_eq!(drag_offset(5, 15.0, 40.0, 3), 0.0);
   }
 
   #[test]

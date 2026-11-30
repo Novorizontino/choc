@@ -21,7 +21,7 @@ use slint::{
   Timer, TimerMode, VecModel,
 };
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_D, VK_N, VK_S, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_A, VK_D, VK_ESCAPE, VK_N, VK_S, VK_TAB};
 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
@@ -48,7 +48,10 @@ struct State {
   menu_key: Option<String>,
   /// Device of the bar the app context menu was opened from.
   menu_bar: Option<String>,
-  pinned_count: i32,
+  /// The user's order of the app buttons (app keys, see `groups::order_key`), shared by every bar.
+  order: Vec<String>,
+  /// Group key of the button being dragged (indices may shift if apps open or close meanwhile).
+  drag_key: Option<String>,
   taskbar_hidden: bool,
   volume: Option<VolumeInfo>,
   battery: Option<BatteryStatus>,
@@ -96,6 +99,11 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   }
 }
 
+/// Whether Esc is held (the bar never has keyboard focus, so a drag polls it).
+fn escape_down() -> bool {
+  (unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } as u16) & 0x8000 != 0
+}
+
 /// Physical pixels of an icon: the logical icon size times the display scale.
 pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
   ((bar_h * 0.6 * scale as f64).round() as u32).clamp(16, 64)
@@ -120,7 +128,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       cycle: HashMap::new(),
       menu_key: None,
       menu_bar: None,
-      pinned_count: 0,
+      order: Vec::new(),
+      drag_key: None,
       taskbar_hidden: false,
       volume: None,
       battery: None,
@@ -157,6 +166,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
 
   // Initial state: the same getters the Tauri commands use. Events that arrive first win.
   spawn("initial", || {
+    let order = pinned::get_order();
+    let _ = slint::invoke_from_event_loop(move || with_ctl(|c| c.set_order(order)));
     let pinned = pinned::get_pinned();
     let windows = windows_list::get_windows();
     let volume = media::get_volume();
@@ -327,11 +338,7 @@ impl Controller {
 
   /// Everything a bar shows besides the settings: the state the controller already holds.
   fn push_state(&self, bar: &Bar) {
-    let (pc, hidden) = {
-      let st = self.st.borrow();
-      (st.pinned_count, st.taskbar_hidden)
-    };
-    bar.set_pinned_count(pc);
+    let hidden = self.st.borrow().taskbar_hidden;
     bar.set_taskbar_hidden(hidden);
     self.refresh_status();
   }
@@ -363,6 +370,11 @@ impl Controller {
       bar.on_app_menu(move |i, x, y| c.open_menu(i, &dev, x, y));
     }
     on!(on_reorder, |c, from, to| c.reorder(from, to));
+    on!(on_drag_begin, |c, i, along, across| c.drag_begin(i, along, across));
+    bar.on_drag_cancel(|across| groups::cancels_drag(across) || escape_down());
+    bar.on_drag_offset(|from, dx, slot, count| {
+      groups::drag_offset(from.max(0) as usize, dx, slot, count.max(0) as usize)
+    });
     bar.on_drag_target(|from, dx, slot, count| {
       groups::drag_target(from.max(0) as usize, dx, slot, count.max(0) as usize) as i32
     });
@@ -577,7 +589,9 @@ impl Controller {
   fn refresh_apps(&self) {
     let new_groups = {
       let st = self.st.borrow();
-      groups::build_groups(&st.pinned, &st.windows)
+      let mut g = groups::build_groups(&st.pinned, &st.windows);
+      groups::apply_order(&mut g, &st.order);
+      g
     };
     let items: Vec<AppItem> = new_groups.iter().map(|g| self.item_for(g)).collect();
     let same_keys = {
@@ -594,13 +608,7 @@ impl Controller {
     } else {
       self.model.set_vec(items);
     }
-    let pinned_count = new_groups.iter().filter(|g| g.pinned.is_some()).count();
-    {
-      let mut st = self.st.borrow_mut();
-      st.groups = new_groups;
-      st.pinned_count = pinned_count as i32;
-    }
-    self.each(|bar| bar.set_pinned_count(pinned_count as i32));
+    self.st.borrow_mut().groups = new_groups;
     // The group of an open context menu may be gone (window closed, unpinned).
     let menu_gone = {
       let st = self.st.borrow();
@@ -640,20 +648,58 @@ impl Controller {
     }
   }
 
-  /// Drop of a dragged pinned button: apply the new order now (the core's event confirms it).
-  fn reorder(&self, from: i32, to: i32) {
-    let (from, to) = (from.max(0) as usize, to.max(0) as usize);
-    let ids = {
-      let mut st = self.st.borrow_mut();
-      let ids: Vec<String> = st.pinned.iter().map(|p| p.id.clone()).collect();
-      let new = groups::reordered_ids(ids, from, to);
-      st.pinned.sort_by_key(|p| new.iter().position(|id| *id == p.id));
-      new
-    };
+  /// The saved order, read at startup.
+  fn set_order(&self, order: Vec<String>) {
+    self.st.borrow_mut().order = order;
     self.refresh_apps();
-    spawn("reorder", move || {
-      pinned::reorder_pinned(ids);
-    });
+  }
+
+  /// A press on button `i` moved: whether it becomes a drag (past the threshold along the bar).
+  /// Remembers the dragged group so the drop moves the right one.
+  fn drag_begin(&self, i: i32, along: f32, across: f32) -> bool {
+    if !groups::starts_drag(along, across) {
+      return false;
+    }
+    let Some(g) = self.group(i) else { return false };
+    self.close_menu();
+    self.st.borrow_mut().drag_key = Some(g.key);
+    true
+  }
+
+  /// Merges `shown` (the keys of the buttons in on-screen order; every bar shows the same groups)
+  /// into the order list and returns the new list, to be written with `pinned::save_order`.
+  fn merge_order(&self, shown: &[String]) -> Vec<String> {
+    let mut st = self.st.borrow_mut();
+    st.order = pinned::merge_order(&st.order, shown, pinned::ORDER_CAP);
+    st.order.clone()
+  }
+
+  /// The order keys of the buttons as shown.
+  fn shown_keys(&self) -> Vec<String> {
+    self.st.borrow().groups.iter().map(groups::order_key).collect()
+  }
+
+  /// Drop of a dragged button at slot `to`: any group can go anywhere (pinned and open apps
+  /// interleaved). Every bar shares the model, so all of them update at once.
+  fn reorder(&self, from: i32, to: i32) {
+    let keys = {
+      let mut st = self.st.borrow_mut();
+      let key = st.drag_key.take();
+      let n = st.groups.len();
+      // The group may have shifted (an app opened or closed during the drag): find it by key.
+      let from = key
+        .and_then(|k| st.groups.iter().position(|g| g.key == k))
+        .unwrap_or(from.max(0) as usize);
+      let to = (to.max(0) as usize).min(n.saturating_sub(1));
+      if from >= n || from == to {
+        return;
+      }
+      groups::reordered_ids(st.groups.iter().map(groups::order_key).collect(), from, to)
+    };
+    // New keys order: refresh_apps re-creates the buttons in place (no slide from old slots).
+    let list = self.merge_order(&keys);
+    self.refresh_apps();
+    spawn("order", move || pinned::save_order(list));
   }
 
   // --- app context menu ---------------------------------------------------------------------------
@@ -709,14 +755,25 @@ impl Controller {
     match id {
       MENU_PIN => match (&g.pinned, g.windows.first()) {
         (Some(p), _) => {
+          // Keep the button where it is: save the on-screen order first. The unpinned windows
+          // may report another app id than the pin did (versioned exe): carry the slot over.
+          let mut list = self.merge_order(&self.shown_keys());
+          if let Some(w) = g.windows.first() {
+            list = pinned::renamed_key(&list, &groups::order_key(&g), &w.app_id);
+            self.st.borrow_mut().order = list.clone();
+          }
           let id = p.id.clone();
           spawn("unpin", move || {
+            pinned::save_order(list);
             pinned::unpin(id);
           });
         }
         (None, Some(w)) => {
+          // Keep the button where it is: save the on-screen order first (the key stays the same).
+          let list = self.merge_order(&self.shown_keys());
           let h = w.hwnd;
           spawn("pin", move || {
+            pinned::save_order(list);
             if let Err(e) = pinned::pin_window_app(h) {
               eprintln!("[bar] pin failed: {e}");
             }

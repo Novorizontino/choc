@@ -178,3 +178,128 @@ pub fn reorder_pinned(ids: Vec<String>) -> Vec<PinnedApp> {
     list.clone()
   })
 }
+
+// --- bar order ---------------------------------------------------------------------------------
+//
+// The user's order of the bar's app buttons (pinned and open apps alike): one list of app keys
+// (the AUMID, else the lowercase exe path: the same `app_id` pins and windows carry), stored in
+// `order.json` next to pinned.json. Pin membership stays in pinned.json; this list only decides
+// positions. A missing or unreadable file is an empty list (the natural order: pins first).
+
+/// Most keys kept. Keys of apps that are neither pinned nor open stay in the list (so an app
+/// returns to its spot when reopened) until the list grows past this.
+pub const ORDER_CAP: usize = 200;
+
+static ORDER: LazyLock<Mutex<Option<Vec<String>>>> = LazyLock::new(|| Mutex::new(None));
+
+fn order_file() -> PathBuf {
+  crate::config_dir().join("order.json")
+}
+
+/// The saved order (blocking on first call: reads order.json).
+pub fn get_order() -> Vec<String> {
+  let mut guard = ORDER.lock().unwrap();
+  guard
+    .get_or_insert_with(|| {
+      std::fs::read_to_string(order_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    })
+    .clone()
+}
+
+/// Saves the whole order list (the caller merges it with [`merge_order`]). Blocking (writes
+/// order.json).
+pub fn save_order(list: Vec<String>) {
+  if let Ok(json) = serde_json::to_string_pretty(&list) {
+    let _ = std::fs::write(order_file(), json);
+  }
+  *ORDER.lock().unwrap() = Some(list);
+}
+
+/// `list` with the key `old` replaced by `new` in place (an unpinned app whose windows report
+/// another app id than its pin did). Unchanged if `old` is absent or `new` already listed.
+pub fn renamed_key(list: &[String], old: &str, new: &str) -> Vec<String> {
+  if old == new || list.iter().any(|k| k == new) {
+    return list.to_vec();
+  }
+  list.iter().map(|k| if k == old { new.to_string() } else { k.clone() }).collect()
+}
+
+/// Merges the on-screen order `shown` into the saved list `saved`: keys not on screen keep their
+/// exact slots, the slots of on-screen keys are refilled with `shown` in its order, and on-screen
+/// keys that were not saved yet go at the end. Duplicates in `shown` count once. Past `cap`, the
+/// last keys that are not on screen are dropped.
+pub fn merge_order(saved: &[String], shown: &[String], cap: usize) -> Vec<String> {
+  let mut seen = std::collections::HashSet::new();
+  let shown: Vec<&String> = shown.iter().filter(|k| seen.insert(k.as_str())).collect();
+  let mut next = shown.iter();
+  let mut out: Vec<String> = Vec::with_capacity(saved.len() + shown.len());
+  let mut emitted = std::collections::HashSet::new();
+  for k in saved {
+    if seen.contains(k.as_str()) {
+      // A slot of an on-screen key: refill it with the next on-screen key.
+      if let Some(n) = next.next() {
+        out.push((*n).clone());
+        emitted.insert((*n).clone());
+      }
+    } else if emitted.insert(k.clone()) {
+      out.push(k.clone());
+    }
+  }
+  out.extend(next.map(|k| (*k).clone()));
+  let mut i = out.len();
+  while out.len() > cap && i > 0 {
+    i -= 1;
+    if !seen.contains(out[i].as_str()) {
+      out.remove(i);
+    }
+  }
+  out
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn v(s: &[&str]) -> Vec<String> {
+    s.iter().map(|s| s.to_string()).collect()
+  }
+
+  #[test]
+  fn merge_into_empty_list_is_the_shown_order() {
+    assert_eq!(merge_order(&[], &v(&["a", "b"]), 10), v(&["a", "b"]));
+  }
+
+  #[test]
+  fn absent_keys_keep_their_slots() {
+    // x and y are closed apps; a, b, c are on screen and the user moved c first.
+    let saved = v(&["a", "x", "b", "y", "c"]);
+    assert_eq!(merge_order(&saved, &v(&["c", "a", "b"]), 10), v(&["c", "x", "a", "y", "b"]));
+  }
+
+  #[test]
+  fn new_keys_go_last_and_duplicates_count_once() {
+    let saved = v(&["a", "b"]);
+    assert_eq!(merge_order(&saved, &v(&["b", "n", "a", "n"]), 10), v(&["b", "n", "a"]));
+    assert_eq!(merge_order(&saved, &v(&["b", "a", "n"]), 10), v(&["b", "a", "n"]));
+  }
+
+  #[test]
+  fn duplicates_in_the_saved_list_are_dropped() {
+    assert_eq!(merge_order(&v(&["x", "a", "x"]), &v(&["a"]), 10), v(&["x", "a"]));
+  }
+
+  #[test]
+  fn rename_keeps_the_position() {
+    assert_eq!(renamed_key(&v(&["a", "old", "b"]), "old", "new"), v(&["a", "new", "b"]));
+    assert_eq!(renamed_key(&v(&["a", "old", "new"]), "old", "new"), v(&["a", "old", "new"]));
+    assert_eq!(renamed_key(&v(&["a"]), "old", "new"), v(&["a"]));
+  }
+
+  #[test]
+  fn cap_drops_absent_keys_from_the_end_only() {
+    let saved = v(&["a", "x", "y", "z"]);
+    assert_eq!(merge_order(&saved, &v(&["a", "n"]), 3), v(&["a", "x", "n"]));
+    // On-screen keys are never dropped, even past the cap.
+    assert_eq!(merge_order(&[], &v(&["a", "b", "c"]), 2), v(&["a", "b", "c"]));
+  }
+}

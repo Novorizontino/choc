@@ -137,7 +137,6 @@ export component Bar inherits Window {
 
     // Apps.
     in property <[AppItem]> apps;
-    in property <int> pinned-count;
 
     // Status / clock / toggles.
     in property <string> net-kind: "none";
@@ -176,6 +175,9 @@ export component Bar inherits Window {
     // An app button's right-click: its index and centre (logical px in the bar window).
     callback app-menu(int, length, length);
     callback reorder(int, int);
+    callback drag-begin(int, length, length) -> bool;
+    callback drag-cancel(length) -> bool;
+    callback drag-offset(int, length, length, int) -> length;
     callback drag-target(int, length, length, int) -> int;
     // The button's center, logical px in the bar window.
     callback tray-clicked(length, length);
@@ -239,13 +241,15 @@ export component Bar inherits Window {
                 clip: true;
                 AppStrip {
                     apps: root.apps;
-                    pinned-count: root.pinned-count;
                     align-left: root.align-left;
                     edge: root.edge;
                     app-clicked(i) => { root.app-clicked(i); }
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
+                    drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
+                    drag-cancel(across) => { return root.drag-cancel(across); }
+                    drag-offset(from, dx, slot, count) => { return root.drag-offset(from, dx, slot, count); }
                     drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
                 }
             }
@@ -305,7 +309,6 @@ export component Bar inherits Window {
                 clip: true;
                 AppStrip {
                     apps: root.apps;
-                    pinned-count: root.pinned-count;
                     align-left: root.align-left;
                     vertical: true;
                     edge: root.edge;
@@ -313,6 +316,9 @@ export component Bar inherits Window {
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
+                    drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
+                    drag-cancel(across) => { return root.drag-cancel(across); }
+                    drag-offset(from, dx, slot, count) => { return root.drag-offset(from, dx, slot, count); }
                     drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
                 }
             }

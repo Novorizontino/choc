@@ -4,11 +4,16 @@ import { AppButton } from "app-button.slint";
 
 // The pinned + running apps, centred or left aligned (setting `appAlignment`), in a row or, on
 // a left / right bar, in a column. Buttons sit on a fixed grid (`slot` long) so a drag can be
-// turned into a target index by plain arithmetic (`drag-target`, implemented in Rust and unit
-// tested). The TouchArea of each slot never moves; only the button view follows the pointer.
+// turned into a target index by plain arithmetic (implemented in Rust and unit tested). The
+// TouchArea of each slot never moves; only the button view follows the pointer.
+//
+// Drag to reorder (any button, pinned or not): a press that travels past the threshold along
+// the strip (`drag-begin`) drags the button, clamped to the app area; the others slide out of
+// the way and the release drops it (`reorder`). Esc or the pointer far away across the bar
+// (`drag-cancel`, also polled by a timer while dragging) snaps it back; the release is then
+// neither a drop nor a click.
 export component AppStrip inherits Rectangle {
     in property <[AppItem]> apps;
-    in property <int> pinned-count;
     in property <bool> align-left;
     in property <bool> vertical;
     in property <int> edge: 1;
@@ -17,6 +22,12 @@ export component AppStrip inherits Rectangle {
     // Right-click: the index and the button's centre (logical px in the window).
     callback app-menu(int, length, length);
     callback reorder(int, int);
+    // Whether a press on `i` that moved (along, across) becomes a drag.
+    callback drag-begin(int, length, length) -> bool;
+    // Whether the drag is cancelled: Esc held, or the pointer `across` px away across the bar.
+    callback drag-cancel(length) -> bool;
+    // (from, dx, slot, count): the clamped offset of the dragged button, and its target index.
+    callback drag-offset(int, length, length, int) -> length;
     callback drag-target(int, length, length, int) -> int;
 
     out property <length> slot: (root.vertical ? Theme.btn : Theme.app-w) + 4px;
@@ -26,8 +37,28 @@ export component AppStrip inherits Rectangle {
     property <int> drag-index: -1;
     property <int> drag-to: -1;
     property <length> drag-dx: 0px;
+    property <length> drag-across: 0px;
+    // Set by a cancel, cleared by the next press: the rest of the gesture is ignored.
+    property <bool> drag-cancelled;
 
     clip: true;
+
+    function cancel-drag() {
+        root.drag-index = -1;
+        root.drag-to = -1;
+        root.drag-cancelled = true;
+    }
+
+    // Esc does not reach the bar (it never takes focus): poll it while dragging.
+    Timer {
+        interval: 50ms;
+        running: root.drag-index >= 0;
+        triggered => {
+            if (root.drag-cancel(root.drag-across)) {
+                root.cancel-drag();
+            }
+        }
+    }
 
     for app[i] in root.apps: Rectangle {
         // Visual offset along the strip while a drag is in progress.
@@ -44,7 +75,7 @@ export component AppStrip inherits Rectangle {
             vertical: root.vertical;
             edge: root.edge;
             hovered: ta.has-hover && (root.drag-index < 0 || root.drag-index == i);
-            pressed: ta.pressed && root.drag-index != i;
+            pressed: ta.pressed && root.drag-index != i && !root.drag-cancelled;
             dragging: root.drag-index == i;
             animate x, y { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
         }
@@ -54,14 +85,20 @@ export component AppStrip inherits Rectangle {
             width: root.vertical ? Theme.btn : Theme.app-w;
             height: Theme.btn;
             property <length> delta: root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x;
+            property <length> across: root.vertical ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y;
             pointer-event(e) => {
-                if (e.kind == PointerEventKind.up) {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.drag-cancelled = false;
+                } else if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
-                        if (root.drag-index == i) {
-                            if (root.drag-to != i) {
+                        if (root.drag-cancelled) {
+                            root.drag-cancelled = false;
+                        } else if (root.drag-index == i) {
+                            if (root.drag-to != i && root.drag-to >= 0) {
                                 root.reorder(i, root.drag-to);
                             }
                             root.drag-index = -1;
+                            root.drag-to = -1;
                         } else {
                             root.app-clicked(i);
                         }
@@ -72,15 +109,27 @@ export component AppStrip inherits Rectangle {
                     }
                 } else if (e.kind == PointerEventKind.cancel) {
                     root.drag-index = -1;
+                    root.drag-to = -1;
                 }
             }
             moved => {
-                if (self.pressed && i < root.pinned-count && root.pinned-count > 1
-                    && (root.drag-index == i || abs(self.delta) > 5px)) {
-                    root.drag-index = i;
-                    root.drag-dx = self.delta;
-                    root.drag-to = root.drag-target(i, root.drag-dx, root.slot, root.pinned-count);
+                if (!self.pressed || root.drag-cancelled) {
+                    return;
                 }
+                if (root.drag-index == i) {
+                    root.drag-across = self.across;
+                    if (root.drag-cancel(self.across)) {
+                        root.cancel-drag();
+                        return;
+                    }
+                } else if (root.drag-index < 0 && root.apps.length > 1 && root.drag-begin(i, self.delta, self.across)) {
+                    root.drag-index = i;
+                    root.drag-across = self.across;
+                } else {
+                    return;
+                }
+                root.drag-dx = root.drag-offset(i, self.delta, root.slot, root.apps.length);
+                root.drag-to = root.drag-target(i, root.drag-dx, root.slot, root.apps.length);
             }
         }
     }
