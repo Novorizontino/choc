@@ -172,7 +172,7 @@ export component Bar inherits Window {
     callback menu-cancel();
     // The button's center, logical px in the bar window.
     callback tray-clicked(length, length);
-    callback status-clicked();
+    callback status-clicked(length, length);
     callback status-wheel(float);
     callback clock-clicked();
     callback gear-clicked();
@@ -276,7 +276,7 @@ export component Bar inherits Window {
                     battery-percent: root.battery-percent;
                     battery-charging: root.battery-charging;
                     show-percent: root.show-percent;
-                    clicked => { root.status-clicked(); }
+                    clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     wheel(d) => { root.status-wheel(d); }
                 }
                 Clock {
@@ -360,7 +360,7 @@ export component Bar inherits Window {
                     battery-percent: root.battery-percent;
                     battery-charging: root.battery-charging;
                     show-percent: root.show-percent;
-                    clicked => { root.status-clicked(); }
+                    clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     wheel(d) => { root.status-wheel(d); }
                 }
                 Clock {

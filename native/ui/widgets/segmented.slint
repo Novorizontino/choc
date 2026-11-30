@@ -1,0 +1,57 @@
+import { Theme } from "../theme.slint";
+
+// A radio-group segmented control (.seg): a pill with one highlighted option. Arrow keys move
+// the selection (wrapping). `selected` carries the index.
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback selected(int);
+
+    height: 34px;
+    border-radius: 17px;
+    background: Theme.text.with-alpha(0.12);
+    border-width: 1px;
+    border-color: Theme.line;
+    forward-focus: fs;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if root.options.length == 0 {
+                return reject;
+            }
+            if e.text == Key.RightArrow || e.text == Key.DownArrow {
+                root.selected(Math.mod(root.current + 1, root.options.length));
+                return accept;
+            }
+            if e.text == Key.LeftArrow || e.text == Key.UpArrow {
+                root.selected(Math.mod(root.current - 1 + root.options.length, root.options.length));
+                return accept;
+            }
+            reject
+        }
+        HorizontalLayout {
+            padding: 3px;
+            spacing: 2px;
+            for label[i] in root.options: Rectangle {
+                border-radius: 14px;
+                background: i == root.current ? Theme.accent : (ta.has-hover ? Theme.text.with-alpha(0.08) : transparent);
+                animate background { duration: Theme.dur-2; easing: ease-in-out; }
+                Text {
+                    text: label;
+                    color: i == root.current ? Theme.on-accent : (ta.has-hover ? Theme.text : Theme.muted);
+                    font-size: 12.5px;
+                    font-weight: 550;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        fs.focus();
+                        root.selected(i);
+                    }
+                }
+            }
+        }
+    }
+}

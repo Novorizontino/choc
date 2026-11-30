@@ -19,6 +19,7 @@ mod launcher;
 mod launcher_view;
 mod layout;
 mod popups;
+mod quick_view;
 mod status;
 mod theme;
 mod tray_view;
@@ -27,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use choc_core::host::{self, Host};
-use choc_core::{events, keyhook, media, network, power, settings, taskbar, tray, windows_list};
+use choc_core::{audio, brightness, events, keyhook, media, network, power, radios, settings, taskbar, tray, windows_list};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
@@ -99,11 +100,14 @@ pub(crate) fn toggle_popup(mode: &str) {
 }
 
 /// A hotkey from the core's keyboard hook (its worker thread): only posts to the UI thread.
-/// The launcher toggles; the other popups come in later phases.
+/// The launcher and quick settings toggle; the other popups come in later phases.
 fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
   match action {
     keyhook::Action::Launcher(mode) => {
       let _ = slint::invoke_from_event_loop(move || toggle_popup(mode));
+    }
+    keyhook::Action::Quick => {
+      let _ = slint::invoke_from_event_loop(|| bar::with_ctl(|c| c.toggle_quick_hotkey()));
     }
     other => eprintln!("[hotkey] {other:?}: not implemented yet"),
   }
@@ -263,6 +267,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     },
   );
 
+  let quick_win = QuickWindow::new()?;
+  quick_view::install(&quick_win);
+  popups::register(
+    &quick_win,
+    popups::PopupKind::Quick,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: quick_view::prepare,
+      after_show: quick_view::after_show,
+      hidden: quick_view::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
   let _controller = bar::install(event_rx);
   {
     let s = settings::current();
@@ -273,8 +291,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));
 
-  // Modules the bar and the popups use. The rest (audio devices, radios, brightness,
-  // notifications, clipboard) start with the popups that show them.
+  // Modules the bar and the popups use. The rest (notifications, clipboard) start with the
+  // popups that show them.
+  audio::start();
+  brightness::start();
+  radios::start();
   tray::start();
   windows_list::start();
   taskbar::init();

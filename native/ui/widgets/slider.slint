@@ -1,0 +1,80 @@
+import { Theme } from "../theme.slint";
+
+// A horizontal slider (.range): 5 px track filled with the accent, 16 px round thumb. `value` is
+// 0..1 and one-way: the owner updates it from `changed`, so a dragged value can be kept or
+// rejected. Arrow keys step by `step`. Reusable by the settings window.
+export component Slider inherits Rectangle {
+    in property <float> value;
+    in property <float> step: 0.02;
+    in property <bool> enabled: true;
+    out property <bool> dragging: ta.pressed;
+    callback changed(float);
+
+    property <float> shown: Math.clamp(root.value, 0, 1);
+    property <length> thumb: 16px;
+
+    height: 18px;
+    min-width: 48px;
+    forward-focus: fs;
+    opacity: root.enabled ? 1 : 0.45;
+
+    pure function at(x: length) -> float {
+        return Math.clamp((x - root.thumb / 2) / max(1px, root.width - root.thumb), 0, 1);
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow || e.text == Key.DownArrow {
+                root.changed(Math.clamp(root.shown - root.step, 0, 1));
+                return accept;
+            }
+            if e.text == Key.RightArrow || e.text == Key.UpArrow {
+                root.changed(Math.clamp(root.shown + root.step, 0, 1));
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 5px;
+            border-radius: 2.5px;
+            background: Theme.text.with-alpha(0.22);
+            Rectangle {
+                x: 0px;
+                width: root.thumb / 2 + (root.width - root.thumb) * root.shown;
+                border-radius: parent.border-radius;
+                background: Theme.accent;
+            }
+        }
+        Rectangle {
+            x: (root.width - root.thumb) * root.shown;
+            y: (parent.height - self.height) / 2;
+            width: root.thumb;
+            height: root.thumb;
+            border-radius: root.thumb / 2;
+            background: #fcfcfc;
+            border-width: 3px;
+            border-color: Theme.accent.with-alpha(fs.has-focus || ta.has-hover ? 0.5 : 0.3);
+            transform-scale-x: ta.pressed ? 0.94 : ta.has-hover ? 1.12 : 1;
+            transform-scale-y: ta.pressed ? 0.94 : ta.has-hover ? 1.12 : 1;
+            animate transform-scale-x, transform-scale-y { duration: Theme.dur-1; easing: ease-out; }
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    fs.focus();
+                    root.changed(root.at(self.mouse-x));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.changed(root.at(self.mouse-x));
+                }
+            }
+        }
+    }
+}

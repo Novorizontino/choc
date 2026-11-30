@@ -1,0 +1,425 @@
+import { Theme } from "../theme.slint";
+import { Slider } from "../widgets/slider.slint";
+import { WifiBarsIcon, EthernetIcon, GlobeOffIcon, SpeakerIcon, BatteryIcon, GearIcon } from "../widgets/icons.slint";
+import {
+    ChevronLeftIcon, ChevronRightIcon, BluetoothIcon, BrightnessIcon, LeafIcon, RocketIcon, BalanceIcon,
+    RefreshIcon
+} from "../widgets/icons-quick.slint";
+import { WifiRow, DeviceRow } from "types.slint";
+import { Card, IconBtn, PillBtn, QTile, ItemRow, NetRow } from "parts.slint";
+
+export { WifiRow, DeviceRow }
+
+// A page title bar: back button, title, optional action (the Wi-Fi refresh).
+component Head inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> has-action;
+    in property <bool> action-disabled;
+    callback back();
+    callback action();
+    spacing: 6px;
+    cross-axis-alignment: center;
+    IconBtn {
+        clicked => { root.back(); }
+        ChevronLeftIcon { }
+    }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 15px;
+        font-weight: 650;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    if root.has-action: IconBtn {
+        disabled: root.action-disabled;
+        clicked => {
+            if !root.action-disabled {
+                root.action();
+            }
+        }
+        RefreshIcon { }
+    }
+}
+
+// The small muted link at the bottom of a sub-page (.qlink).
+component Link inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: 28px;
+    width: t.preferred-width + 16px;
+    border-radius: 8px;
+    background: ta.has-hover ? Card.bg : transparent;
+    t := Text {
+        text: root.label;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        font-size: 12px;
+        font-weight: 550;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A message in the middle of a list (.qempty).
+component Empty inherits Text {
+    color: Theme.muted;
+    font-size: 13px;
+    horizontal-alignment: center;
+    wrap: word-wrap;
+}
+
+// A slider row of the main page: icon (or button), slider and the value.
+component Num inherits Text {
+    color: Theme.muted;
+    font-size: 12px;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+    width: 26px;
+}
+
+export component QuickWindow inherits Window {
+    title: "Choc quick settings";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    // Width is fixed (360 px with the 14 px padding); the height follows the page, Rust reads it
+    // to place the window next to the bar.
+    in property <length> content-w: 360px;
+    out property <length> content-h: pages.preferred-height;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    // Drives the enter animation, like the launcher: scale .96 -> 1, fade in, 8 px slide up.
+    in property <bool> open: false;
+    out property <float> content-opacity: content.opacity;
+
+    // 0 main, 1 Wi-Fi, 2 audio output.
+    in-out property <int> page: 0;
+
+    // --- main page ---
+    in property <bool> wifi-available: true;
+    in property <bool> wifi-enabled;
+    in property <string> wifi-label: "Wi-Fi";
+    in property <string> wifi-sub;
+    // "wifi", "ethernet" or "none"
+    in property <string> net-kind: "none";
+    in property <int> net-bars;
+    in property <bool> net-warn;
+    in property <bool> bt-available: true;
+    in property <bool> bt-enabled;
+    in property <string> bt-sub;
+    // 0 efficiency, 1 balanced, 2 performance
+    in property <int> mode: 1;
+    in property <string> mode-label;
+    in property <bool> has-brightness;
+    in property <float> brightness;
+    in property <float> volume;
+    in property <bool> vol-muted;
+    in property <int> vol-waves: 3;
+    in property <bool> battery-present;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <string> battery-text;
+
+    // --- Wi-Fi page ---
+    in property <[WifiRow]> networks;
+    in property <bool> scanning;
+    // The network that is connecting / disconnecting, and the last error with the network it is for.
+    in property <string> busy-ssid;
+    in-out property <string> error-ssid;
+    in property <string> error-text;
+    // The expanded network.
+    in-out property <string> open-ssid;
+
+    // --- audio page ---
+    in property <[DeviceRow]> devices;
+
+    callback navigate(int);
+    callback toggle-wifi();
+    callback toggle-bluetooth();
+    callback cycle-mode();
+    callback brightness-changed(float);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback open-settings(string);
+    callback rescan();
+    callback enable-wifi();
+    callback connect(string, string);
+    callback disconnect(string);
+    callback pick-device(string);
+    callback escape();
+    // The window height changed (page, expanded network): Rust moves the window.
+    callback content-changed();
+    changed content-h => { root.content-changed(); }
+
+    public function focus-panel() {
+        fs.focus();
+    }
+
+    function go(p: int) {
+        root.page = p;
+        root.navigate(p);
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.page != 0 {
+                    root.go(0);
+                } else {
+                    root.escape();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        content := Rectangle {
+            opacity: root.open ? 1 : 0;
+            y: root.open ? 0px : 8px;
+            transform-scale-x: root.open ? 100% : 96%;
+            transform-scale-y: root.open ? 100% : 96%;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
+            animate opacity, y, transform-scale-x, transform-scale-y {
+                duration: root.open ? Theme.enter-time : 0ms;
+                easing: ease-out;
+            }
+            background: Theme.panel-tint;
+
+            pages := VerticalLayout {
+                padding: 14px;
+                spacing: root.page == 0 ? 14px : 10px;
+
+                // ---------------- main ----------------
+                if root.page == 0: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    if root.wifi-available: wifi-tile := QTile {
+                        width: (360px - 28px - 16px) / 3;
+                        split: true;
+                        on: root.wifi-enabled;
+                        label: root.wifi-label;
+                        sub: root.wifi-sub;
+                        clicked => { root.toggle-wifi(); }
+                        chevron-clicked => { root.go(1); }
+                        if root.net-kind == "ethernet": EthernetIcon { size: 20px; ink: wifi-tile.ink; }
+                        if root.net-kind == "wifi": WifiBarsIcon { size: 20px; ink: wifi-tile.ink; bars: root.net-bars; warn: root.net-warn; }
+                        if root.net-kind == "none" && root.wifi-enabled: WifiBarsIcon { size: 20px; ink: wifi-tile.ink; bars: 0; }
+                        if root.net-kind == "none" && !root.wifi-enabled: GlobeOffIcon { size: 20px; ink: wifi-tile.ink; }
+                    }
+                    if root.bt-available: bt-tile := QTile {
+                        width: (360px - 28px - 16px) / 3;
+                        on: root.bt-enabled;
+                        label: "Bluetooth";
+                        sub: root.bt-sub;
+                        clicked => { root.toggle-bluetooth(); }
+                        BluetoothIcon { size: 20px; ink: bt-tile.ink; }
+                    }
+                    mode-tile := QTile {
+                        width: (360px - 28px - 16px) / 3;
+                        on: root.mode != 1;
+                        label: root.mode-label;
+                        sub: "Modo de energia";
+                        clicked => { root.cycle-mode(); }
+                        if root.mode == 0: LeafIcon { size: 20px; ink: mode-tile.ink; }
+                        if root.mode == 1: BalanceIcon { size: 20px; ink: mode-tile.ink; }
+                        if root.mode == 2: RocketIcon { size: 20px; ink: mode-tile.ink; }
+                    }
+                }
+                if root.page == 0 && root.has-brightness: HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 32px;
+                        BrightnessIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                    Slider {
+                        value: root.brightness;
+                        changed(v) => { root.brightness-changed(v); }
+                    }
+                    Num { text: "\{Math.round(root.brightness * 100)}"; }
+                }
+                if root.page == 0: HorizontalLayout {
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    IconBtn {
+                        clicked => { root.toggle-mute(); }
+                        SpeakerIcon {
+                            size: 18px;
+                            waves: root.vol-waves;
+                            muted: root.vol-muted;
+                        }
+                    }
+                    Slider {
+                        value: root.vol-muted ? 0 : root.volume;
+                        changed(v) => { root.volume-changed(v); }
+                    }
+                    Num { text: "\{Math.round(root.volume * 100)}"; }
+                    IconBtn {
+                        clicked => { root.go(2); }
+                        ChevronRightIcon { }
+                    }
+                }
+                if root.page == 0: VerticalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        cross-axis-alignment: center;
+                        if root.battery-present: HorizontalLayout {
+                            spacing: 7px;
+                            cross-axis-alignment: center;
+                            alignment: start;
+                            BatteryIcon {
+                                size: 20px;
+                                percent: root.battery-percent;
+                                charging: root.battery-charging;
+                                ink: root.battery-percent < 20 && !root.battery-charging ? Theme.warn : Theme.text;
+                            }
+                            Text {
+                                text: root.battery-percent + "%";
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 650;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: root.battery-text;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        if !root.battery-present: Rectangle { horizontal-stretch: 1; }
+                        IconBtn {
+                            clicked => { root.open-settings("ms-settings:"); }
+                            GearIcon { size: 18px; }
+                        }
+                    }
+                }
+
+                // ---------------- Wi-Fi ----------------
+                if root.page == 1: Head {
+                    title: "Wi-Fi";
+                    has-action: true;
+                    action-disabled: root.scanning || !root.wifi-enabled;
+                    back => { root.go(0); }
+                    action => { root.rescan(); }
+                }
+                if root.page == 1 && !root.wifi-enabled: VerticalLayout {
+                    padding-top: 26px;
+                    padding-bottom: 26px;
+                    spacing: 10px;
+                    alignment: center;
+                    Empty { text: "O Wi-Fi está desativado"; }
+                    HorizontalLayout {
+                        alignment: center;
+                        PillBtn {
+                            label: "Ativar Wi-Fi";
+                            primary: true;
+                            clicked => { root.enable-wifi(); }
+                        }
+                    }
+                }
+                if root.page == 1 && root.wifi-enabled && root.networks.length == 0: Empty {
+                    height: 70px;
+                    text: root.scanning ? "Procurando redes..." : "Nenhuma rede encontrada";
+                }
+                if root.page == 1 && root.wifi-enabled && root.networks.length > 0: Flickable {
+                    preferred-height: min(330px, net-list.preferred-height);
+                    viewport-height: net-list.preferred-height;
+                    viewport-width: self.width;
+                    net-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 4px;
+                        for n[i] in root.networks: NetRow {
+                            net: n;
+                            expanded: root.open-ssid == n.ssid;
+                            connecting: root.busy-ssid == n.ssid;
+                            error: root.error-ssid == n.ssid ? root.error-text : "";
+                            toggle => {
+                                root.error-ssid = "";
+                                root.open-ssid = root.open-ssid == n.ssid ? "" : n.ssid;
+                            }
+                            connect(pw) => { root.connect(n.ssid, pw); }
+                            disconnect => { root.disconnect(n.ssid); }
+                        }
+                    }
+                }
+                if root.page == 1: HorizontalLayout {
+                    alignment: start;
+                    Link {
+                        label: "Configurações de rede";
+                        clicked => { root.open-settings("ms-settings:network-wifi"); }
+                    }
+                }
+
+                // ---------------- audio output ----------------
+                if root.page == 2: Head {
+                    title: "Saída de áudio";
+                    back => { root.go(0); }
+                }
+                if root.page == 2 && root.devices.length == 0: Empty {
+                    height: 70px;
+                    text: "Nenhum dispositivo de saída encontrado";
+                }
+                if root.page == 2 && root.devices.length > 0: Flickable {
+                    preferred-height: min(330px, dev-list.preferred-height);
+                    viewport-height: dev-list.preferred-height;
+                    viewport-width: self.width;
+                    dev-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 4px;
+                        for d in root.devices: ItemRow {
+                            clicked => { root.pick-device(d.id); }
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 8px;
+                                background: d.is-default ? Theme.accent : transparent;
+                                border-width: d.is-default ? 0px : 1.5px;
+                                border-color: Theme.muted;
+                                Rectangle {
+                                    width: 8px;
+                                    height: 8px;
+                                    x: 4px;
+                                    y: 4px;
+                                    border-radius: 4px;
+                                    background: Theme.on-accent;
+                                    visible: d.is-default;
+                                }
+                            }
+                            Text {
+                                text: d.name;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+                if root.page == 2: HorizontalLayout {
+                    alignment: start;
+                    Link {
+                        label: "Configurações de som";
+                        clicked => { root.open-settings("ms-settings:sound"); }
+                    }
+                }
+            }
+        }
+    }
+}

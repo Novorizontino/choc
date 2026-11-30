@@ -357,7 +357,10 @@ impl Controller {
       let (c, dev) = (self.clone(), dev.clone());
       bar.on_tray_clicked(move |x, y| c.tray_clicked(&dev, x, y));
     }
-    on!(on_status_clicked, |c| c.status_clicked());
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_status_clicked(move |x, y| c.status_clicked(&dev, x, y));
+    }
     on!(on_status_wheel, |c, d| c.status_wheel(d));
     on!(on_clock_clicked, |c| c.clock_clicked());
     on!(on_gear_clicked, |c| {
@@ -460,6 +463,7 @@ impl Controller {
   }
 
   fn on_event(&self, ev: Event) {
+    crate::quick_view::on_event(&ev);
     match ev {
       Event::WindowsChanged(ws) => {
         let changed = {
@@ -765,15 +769,43 @@ impl Controller {
     }
   }
 
+  /// The anchor of a button whose center is `(x, y)` logical px in the bar window of `device`.
+  fn bar_anchor(&self, device: &str, x: f32, y: f32) -> Option<Anchor> {
+    let slot = self.bars.borrow().iter().find(|s| s.device == device).cloned()?;
+    let hwnd = slot.hwnd.get();
+    let g = appbar::geom(HWND(hwnd as *mut _))?;
+    let scale = slot.bar.window().scale_factor();
+    let point = (g.bar.left + (x * scale).round() as i32, g.bar.top + (y * scale).round() as i32);
+    Some(Anchor::Bar { device: device.to_string(), hwnd, point })
+  }
+
   /// The tray button's center is `(x, y)` logical px in the bar window of `device`.
   fn tray_clicked(&self, device: &str, x: f32, y: f32) {
     self.close_menu();
-    let Some(slot) = self.bars.borrow().iter().find(|s| s.device == device).cloned() else { return };
-    let hwnd = slot.hwnd.get();
-    let Some(g) = appbar::geom(HWND(hwnd as *mut _)) else { return };
-    let scale = slot.bar.window().scale_factor();
-    let point = (g.bar.left + (x * scale).round() as i32, g.bar.top + (y * scale).round() as i32);
-    popups::toggle(PopupKind::Tray, Anchor::Bar { device: device.to_string(), hwnd, point }, "");
+    if let Some(anchor) = self.bar_anchor(device, x, y) {
+      popups::toggle(PopupKind::Tray, anchor, "");
+    }
+  }
+
+  /// Win+A / the quick-settings hotkey: next to the end of the primary monitor's bar (140 logical
+  /// px from it, like the web), or the corner of the primary monitor when it has no bar.
+  pub fn toggle_quick_hotkey(&self) {
+    self.close_menu();
+    let primary = appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device);
+    let slot = primary.and_then(|d| self.bars.borrow().iter().find(|s| s.device == d).cloned());
+    let anchor = slot.and_then(|slot| {
+      let hwnd = slot.hwnd.get();
+      let g = appbar::geom(HWND(hwnd as *mut _))?;
+      let off = (140.0 * slot.bar.window().scale_factor()).round() as i32;
+      let (cx, cy) = ((g.bar.left + g.bar.right) / 2, (g.bar.top + g.bar.bottom) / 2);
+      let point = if g.edge == settings::EDGE_LEFT || g.edge == settings::EDGE_RIGHT {
+        (cx, (g.bar.bottom - off).max(g.bar.top))
+      } else {
+        ((g.bar.right - off).max(g.bar.left), cy)
+      };
+      Some(Anchor::Bar { device: slot.device.clone(), hwnd, point })
+    });
+    popups::toggle(PopupKind::Quick, anchor.unwrap_or(Anchor::Primary), "");
   }
 
   /// The tray flyout is open on the monitor `device` (None: closed): that bar's button turns.
@@ -784,10 +816,13 @@ impl Controller {
     }
   }
 
-  fn status_clicked(&self) {
+  /// The status button's center is `(x, y)` logical px in the bar window of `device`.
+  fn status_clicked(&self, device: &str, x: f32, y: f32) {
     self.close_menu();
     if settings::replace_quick() {
-      eprintln!("[bar] quick settings clicked (phase 4)");
+      if let Some(anchor) = self.bar_anchor(device, x, y) {
+        popups::toggle(PopupKind::Quick, anchor, "");
+      }
     } else {
       keyhook::win_combo(Some(VK_A));
     }

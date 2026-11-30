@@ -111,6 +111,7 @@ pub fn corner_position(work: Area, size: (i32, i32), margin: i32) -> (i32, i32) 
 pub enum PopupKind {
   Launcher,
   Tray,
+  Quick,
 }
 
 /// Where a popup goes.
@@ -214,6 +215,7 @@ popup_window!(crate::LauncherWindow, |w| {
   (s.width, s.height)
 });
 popup_window!(crate::TrayWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::QuickWindow, |w| (w.get_content_w(), w.get_content_h()));
 
 // --- Registry -----------------------------------------------------------------------------------------
 

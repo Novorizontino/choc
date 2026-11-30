@@ -1,0 +1,313 @@
+import { Theme } from "../theme.slint";
+import { GlassButton } from "../widgets/glass-button.slint";
+import { WifiBarsIcon } from "../widgets/icons.slint";
+import { ChevronRightIcon, LockIcon, EyeIcon } from "../widgets/icons-quick.slint";
+import { WifiRow } from "types.slint";
+
+// The "card" fill of the web panels (--card-bg): a faint wash of the text colour.
+export global Card {
+    out property <color> bg: Theme.text.with-alpha(0.07);
+    out property <color> bg-hover: Theme.text.with-alpha(0.13);
+}
+
+// A 32 px round glass button with an icon (.gbtn with --btn: 32px).
+export component IconBtn inherits GlassButton {
+    in property <bool> disabled;
+    width: 32px;
+    height: 32px;
+    opacity: root.disabled ? 0.45 : 1;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                @children
+            }
+        }
+    }
+}
+
+// A pill button (.btn).
+export component PillBtn inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> disabled;
+    callback clicked();
+    height: 32px;
+    min-width: txt.preferred-width + 32px;
+    border-radius: 16px;
+    opacity: root.disabled ? 0.55 : 1;
+    background: Theme.text.with-alpha(ta.has-hover && !root.disabled ? (root.primary ? 0.22 : 0.15) : (root.primary ? 0.14 : 0.07));
+    border-width: 1px;
+    border-color: Theme.line;
+    animate background { duration: Theme.dur-2; easing: ease-in-out; }
+    txt := Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12.5px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            if !root.disabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// One of the three tiles of the main page (.qtile): glass card, accent when on. `split` adds the
+// chevron area on the right (the Wi-Fi tile), which reports `chevron-clicked`. The icon goes in
+// as the child; it can use `ink`.
+export component QTile inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    in property <string> sub;
+    in property <bool> split;
+    out property <color> ink: root.on ? Theme.on-accent : Theme.text;
+    callback clicked();
+    callback chevron-clicked();
+
+    height: 74px;
+    border-radius: 14px;
+    clip: true;
+    background: root.on ? (ta.has-hover ? Theme.accent-strong : Theme.accent) : (ta.has-hover ? Card.bg-hover : Card.bg);
+    border-width: root.on ? 0px : 1px;
+    border-color: Theme.line;
+    animate background { duration: Theme.dur-2; easing: ease-out; }
+
+    VerticalLayout {
+        padding: 10px;
+        padding-right: root.split ? 4px : 10px;
+        alignment: space-between;
+        HorizontalLayout {
+            alignment: start;
+            @children
+        }
+        VerticalLayout {
+            padding-right: root.split ? 22px : 0px;
+            Text {
+                text: root.label;
+                color: root.ink;
+                font-size: 12.5px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.sub;
+                color: root.ink.with-alpha(0.75);
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        width: root.split ? parent.width - 26px : parent.width;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if root.split: Rectangle {
+        x: parent.width - 26px;
+        width: 26px;
+        background: cta.has-hover ? #ffffff2e : transparent;
+        animate background { duration: Theme.dur-2; easing: ease-out; }
+        ChevronRightIcon {
+            size: 16px;
+            ink: root.ink;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+        cta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.chevron-clicked(); }
+        }
+    }
+}
+
+// A list row (.qitem): 40 px, hover wash. The content goes in as the children of a row layout.
+export component ItemRow inherits Rectangle {
+    callback clicked();
+    out property <bool> has-hover: ta.has-hover;
+    height: 40px;
+    border-radius: 10px;
+    background: ta.has-hover ? Card.bg-hover : transparent;
+    animate background { duration: Theme.dur-2; easing: ease-out; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        alignment: stretch;
+        cross-axis-alignment: center;
+        @children
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The expanded part of a network: password field (when the network needs one), the error of the
+// last attempt and the connect / disconnect button.
+component NetBody inherits VerticalLayout {
+    in property <WifiRow> net;
+    in property <bool> connecting;
+    in property <string> error;
+    callback connect(string);
+    callback disconnect();
+
+    property <bool> needs-password: root.net.secured && !root.net.known && !root.net.connected;
+    property <bool> show;
+    property <string> password;
+
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 2px;
+    padding-bottom: 10px;
+    spacing: 8px;
+
+    function submit() {
+        if root.connecting {
+            return;
+        }
+        if root.net.connected {
+            root.disconnect();
+        } else if !root.needs-password || root.password != "" {
+            root.connect(root.password);
+        }
+    }
+
+    if root.needs-password: Rectangle {
+        height: 34px;
+        border-radius: 10px;
+        background: Theme.text.with-alpha(0.09);
+        border-width: pw.has-focus ? 1.5px : 1px;
+        border-color: pw.has-focus ? Theme.accent : Theme.line;
+        HorizontalLayout {
+            padding-left: 10px;
+            Rectangle {
+                pw := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    single-line: true;
+                    text <=> root.password;
+                    input-type: root.show ? InputType.text : InputType.password;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    enabled: !root.connecting;
+                    accepted => { root.submit(); }
+                    init => { self.focus(); }
+                }
+                Text {
+                    visible: root.password == "";
+                    text: "Senha da rede";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                width: 30px;
+                EyeIcon {
+                    size: 16px;
+                    off: !root.show;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.show = !root.show; }
+                }
+            }
+        }
+    }
+    if root.error != "": Text {
+        text: root.error;
+        color: Theme.warn;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        PillBtn {
+            primary: !root.net.connected;
+            disabled: root.connecting || (root.needs-password && root.password == "");
+            label: root.net.connected
+                ? (root.connecting ? "Desconectando..." : "Desconectar")
+                : (root.connecting ? "Conectando..." : "Conectar");
+            clicked => { root.submit(); }
+        }
+    }
+}
+
+// A network of the Wi-Fi page (.qnet): the row, and the body when expanded.
+export component NetRow inherits Rectangle {
+    in property <WifiRow> net;
+    in property <bool> expanded;
+    in property <bool> connecting;
+    in property <string> error;
+    callback toggle();
+    callback connect(string);
+    callback disconnect();
+
+    border-radius: 12px;
+    background: root.expanded ? Card.bg : transparent;
+    border-width: root.expanded ? 1px : 0px;
+    border-color: Theme.line;
+
+    VerticalLayout {
+        ItemRow {
+            clicked => { root.toggle(); }
+            WifiBarsIcon {
+                size: 18px;
+                bars: root.net.bars;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: root.net.ssid;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.net.connected: Rectangle {
+                    width: badge.preferred-width + 14px;
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Card.bg;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    badge := Text {
+                        text: "Conectado";
+                        color: Theme.text;
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            if root.net.secured: LockIcon {
+                size: 14px;
+                opacity: 0.6;
+            }
+        }
+        if root.expanded: NetBody {
+            net: root.net;
+            connecting: root.connecting;
+            error: root.error;
+            connect(pw) => { root.connect(pw); }
+            disconnect => { root.disconnect(); }
+        }
+    }
+}

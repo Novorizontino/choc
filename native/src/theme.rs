@@ -12,6 +12,8 @@ pub struct Colors {
   pub dark: bool,
   pub accent: Rgba,
   pub accent_strong: Rgba,
+  /// Text on an accent fill (src/settings/contrast.ts `onAccent`).
+  pub on_accent: Rgba,
   pub tint: Rgba,
   pub panel_tint: Rgba,
   pub text: Rgba,
@@ -30,6 +32,19 @@ pub fn parse_hex(s: &str) -> Option<[f32; 3]> {
   }
   let v = u32::from_str_radix(h, 16).ok()?;
   Some([((v >> 16) & 255) as f32, ((v >> 8) & 255) as f32, (v & 255) as f32])
+}
+
+/// OKLab lightness (0..1) of an sRGB colour (0..=255 channels).
+pub fn oklab_l(c: [f32; 3]) -> f32 {
+  let lin = |v: f32| {
+    let c = v / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+  };
+  let (r, g, b) = (lin(c[0]), lin(c[1]), lin(c[2]));
+  let l = (0.412_221_47 * r + 0.536_332_5 * g + 0.051_445_995 * b).cbrt();
+  let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+  let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+  0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s
 }
 
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -72,6 +87,7 @@ pub fn derive(s: &Settings, dark: bool) -> Colors {
     dark,
     accent,
     accent_strong: rgba(strong, 1.0),
+    on_accent: if oklab_l(accent3) > 0.68 { rgba([20.0, 24.0, 36.0], 1.0) } else { rgba([252.0, 252.0, 252.0], 1.0) },
     tint: rgba(tinted, opacity),
     panel_tint: rgba(tinted, panel),
     text: if dark { rgba([245.0, 246.0, 248.0], 1.0) } else { rgba([24.0, 27.0, 33.0], 1.0) },
@@ -127,6 +143,7 @@ macro_rules! apply_colors {
     t.set_light(!c.dark);
     t.set_accent(color(c.accent));
     t.set_accent_strong(color(c.accent_strong));
+    t.set_on_accent(color(c.on_accent));
     t.set_tint(color(c.tint));
     t.set_panel_tint(color(c.panel_tint));
     t.set_text(color(c.text));
@@ -143,6 +160,16 @@ pub(crate) use apply_colors;
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn text_on_accent_follows_the_accent_lightness() {
+    assert!(oklab_l([255.0, 255.0, 255.0]) > 0.99);
+    assert!(oklab_l([0.0, 0.0, 0.0]) < 0.01);
+    let light = derive(&Settings { accent: "#ffe08a".into(), ..Settings::default() }, true);
+    let dark = derive(&Settings { accent: "#1d4ed8".into(), ..Settings::default() }, true);
+    assert!(light.on_accent[0] < 60.0);
+    assert!(dark.on_accent[0] > 200.0);
+  }
 
   #[test]
   fn parses_hex() {

@@ -1,0 +1,44 @@
+import { Theme } from "../theme.slint";
+
+// A switch (.switch): 40x22 pill, accent when on, 16 px thumb that slides. One-way like Slider:
+// the owner flips `checked` from `toggled`.
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    forward-focus: fs;
+    opacity: root.enabled ? 1 : 0.45;
+    background: root.checked ? Theme.accent : Theme.text.with-alpha(0.25);
+    border-width: 1px;
+    border-color: root.checked ? transparent : Theme.line;
+    animate background { duration: Theme.dur-2; easing: ease-in-out; }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == " " || e.text == "\n" {
+                root.toggled(!root.checked);
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            x: root.checked ? 21px : 2px;
+            y: 2px;
+            width: ta.pressed ? 20px : 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: #fcfcfc;
+            animate x, width { duration: Theme.dur-1; easing: ease-out; }
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.checked); }
+        }
+    }
+}

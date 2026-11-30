@@ -1,0 +1,15 @@
+// A Wi-Fi network of the scan list. Rust keeps the full records; the row index is the key.
+export struct WifiRow {
+    ssid: string,
+    bars: int,
+    secured: bool,
+    connected: bool,
+    known: bool,
+}
+
+// An audio output device.
+export struct DeviceRow {
+    id: string,
+    name: string,
+    is-default: bool,
+}
