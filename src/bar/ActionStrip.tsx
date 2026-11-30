@@ -67,6 +67,7 @@ export function ActionStrip({ group, onClose, onPinnedChange }: Props) {
           type="button"
           role="menuitem"
           className="chip"
+          title="Desafixar"
           autoFocus
           onClick={act(() => run(() => shell.unpin(pinned.id).then(onPinnedChange)))}
         >
@@ -77,6 +78,7 @@ export function ActionStrip({ group, onClose, onPinnedChange }: Props) {
           type="button"
           role="menuitem"
           className="chip"
+          title="Fixar"
           autoFocus
           onClick={act(() => run(() => shell.pinWindowApp(windows[0].hwnd).then(onPinnedChange)))}
         >
@@ -88,6 +90,7 @@ export function ActionStrip({ group, onClose, onPinnedChange }: Props) {
         type="button"
         role="menuitem"
         className="chip"
+        title="Nova janela"
         onClick={act(() => {
           const target = launchTarget(group)
           if (target) run(() => shell.launch(target))
@@ -101,6 +104,7 @@ export function ActionStrip({ group, onClose, onPinnedChange }: Props) {
           type="button"
           role="menuitem"
           className="chip chip--danger"
+          title={windows.length > 1 ? 'Fechar todas' : 'Fechar janela'}
           onClick={act(() => windows.forEach((w) => run(() => shell.closeWindow(w.hwnd))))}
         >
           <CloseIcon /> {windows.length > 1 ? 'Fechar todas' : 'Fechar janela'}

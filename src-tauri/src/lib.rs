@@ -1,8 +1,9 @@
-//! Choc: a Windows 11 taskbar replacement docked at the top of the primary screen.
+//! Choc: a Windows 11 taskbar replacement docked to a screen edge (one bar per monitor optionally).
 //! The command and event surface matches `src/shell.ts`.
 
 mod appbar;
 mod audio;
+mod autohide;
 mod backdrop;
 mod brightness;
 mod cast;
@@ -122,6 +123,12 @@ pub fn run() {
     // press then reaches the system and opens Start. Choc doesn't use device events.
     .device_event_filter(tauri::DeviceEventFilter::Always)
     .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+    .on_page_load(|webview, payload| {
+      // A bar page (re)loaded: tell it whether it is slid in (auto-hide).
+      if payload.event() == tauri::webview::PageLoadEvent::Finished && appbar::is_bar_label(webview.label()) {
+        autohide::announce(webview.label());
+      }
+    })
     .invoke_handler(tauri::generate_handler![
       windows_list::get_windows,
       windows_list::toggle_window,
@@ -233,6 +240,7 @@ pub fn run() {
       audio::start();
       brightness::start();
       clipboard::start();
+      autohide::start();
       Ok(())
     })
     .build(tauri::generate_context!())

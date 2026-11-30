@@ -5,6 +5,7 @@ import { Toggle } from '../ui/Toggle'
 import { Slider } from '../ui/Slider'
 import { Segmented } from '../ui/Segmented'
 import { MiniBar } from './MiniBar'
+import { EdgeIcon } from '../icons'
 
 export type Update = (patch: Partial<Settings>, delay?: number) => void
 interface P {
@@ -130,8 +131,30 @@ export function BarSection({ s, set }: P) {
   return (
     <>
       <MiniBar s={s} />
+      <Segmented
+        label="Posição da barra"
+        value={s.barPosition}
+        onChange={(barPosition) => set({ barPosition })}
+        options={[
+          { value: 'top', label: <><EdgeIcon edge="top" /> Topo</>, title: 'Topo da tela' },
+          { value: 'bottom', label: <><EdgeIcon edge="bottom" /> Embaixo</>, title: 'Embaixo na tela' },
+          { value: 'left', label: <><EdgeIcon edge="left" /> Esquerda</>, title: 'Borda esquerda' },
+          { value: 'right', label: <><EdgeIcon edge="right" /> Direita</>, title: 'Borda direita' },
+        ]}
+      />
+      <Toggle
+        label="Mostrar em todos os monitores"
+        checked={s.barAllMonitors}
+        onChange={(v) => set({ barAllMonitors: v })}
+      />
+      <Toggle
+        label="Ocultar automaticamente"
+        hint="A barra some e volta quando o mouse encosta na borda"
+        checked={s.barAutoHide}
+        onChange={(v) => set({ barAutoHide: v })}
+      />
       <Slider
-        label="Altura da barra"
+        label="Espessura da barra"
         min={32}
         max={56}
         value={s.barHeight}

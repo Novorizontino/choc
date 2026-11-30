@@ -1,6 +1,5 @@
 import { shell } from '../shell'
 import { run } from '../util'
-import { norm, score } from './search'
 
 export type SysGlyph =
   | 'apps' | 'gear' | 'wifi' | 'bluetooth' | 'network' | 'shield' | 'display' | 'sound' | 'bell' | 'battery'
@@ -145,20 +144,6 @@ export const systemItemById = (id: string): SystemItem => {
   const it = SYSTEM_ITEMS.find((i) => i.id === id)
   if (!it) throw new Error(`unknown system item ${id}`)
   return it
-}
-
-/** Items matching the query, best first (names and keywords; substring or better). */
-export function matchSystem(q: string, limit = 6): SystemItem[] {
-  const nq = norm(q.trim())
-  if (nq.length < 2) return []
-  return SYSTEM_ITEMS.map((it) => ({
-    it,
-    s: Math.max(score(norm(it.name), nq), ...it.keywords.map((k) => score(norm(k), nq) - 40)),
-  }))
-    .filter((x) => x.s >= 560)
-    .sort((a, b) => b.s - a.s)
-    .slice(0, limit)
-    .map((x) => x.it)
 }
 
 /** Runs a catalog action through the backend (no-op outside Tauri). */

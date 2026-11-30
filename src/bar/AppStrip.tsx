@@ -6,6 +6,8 @@ import { AppButton } from './AppButton'
 
 interface Props {
   groups: AppGroup[]
+  /** Vertical bar (left/right edge): the strip is a column and drags move along y. */
+  vertical?: boolean
   onMenu: (key: string) => void
   onPinnedChange: (p: PinnedApp[]) => void
 }
@@ -27,15 +29,15 @@ const DRAG_THRESHOLD = 5
  *  - several windows        -> if one of them is active, minimize it; otherwise focus the
  *                              next window of the group (round robin, remembered per group)
  * Middle click launches a new instance. Right click opens the inline action strip.
- * Pinned buttons can be dragged horizontally to reorder (pointer events, no library).
+ * Pinned buttons can be dragged along the strip to reorder (pointer events, no library).
  */
-export function AppStrip({ groups, onMenu, onPinnedChange }: Props) {
+export function AppStrip({ groups, vertical = false, onMenu, onPinnedChange }: Props) {
   const stripRef = useRef<HTMLDivElement>(null)
   const cycle = useRef(new Map<string, number>())
   const suppressClick = useRef(false)
   const dragRef = useRef<{
     key: string
-    startX: number
+    start: number
     from: number
     centers: number[]
     slot: number
@@ -77,10 +79,10 @@ export function AppStrip({ groups, onMenu, onPinnedChange }: Props) {
     if (rects.length < 2) return
     dragRef.current = {
       key: g.key,
-      startX: e.clientX,
+      start: vertical ? e.clientY : e.clientX,
       from: index,
-      centers: rects.map((r) => r.left + r.width / 2),
-      slot: rects[1].left - rects[0].left,
+      centers: rects.map((r) => (vertical ? r.top + r.height / 2 : r.left + r.width / 2)),
+      slot: vertical ? rects[1].top - rects[0].top : rects[1].left - rects[0].left,
       moved: false,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -89,7 +91,7 @@ export function AppStrip({ groups, onMenu, onPinnedChange }: Props) {
   const onMove = (e: RPointerEvent<HTMLButtonElement>) => {
     const d = dragRef.current
     if (!d) return
-    const dx = e.clientX - d.startX
+    const dx = (vertical ? e.clientY : e.clientX) - d.start
     if (!d.moved && Math.abs(dx) < DRAG_THRESHOLD) return
     d.moved = true
     const x = d.centers[d.from] + dx
@@ -125,9 +127,10 @@ export function AppStrip({ groups, onMenu, onPinnedChange }: Props) {
   /** Visual offset while dragging: the dragged item follows the pointer, the ones it passes slide aside. */
   const transformFor = (g: AppGroup, i: number): string | undefined => {
     if (!drag || !g.pinned) return undefined
-    if (g.key === drag.key) return `translateX(${drag.dx}px)`
-    if (drag.from < i && i <= drag.to) return `translateX(${-drag.slot}px)`
-    if (drag.to <= i && i < drag.from) return `translateX(${drag.slot}px)`
+    const t = vertical ? 'translateY' : 'translateX'
+    if (g.key === drag.key) return `${t}(${drag.dx}px)`
+    if (drag.from < i && i <= drag.to) return `${t}(${-drag.slot}px)`
+    if (drag.to <= i && i < drag.from) return `${t}(${drag.slot}px)`
     return undefined
   }
 

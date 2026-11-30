@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { events, shell, type CastDevice } from '../shell'
 import { isTauri, listenSafe, run } from '../util'
 import { mockCastDevices } from '../mock'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { SystemGlyph } from '../launcher/SystemGlyph'
+import { CheckIcon } from '../icons'
 import { hideMenu, useMenu } from './useMenu'
 
 const SEARCH_MS = 10_000
@@ -13,6 +15,7 @@ export function CastView() {
   useSettings()
   const panelRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
   const [devices, setDevices] = useState<CastDevice[]>(isTauri ? [] : mockCastDevices)
   const [searching, setSearching] = useState(true)
   const timer = useRef(0)
@@ -89,7 +92,11 @@ export function CastView() {
                       <SystemGlyph glyph={d.kind === 'display' ? 'display' : 'sound'} />
                       <span className="mrow__text">
                         <span className="mrow__label">{d.name}</span>
-                        {d.connected && <span className="mbadge">Conectado</span>}
+                        {d.connected && (
+                          <span className="mbadge">
+                            <CheckIcon /> Conectado
+                          </span>
+                        )}
                       </span>
                       <span className="mrow__act">{d.connected ? 'Desconectar' : d.canConnect ? 'Conectar' : 'Abrir no Windows'}</span>
                     </div>

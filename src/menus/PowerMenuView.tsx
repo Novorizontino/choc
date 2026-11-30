@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { shell, type PowerAction } from '../shell'
 import { run } from '../util'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { ChevronRightIcon } from '../icons'
@@ -37,6 +38,7 @@ export function PowerMenuView() {
   useSettings()
   const panelRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
   const [open, setOpen] = useState(false)
 
   const entries = useMemo<Entry[]>(() => {

@@ -1,8 +1,9 @@
 //! Gel material: streams what is behind each visible Choc window to that window as a small JPEG
 //! (`backdrop` event, see `Backdrop` in src/shell.ts). The UI refracts and blurs it in CSS.
 //!
-//! Capture uses DXGI Desktop Duplication of the primary monitor's output (every Choc window lives
-//! there). While 'gel' is on, Choc windows carry `WDA_EXCLUDEFROMCAPTURE` (settings.rs), so the
+//! Capture uses DXGI Desktop Duplication, one session per output that currently shows a visible
+//! Choc window (secondary bars, popups opened on another monitor); a session is dropped a few
+//! seconds after its output has nothing left to serve. While 'gel' is on, Choc windows carry `WDA_EXCLUDEFROMCAPTURE` (settings.rs), so the
 //! duplicated image shows the desktop *under* them (Windows 10 2004+).
 //!
 //! Everything D3D/DXGI lives on one capture thread. `AcquireNextFrame` blocks until the screen
@@ -24,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use windows::Win32::Foundation::{HMODULE, POINT, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
@@ -40,7 +41,7 @@ use windows::Win32::Graphics::Dxgi::{
   CreateDXGIFactory1, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, IDXGIFactory1,
   IDXGIOutput1, IDXGIOutput5, IDXGIOutputDuplication, IDXGIResource,
 };
-use windows::Win32::Graphics::Gdi::{ClientToScreen, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsIconic, IsWindowVisible};
 use windows::core::Interface;
@@ -66,19 +67,27 @@ struct Backdrop {
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static REFRESH: AtomicBool = AtomicBool::new(false);
+/// How long a duplication session is kept after its output stopped showing any Choc window.
+const IDLE_OUTPUT_GRACE: Duration = Duration::from_secs(3);
 /// (label, HWND) of every Choc window that may get a backdrop.
-static TARGETS: LazyLock<Mutex<Vec<(&'static str, isize)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+static TARGETS: LazyLock<Mutex<Vec<(String, isize)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+fn collect_targets(app: &AppHandle) -> Vec<(String, isize)> {
+  crate::settings::glass_windows(app)
+    .into_iter()
+    .filter_map(|w| Some((w.label().to_string(), w.hwnd().ok()?.0 as isize)))
+    .collect()
+}
+
+/// Re-reads the window list (secondary bars created or destroyed). Cheap; main thread.
+pub fn update_targets(app: &AppHandle) {
+  *TARGETS.lock().unwrap() = collect_targets(app);
+  REFRESH.store(true, Ordering::SeqCst);
+}
 
 /// Starts (or keeps) the capture service. Call with the gel material on.
 pub fn start(app: &AppHandle) {
-  let list: Vec<(&'static str, isize)> = crate::settings::GLASS_WINDOWS
-    .iter()
-    .filter_map(|&label| {
-      let w = app.get_webview_window(label)?;
-      Some((label, w.hwnd().ok()?.0 as isize))
-    })
-    .collect();
-  *TARGETS.lock().unwrap() = list;
+  *TARGETS.lock().unwrap() = collect_targets(app);
   REFRESH.store(true, Ordering::SeqCst);
   ENABLED.store(true, Ordering::SeqCst);
   if !RUNNING.swap(true, Ordering::SeqCst) {
@@ -126,49 +135,83 @@ struct TargetState {
 }
 
 fn interval(label: &str) -> Duration {
-  if label == "bar" { BAR_INTERVAL } else { POPUP_INTERVAL }
+  if crate::appbar::is_bar_label(label) { BAR_INTERVAL } else { POPUP_INTERVAL }
+}
+
+/// Client rect (screen px), DPI scale and monitor of a visible target.
+type Placement = (RECT, f64, isize);
+
+/// One output being duplicated (or waiting to be retried).
+struct Output {
+  dup: Option<Duplication>,
+  retry_at: Instant,
+  failing: bool,
+  /// Last time a visible target was on this output.
+  used_at: Instant,
+  /// Changed areas of the last acquired frame (output coordinates).
+  dirty: Vec<RECT>,
+  /// The session was (re)created: every target on it needs a frame.
+  fresh: bool,
 }
 
 fn capture_loop() {
-  let mut states: HashMap<&'static str, TargetState> = HashMap::new();
-  let mut dup: Option<Duplication> = None;
-  let mut retry_at = Instant::now();
-  let mut failing = false;
-  let mut dirty: Vec<RECT> = Vec::new();
+  let mut states: HashMap<String, TargetState> = HashMap::new();
+  let mut outputs: HashMap<isize, Output> = HashMap::new();
 
   while ENABLED.load(Ordering::SeqCst) {
-    if dup.is_none() {
-      let now = Instant::now();
-      if now < retry_at {
-        std::thread::sleep((retry_at - now).min(Duration::from_millis(100)));
+    // Where every visible target is, and which outputs that needs.
+    let targets = TARGETS.lock().unwrap().clone();
+    let now = Instant::now();
+    let placed: Vec<(String, Option<Placement>)> =
+      targets.into_iter().map(|(label, h)| (label, geometry(h))).collect();
+    for (_, g) in &placed {
+      if let Some((_, _, mon)) = g {
+        outputs
+          .entry(*mon)
+          .or_insert_with(|| Output {
+            dup: None,
+            retry_at: now,
+            failing: false,
+            used_at: now,
+            dirty: Vec::new(),
+            fresh: false,
+          })
+          .used_at = now;
+      }
+    }
+    outputs.retain(|_, o| now - o.used_at < IDLE_OUTPUT_GRACE);
+
+    // (Re)open sessions that are due.
+    for (&mon, o) in outputs.iter_mut() {
+      if o.dup.is_some() || now < o.retry_at {
         continue;
       }
-      match Duplication::open() {
+      match Duplication::open(mon) {
         Ok(d) => {
-          if failing {
+          if o.failing {
             log::info!("backdrop: desktop duplication recovered");
           }
-          failing = false;
-          for s in states.values_mut() {
-            s.dirty = true;
-            s.force = true;
-          }
-          dup = Some(d);
+          o.failing = false;
+          o.fresh = true;
+          o.dup = Some(d);
         }
         Err(e) => {
-          if !failing {
+          if !o.failing {
             log::warn!("backdrop: desktop duplication unavailable: {e}");
           }
-          failing = true;
-          retry_at = Instant::now() + RETRY_DELAY;
-          continue;
+          o.failing = true;
+          o.retry_at = now + RETRY_DELAY;
         }
       }
     }
-    let Some(d) = dup.as_mut() else { continue };
+    let open = outputs.values().filter(|o| o.dup.is_some()).count();
+    if open == 0 {
+      std::thread::sleep(Duration::from_millis(100));
+      continue;
+    }
 
-    // Wake early when a throttled target is waiting for its next slot.
-    let now = Instant::now();
+    // Wake early when a throttled target is waiting for its next slot. With several outputs
+    // the wait is split between them (each blocks in AcquireNextFrame).
     let timeout = states
       .iter()
       .filter(|(_, s)| s.visible && s.dirty)
@@ -176,47 +219,48 @@ fn capture_loop() {
       .map(|left| left.as_millis() as u32)
       .fold(IDLE_TIMEOUT_MS, u32::min)
       .max(1);
+    let per_output = (timeout / open as u32).max(1);
 
-    dirty.clear();
-    if let Err(e) = d.acquire(timeout, &mut dirty) {
-      // DXGI_ERROR_ACCESS_LOST (mode change, secure desktop, fullscreen switch) or worse:
-      // drop everything and re-create after a short delay.
-      log::info!("backdrop: duplication lost ({e}); re-creating");
-      dup = None;
-      failing = true;
-      retry_at = Instant::now() + Duration::from_millis(200);
-      continue;
+    for o in outputs.values_mut() {
+      o.dirty.clear();
+      let Some(d) = o.dup.as_mut() else { continue };
+      if let Err(e) = d.acquire(per_output, &mut o.dirty) {
+        // DXGI_ERROR_ACCESS_LOST (mode change, secure desktop, fullscreen switch) or worse:
+        // drop this session and re-create it after a short delay.
+        log::info!("backdrop: duplication lost ({e}); re-creating");
+        o.dup = None;
+        o.failing = true;
+        o.retry_at = Instant::now() + Duration::from_millis(200);
+      }
     }
 
     let force = REFRESH.swap(false, Ordering::SeqCst);
-    let targets = TARGETS.lock().unwrap().clone();
     let now = Instant::now();
-    for (label, h) in targets {
-      let st = states.entry(label).or_default();
-      let Some((rect, scale)) = geometry(h) else {
+    states.retain(|label, _| placed.iter().any(|(l, _)| l == label));
+    for (label, g) in placed {
+      let st = states.entry(label.clone()).or_default();
+      let Some((rect, scale, mon)) = g else {
         if st.visible {
           *st = TargetState::default();
         }
         continue;
       };
-      if !st.visible || st.rect != rect {
+      let Some(o) = outputs.get_mut(&mon) else { continue };
+      if !st.visible || st.rect != rect || force || o.fresh {
         st.visible = true;
         st.rect = rect;
         st.dirty = true;
         st.force = true;
       }
-      if force {
-        st.dirty = true;
-        st.force = true;
-      }
+      let Some(d) = o.dup.as_mut() else { continue };
       if !st.dirty {
         let local = d.to_local(&rect);
-        st.dirty = dirty.iter().any(|r| intersects(r, &local));
+        st.dirty = o.dirty.iter().any(|r| intersects(r, &local));
       }
       if !st.dirty || !d.has_frame {
         continue;
       }
-      if st.last_sent.is_some_and(|t| now - t < interval(label)) {
+      if st.last_sent.is_some_and(|t| now - t < interval(&label)) {
         continue;
       }
       st.dirty = false;
@@ -243,14 +287,20 @@ fn capture_loop() {
         height: (rect.bottom - rect.top) as f64 / scale,
       };
       if let Some(app) = crate::app() {
-        let _ = app.emit_to(label, "backdrop", payload);
+        let _ = app.emit_to(label.as_str(), "backdrop", payload);
+      }
+    }
+    for o in outputs.values_mut() {
+      // Only clear `fresh` once the session has a frame to serve.
+      if o.dup.as_ref().is_some_and(|d| d.has_frame) {
+        o.fresh = false;
       }
     }
   }
 }
 
-/// Client rect (screen, physical px) and DPI scale of a visible window; None when hidden.
-fn geometry(h: isize) -> Option<(RECT, f64)> {
+/// Client rect (screen, physical px), DPI scale and monitor of a visible window; None when hidden.
+fn geometry(h: isize) -> Option<Placement> {
   let hwnd = crate::hwnd(h);
   unsafe {
     if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -264,9 +314,11 @@ fn geometry(h: isize) -> Option<(RECT, f64)> {
     }
     let dpi = GetDpiForWindow(hwnd);
     let scale = if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 };
+    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     Some((
       RECT { left: origin.x, top: origin.y, right: origin.x + rc.right, bottom: origin.y + rc.bottom },
       scale,
+      mon.0 as isize,
     ))
   }
 }
@@ -275,7 +327,7 @@ fn intersects(a: &RECT, b: &RECT) -> bool {
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// One duplication session of the primary output, with a GPU copy of the latest desktop image
+/// One duplication session of an output, with a GPU copy of the latest desktop image
 /// (so a window that appears while the screen is static still gets a frame).
 struct Duplication {
   device: ID3D11Device,
@@ -297,11 +349,11 @@ struct Duplication {
 }
 
 impl Duplication {
-  /// Duplicates the primary monitor's output, on the adapter that owns it (matters on hybrid
-  /// GPU laptops: duplicating through another adapter fails).
-  fn open() -> windows::core::Result<Self> {
+  /// Duplicates one monitor's output, on the adapter that owns it (matters on hybrid GPU
+  /// laptops: duplicating through another adapter fails).
+  fn open(monitor: isize) -> windows::core::Result<Self> {
     unsafe {
-      let primary = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+      let target = HMONITOR(monitor as *mut _);
       let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
       let mut i = 0;
       while let Ok(adapter) = factory.EnumAdapters1(i) {
@@ -310,7 +362,7 @@ impl Duplication {
         while let Ok(output) = adapter.EnumOutputs(j) {
           j += 1;
           let desc = output.GetDesc()?;
-          if desc.Monitor != primary {
+          if desc.Monitor != target {
             continue;
           }
           let mut device = None;

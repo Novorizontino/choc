@@ -98,31 +98,44 @@
   }
 }
 
+/* text link: neutral, brightens on hover */
 .mlink {
-  color: var(--accent-strong);
+  color: var(--muted);
   font-size: 12px;
-  padding: 4px 6px;
+  padding: 5px 8px;
   border-radius: 8px;
 }
 .mlink:hover {
-  background: var(--hover-bg);
+  color: var(--text);
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mlink:active {
+  transform: scale(0.97);
 }
 .mbadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   align-self: flex-start;
-  padding: 0 7px;
+  padding: 0 7px 0 5px;
   border-radius: 999px;
   font-size: 10.5px;
   font-weight: 600;
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--text);
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mbadge svg {
+  width: 11px;
+  height: 11px;
 }
 
-/* selected / hovered row look shared by every menu */
+/* selected / hovered row look shared by every menu (the fill is the ::before in glass.css) */
 .mrow[aria-selected='true'],
 .crow[aria-selected='true'],
 .prow[aria-selected='true'],
 .ptile[aria-selected='true'] {
-  background: linear-gradient(180deg, oklch(1 0 0 / 0.16), oklch(1 0 0 / 0.03)), var(--hover-bg);
   box-shadow:
     inset 0 1px 0 var(--glass-edge),
     inset 0 0 0 1px color-mix(in oklch, var(--accent) 40%, var(--line));
@@ -186,18 +199,31 @@
   white-space: nowrap;
   font-size: 13.5px;
 }
+/* the row's action, drawn as a neutral glass pill (the whole row is the button) */
 .mrow__act {
   flex: none;
+  padding: 3px 10px;
+  border-radius: 999px;
   font-size: 11.5px;
+  font-weight: 550;
   color: var(--muted);
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    color var(--dur-2) var(--ease-state),
+    background-color var(--dur-2) var(--ease-state);
 }
 .mrow[aria-selected='true'] .mrow__act {
   color: var(--text);
+  background: oklch(1 0 0 / 0.14);
+}
+.mrow {
+  animation: row-in var(--dur-3) var(--ease-spring) both;
 }
 
 /* ---- clipboard ---- */
 .crow {
-  position: relative;
+  animation: row-in var(--dur-3) var(--ease-spring) both;
   display: flex;
   align-items: flex-start;
   gap: 6px;
@@ -241,11 +267,19 @@
   height: 26px;
   min-width: 26px;
   opacity: 0;
-  transition: opacity 0.15s;
+  transform: scale(0.85);
+  transition:
+    opacity var(--dur-1) var(--ease-state),
+    transform var(--dur-2) var(--ease-spring),
+    background-color var(--dur-2) var(--ease-state);
 }
 .crow:hover .crow__del,
 .crow[aria-selected='true'] .crow__del {
   opacity: 1;
+  transform: none;
+}
+.menu__head .ibtn {
+  margin: -4px -4px -4px 0;
 }
 
 /* ---- power menu ---- */
@@ -276,7 +310,7 @@
 .prow__chev {
   display: inline-flex;
   color: var(--muted);
-  transition: transform 0.2s var(--ease-out);
+  transition: transform var(--dur-2) var(--ease-spring);
 }
 .prow__chev--open {
   transform: rotate(90deg);

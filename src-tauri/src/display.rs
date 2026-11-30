@@ -89,6 +89,7 @@ pub fn set_mode(mode: &str) -> Result<(), String> {
   std::thread::spawn(|| {
     std::thread::sleep(std::time::Duration::from_millis(1500));
     crate::appbar::request_redock();
+    crate::appbar::request_sync();
   });
   Ok(())
 }

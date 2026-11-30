@@ -1,7 +1,7 @@
 //! System shortcuts: Choc's own launcher / notification center when the settings say so,
 //! otherwise synthetic Win+key presses (marked so Choc's keyboard hook lets them through).
 
-use tauri::AppHandle;
+use tauri::{AppHandle, WebviewWindow};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
   INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_D,
@@ -35,18 +35,18 @@ pub(crate) fn win_combo(extra: Option<VIRTUAL_KEY>) {
 }
 
 #[tauri::command]
-pub fn open_start(app: AppHandle) -> Result<(), String> {
+pub fn open_start(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
   if crate::settings::replace_start() {
-    return crate::popups::toggle_launcher_impl(&app, "apps");
+    return crate::popups::toggle_launcher_impl(&app, &crate::appbar::bar_for_window(&window), "apps");
   }
   win_combo(None);
   Ok(())
 }
 
 #[tauri::command]
-pub fn open_search(app: AppHandle) -> Result<(), String> {
+pub fn open_search(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
   if crate::settings::replace_search() {
-    return crate::popups::toggle_launcher_impl(&app, "search");
+    return crate::popups::toggle_launcher_impl(&app, &crate::appbar::bar_for_window(&window), "search");
   }
   win_combo(Some(VK_S));
   Ok(())
@@ -58,18 +58,18 @@ pub fn open_task_view() {
 }
 
 #[tauri::command]
-pub fn open_quick_settings(app: AppHandle) -> Result<(), String> {
+pub fn open_quick_settings(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
   if crate::settings::replace_quick() {
-    return crate::popups::toggle_quick_impl(&app, None);
+    return crate::popups::toggle_quick_impl(&app, &crate::appbar::bar_for_window(&window), None);
   }
   win_combo(Some(VK_A));
   Ok(())
 }
 
 #[tauri::command]
-pub fn open_notifications(app: AppHandle) -> Result<(), String> {
+pub fn open_notifications(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
   if crate::settings::replace_notifications() {
-    return crate::popups::toggle_center_impl(&app);
+    return crate::popups::toggle_center_impl(&app, &crate::appbar::bar_for_window(&window));
   }
   win_combo(Some(VK_N));
   Ok(())

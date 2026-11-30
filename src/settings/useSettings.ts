@@ -13,6 +13,7 @@ export function applyTheme(s: Settings, dark: boolean) {
   const isDark = s.theme === 'auto' ? dark : s.theme === 'dark'
   root.dataset.theme = isDark ? 'dark' : 'light'
   root.dataset.material = s.material
+  root.dataset.edge = s.barPosition
   st.colorScheme = isDark ? 'dark' : 'light'
 
   st.setProperty('--accent', s.accent)

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { events, shell, type TrayButton, type TrayIcon } from './shell'
 import { isTauri, listenSafe, run } from './util'
 import { mockTray } from './mock'
+import { usePanelEnter } from './usePanelEnter'
 import { useGlassPointer } from './useGlassPointer'
+import { emitTrayOpen } from './trayState'
 import { useSettings } from './settings/useSettings'
 
 const BUTTONS: Record<number, TrayButton> = { 0: 'left', 1: 'middle', 2: 'right' }
@@ -12,6 +14,7 @@ export function TrayView() {
   const contentRef = useRef<HTMLDivElement>(null)
   const [icons, setIcons] = useState<TrayIcon[]>(isTauri ? [] : mockTray)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
   useSettings()
 
   useEffect(() => {
@@ -37,6 +40,23 @@ export function TrayView() {
     const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
+  }, [])
+
+  // Tell the bars when the flyout is open: it is focused while shown and hides on blur.
+  useEffect(() => {
+    if (!isTauri) return
+    const open = () => void emitTrayOpen(true)
+    const close = () => void emitTrayOpen(false)
+    const vis = () => (document.visibilityState === 'visible' ? undefined : close())
+    if (document.hasFocus()) open()
+    window.addEventListener('focus', open)
+    window.addEventListener('blur', close)
+    document.addEventListener('visibilitychange', vis)
+    return () => {
+      window.removeEventListener('focus', open)
+      window.removeEventListener('blur', close)
+      document.removeEventListener('visibilitychange', vis)
+    }
   }, [])
 
   useEffect(() => {

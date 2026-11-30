@@ -284,11 +284,13 @@ fn send_combo(win_vk: u16, vk: u16, scan: u16, extended: bool) {
 fn run_worker(rx: std::sync::mpsc::Receiver<Action>) {
   while let Ok(action) = rx.recv() {
     let Some(app) = crate::app() else { continue };
+    // Hotkeys open on the monitor under the mouse pointer.
+    let bar = crate::appbar::bar_at_cursor();
     let r = match action {
-      Action::Launcher(mode) => crate::popups::toggle_launcher_impl(app, mode),
-      Action::Center => crate::popups::toggle_center_impl(app),
-      Action::Quick => crate::popups::toggle_quick_impl(app, None),
-      Action::Menu(label) => crate::popups::toggle_menu_impl(app, label),
+      Action::Launcher(mode) => crate::popups::toggle_launcher_impl(app, &bar, mode),
+      Action::Center => crate::popups::toggle_center_impl(app, &bar),
+      Action::Quick => crate::popups::toggle_quick_impl(app, &bar, None),
+      Action::Menu(label) => crate::popups::toggle_menu_impl(app, &bar, label),
       Action::Lock => unsafe { LockWorkStation() }.map_err(|e| e.to_string()),
     };
     if let Err(e) = r {

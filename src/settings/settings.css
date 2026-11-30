@@ -55,7 +55,14 @@
   text-align: left;
   font-weight: 550;
   color: var(--muted);
-  transition: background-color 0.25s var(--ease-out);
+  transition:
+    background-color var(--dur-2) var(--ease-state),
+    color var(--dur-2) var(--ease-state),
+    box-shadow var(--dur-2) var(--ease-state),
+    transform var(--dur-1) var(--ease-state);
+}
+.navitem:active {
+  transform: scale(0.97);
 }
 .navitem:hover {
   background: var(--hover-bg);
@@ -86,6 +93,21 @@
   flex-direction: column;
   gap: 8px;
 }
+/* section change: header and rows fade/slide in, rows staggered */
+.settings__section {
+  animation: fade-in var(--dur-2) var(--ease-state);
+}
+.settings__section > h1 {
+  animation: slide-in var(--dur-3) var(--ease-spring) both;
+}
+.settings__stack > * {
+  animation: slide-in var(--dur-3) var(--ease-spring) both;
+}
+.settings__stack > :nth-child(2) { animation-delay: 25ms; }
+.settings__stack > :nth-child(3) { animation-delay: 50ms; }
+.settings__stack > :nth-child(4) { animation-delay: 75ms; }
+.settings__stack > :nth-child(5) { animation-delay: 100ms; }
+.settings__stack > :nth-child(n + 6) { animation-delay: 125ms; }
 
 .settings ::-webkit-scrollbar {
   width: 10px;
@@ -110,10 +132,15 @@
   box-shadow:
     inset 0 1px 0 oklch(1 0 0 / 0.4),
     inset 0 0 0 1px oklch(0 0 0 / 0.15);
-  transition: transform 0.25s var(--ease-out);
+  transition:
+    transform var(--dur-2) var(--ease-spring),
+    outline-offset var(--dur-2) var(--ease-spring);
 }
 .swatch:hover {
-  transform: scale(1.1);
+  transform: scale(1.12);
+}
+.swatch:active {
+  transform: scale(0.92);
 }
 .swatch[aria-checked='true'],
 .swatch[data-on] {
@@ -153,7 +180,11 @@
 
 /* live preview of the bar */
 .mini {
-  padding: 22px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 112px;
+  padding: 14px;
   border-radius: var(--radius-panel);
   overflow: hidden;
   background:
@@ -161,7 +192,19 @@
     radial-gradient(circle at 80% 30%, #3b82f6, transparent 50%),
     radial-gradient(circle at 50% 100%, #22c55e, transparent 55%), #1e293b;
 }
+.mini[data-edge='bottom'] {
+  justify-content: flex-end;
+}
+.mini[data-edge='left'],
+.mini[data-edge='right'] {
+  flex-direction: row;
+  min-height: 200px;
+}
+.mini[data-edge='right'] {
+  justify-content: flex-end;
+}
 .mini__bar {
+  transition: none;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -204,4 +247,38 @@
 .row__hint:is(p) {
   margin: 0;
   padding: 0 2px;
+}
+
+.mini__bar[data-v] {
+  flex-direction: column;
+  width: var(--bar-h);
+  height: auto;
+  padding: 8px 0;
+  flex: none;
+}
+.mini__bar[data-v] .mini__apps {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-left: 0;
+}
+.mini__bar[data-v][data-align='left'] .mini__apps {
+  justify-content: flex-start;
+}
+.mini__bar[data-v] .mini__clock {
+  align-items: center;
+  padding: 0;
+}
+.mini__bar[data-v] .app {
+  width: var(--btn);
+  height: var(--btn);
+}
+.mini__bar[data-v] .app__ind {
+  display: none;
+}
+.seg__opt svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 5px;
+  vertical-align: -3px;
 }

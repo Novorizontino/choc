@@ -290,3 +290,24 @@ export const EyeIcon = ({ off, ...p }: P & { off?: boolean }) => (
     {off && <path d="m3.5 16.5 13-13" />}
   </Svg>
 )
+
+export const TrashIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 5.5h12M8 5.5V4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M5.5 5.5l.7 10a1.2 1.2 0 0 0 1.2 1.1h5.2a1.2 1.2 0 0 0 1.2-1.1l.7-10M8.3 9v4.5M11.7 9v4.5" />
+  </Svg>
+)
+export const CheckIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="m4.5 10.5 3.6 3.6 7.4-8" />
+  </Svg>
+)
+/** A bar docked to one edge of a screen, for the position picker. */
+export const EdgeIcon = ({ edge, ...p }: P & { edge: 'top' | 'bottom' | 'left' | 'right' }) => (
+  <Svg {...p}>
+    <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
+    {edge === 'top' && <path d="M2.5 7.5h15" strokeWidth="2.6" />}
+    {edge === 'bottom' && <path d="M2.5 12.5h15" strokeWidth="2.6" />}
+    {edge === 'left' && <path d="M7 3.5v13" strokeWidth="2.6" />}
+    {edge === 'right' && <path d="M13 3.5v13" strokeWidth="2.6" />}
+  </Svg>
+)

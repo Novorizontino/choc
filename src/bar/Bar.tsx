@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from 'react'
-import { shell } from '../shell'
-import { run } from '../util'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { events, shell } from '../shell'
+import { listenSafe, run } from '../util'
 import { useGlassPointer } from '../useGlassPointer'
 import { useAppGroups } from '../useAppGroups'
 import { useSettings } from '../settings/useSettings'
@@ -20,9 +20,31 @@ export function Bar() {
   const [menuKey, setMenuKey] = useState<string | null>(null)
   const closeMenu = useCallback(() => setMenuKey(null), [])
   const menuGroup = menuKey ? groups.find((g) => g.key === menuKey) : undefined
+  const edge = settings.barPosition
+  const vertical = edge === 'left' || edge === 'right'
+
+  // Auto-hide: starts revealed; the backend tells us when to slide out / back in.
+  const [revealed, setRevealed] = useState(true)
+  useEffect(() => {
+    if (!settings.barAutoHide) return
+    const off = listenSafe(() => events.onBarReveal(setRevealed))
+    return () => {
+      off()
+      setRevealed(true)
+    }
+  }, [settings.barAutoHide])
+  const hidden = settings.barAutoHide && !revealed
 
   return (
-    <div className="bar glass" ref={barRef} data-align={settings.appAlignment}>
+    <div
+      className="bar glass"
+      ref={barRef}
+      data-align={settings.appAlignment}
+      data-edge={edge}
+      data-v={vertical || undefined}
+      data-autohide={settings.barAutoHide || undefined}
+      data-hidden={hidden || undefined}
+    >
       <div className="bar__side">
         <button type="button" className="gbtn" aria-label="Iniciar" title="Iniciar" onClick={() => run(shell.openStart)}>
           <StartIcon />
@@ -48,13 +70,13 @@ export function Bar() {
       {menuGroup ? (
         <ActionStrip group={menuGroup} onClose={closeMenu} onPinnedChange={setPinned} />
       ) : (
-        <AppStrip groups={groups} onMenu={setMenuKey} onPinnedChange={setPinned} />
+        <AppStrip groups={groups} vertical={vertical} onMenu={setMenuKey} onPinnedChange={setPinned} />
       )}
 
       <div className="bar__side">
-        <TrayButton />
-        <StatusGroup settings={settings} />
-        <Clock clock24h={settings.clock24h} clockSeconds={settings.clockSeconds} showDate={settings.showDate} />
+        <TrayButton vertical={vertical} />
+        <StatusGroup settings={settings} vertical={vertical} />
+        <Clock clock24h={settings.clock24h} clockSeconds={settings.clockSeconds} showDate={settings.showDate} vertical={vertical} />
         <button
           type="button"
           className="gbtn"

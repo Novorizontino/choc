@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react'
+
 interface Props<T extends string> {
   value: T
-  options: { value: T; label: string }[]
+  options: { value: T; label: ReactNode; title?: string }[]
   onChange: (v: T) => void
   label: string
 }
@@ -28,6 +30,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
             aria-checked={o.value === value}
             tabIndex={o.value === value ? 0 : -1}
             className="seg__opt"
+            title={o.title}
             onClick={() => onChange(o.value)}
           >
             {o.label}

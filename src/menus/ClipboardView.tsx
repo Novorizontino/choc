@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { events, shell, type ClipboardHistory, type ClipboardItem } from '../shell'
 import { isTauri, listenSafe, run } from '../util'
 import { mockClipboard } from '../mock'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
-import { CloseIcon } from '../icons'
+import { CloseIcon, TrashIcon } from '../icons'
 import { hideMenu, useMenu } from './useMenu'
 
 function ago(iso: string): string {
@@ -20,6 +21,7 @@ export function ClipboardView() {
   const panelRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
   const [hist, setHist] = useState<ClipboardHistory>(isTauri ? { enabled: true, items: [] } : mockClipboard)
   const items = hist.items
 
@@ -54,8 +56,8 @@ export function ClipboardView() {
       <header className="menu__head">
         <h1 className="menu__title">Área de transferência</h1>
         {hist.enabled && items.length > 0 && (
-          <button type="button" className="mlink" onClick={clear}>
-            Limpar tudo
+          <button type="button" className="gbtn ibtn" aria-label="Limpar tudo" title="Limpar tudo" onClick={clear}>
+            <TrashIcon />
           </button>
         )}
       </header>

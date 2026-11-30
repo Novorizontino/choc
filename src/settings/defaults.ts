@@ -27,4 +27,7 @@ export const defaultSettings: Settings = {
   replacePowerMenu: true,
   replaceCastMenu: true,
   replaceClipboard: true,
+  barPosition: 'top',
+  barAllMonitors: false,
+  barAutoHide: false,
 }

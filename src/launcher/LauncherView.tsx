@@ -2,13 +2,23 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type Keybo
 import { events, shell, type FileItem, type LaunchItem, type PinnedApp } from '../shell'
 import { isTauri, listenSafe, run } from '../util'
 import { mockApps, mockFiles, mockPinned } from '../mock'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { FileIcon, FolderIcon, GearIcon, GlobeIcon, PowerIcon, SearchIcon } from '../icons'
 import { LazyIcon } from './LazyIcon'
 import { SystemGlyph } from './SystemGlyph'
-import { matchSystem, runSysAction } from './systemItems'
-import { POWER_ACTIONS, matchActions, norm, rank, shortPath, webUrl, type ActionId } from './search'
+import { SYSTEM_ITEMS, runSysAction } from './systemItems'
+import { POWER_ACTIONS, SYSTEM_ACTIONS, norm, shortPath, webUrl, type ActionId } from './search'
+import {
+  loadHistory,
+  mostUsed,
+  rankAll,
+  rankSelfCheck,
+  recordLaunch,
+  type Candidate,
+  type Source,
+} from './rank'
 
 interface Entry {
   id: string
@@ -16,9 +26,16 @@ interface Entry {
   sub?: string
   badge?: string
   icon: ReactNode
+  /** Key in the usage history; entries without one (the web row) are not recorded. */
+  usageId?: string
   /** reveal = Ctrl+Enter */
   activate: (reveal: boolean) => void
 }
+/** A ranking candidate that builds its row only when it is shown. */
+type Cand = Candidate & { make: () => Entry }
+
+const SECTION_TITLE: Record<Source, string> = { app: 'Apps', system: 'Configurações', action: 'Ações', file: 'Arquivos' }
+const SECTION_CAP: Record<Source, number> = { app: 8, system: 6, action: 4, file: 8 }
 interface Section {
   title: string
   entries: Entry[]
@@ -38,7 +55,12 @@ export function LauncherView() {
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  useEffect(() => {
+    if (import.meta.env.DEV) rankSelfCheck().forEach((m) => console.warn('[choc] rank self-check:', m))
+  }, [])
+  usePanelEnter(panelRef)
 
+  const webSearch = settings.webSearch
   const [mode, setMode] = useState<'apps' | 'search'>('search')
   const [query, setQuery] = useState('')
   const [apps, setApps] = useState<LaunchItem[]>(isTauri ? [] : mockApps)
@@ -46,6 +68,7 @@ export function LauncherView() {
   const [files, setFiles] = useState<FileItem[]>([])
   const [sel, setSel] = useState(0)
   const [powerOpen, setPowerOpen] = useState(false)
+  const [history, setHistory] = useState(loadHistory)
 
   const hide = useCallback(() => run(shell.hideLauncher), [])
   const launch = useCallback(
@@ -75,6 +98,7 @@ export function LauncherView() {
       setFiles([])
       setSel(0)
       setPowerOpen(false)
+      setHistory(loadHistory())
       listRef.current?.scrollTo({ top: 0 })
       inputRef.current?.focus()
       load()
@@ -112,34 +136,54 @@ export function LauncherView() {
   const sections = useMemo<Section[]>(() => {
     const appEntry = (a: LaunchItem): Entry => ({
       id: `app:${a.id}`,
+      usageId: `app:${a.id}`,
       label: a.name,
       icon: <LazyIcon iconKey={a.iconKey} />,
       activate: () => launch(a.target),
     })
     if (!q) {
+      const used = mostUsed(
+        apps.map((a) => `app:${a.id}`),
+        history,
+      )
+      const byId = new Map(apps.map((a) => [`app:${a.id}`, a]))
       return [
+        {
+          title: 'Mais usados',
+          tiles: true,
+          entries: used.map((id) => ({ ...appEntry(byId.get(id)!), id: `top:${id}` })),
+        },
         {
           title: 'Fixados',
           tiles: true,
-          entries: pinned.map((p) => ({
-            id: `pin:${p.id}`,
-            label: p.name,
-            icon: <LazyIcon iconKey={p.iconKey} />,
-            activate: () => launch(p.target),
-          })),
+          entries: pinned.map((p) => {
+            const app = apps.find((a) => a.target === p.target)
+            return {
+              id: `pin:${p.id}`,
+              usageId: app ? `app:${app.id}` : `pin:${p.id}`,
+              label: p.name,
+              icon: <LazyIcon iconKey={p.iconKey} />,
+              activate: () => launch(p.target),
+            }
+          }),
         },
         { title: 'Todos os apps', letters: true, entries: apps.map(appEntry) },
       ].filter((s) => s.entries.length > 0)
     }
-    const out: Section[] = []
-    const matchedApps = rank(apps, q, (a) => a.name, 8)
-    if (matchedApps.length) out.push({ title: 'Apps', entries: matchedApps.map(appEntry) })
-    const matchedSys = matchSystem(q, 6)
-    if (matchedSys.length)
-      out.push({
-        title: 'Configurações',
-        entries: matchedSys.map((it) => ({
+
+    // One pool for apps, settings, actions and files; one score (see rank.ts).
+    const pool: Cand[] = []
+    for (const a of apps) pool.push({ id: `app:${a.id}`, name: a.name, source: 'app', make: () => appEntry(a) })
+    for (const it of SYSTEM_ITEMS)
+      pool.push({
+        id: `sys:${it.id}`,
+        name: it.name,
+        source: 'system',
+        keywords: it.keywords,
+        minMatch: 550,
+        make: () => ({
           id: `sys:${it.id}`,
+          usageId: `sys:${it.id}`,
           label: it.name,
           badge: it.admin ? 'Admin' : undefined,
           icon: (
@@ -151,14 +195,32 @@ export function LauncherView() {
             runSysAction(it.action)
             hide()
           },
-        })),
+        }),
       })
-    const matchedFiles = files.slice(0, 8)
-    if (matchedFiles.length)
-      out.push({
-        title: 'Arquivos',
-        entries: matchedFiles.map((f) => ({
+    for (const a of SYSTEM_ACTIONS)
+      pool.push({
+        id: `act:${a.id}`,
+        name: a.label,
+        source: 'action',
+        keywords: a.keywords,
+        minMatch: 550,
+        make: () => ({
+          id: `act:${a.id}`,
+          usageId: `act:${a.id}`,
+          label: a.label,
+          icon: a.id === 'settings' || a.id === 'winsettings' ? <GearIcon /> : <PowerIcon />,
+          activate: () => runAction(a.id, hide),
+        }),
+      })
+    for (const f of files)
+      pool.push({
+        id: `file:${f.path}`,
+        name: f.name,
+        source: 'file',
+        floor: 300, // the backend matched it (maybe on the path): keep it, ranked low
+        make: () => ({
           id: `file:${f.path}`,
+          usageId: `file:${f.path}`,
           label: f.name,
           sub: shortPath(f.path),
           icon: <LazyIcon iconKey={f.iconKey} fallback={f.isDir ? <FolderIcon /> : <FileIcon />} />,
@@ -167,19 +229,21 @@ export function LauncherView() {
             else run(() => shell.launch(f.path))
             hide()
           },
-        })),
+        }),
       })
-    const acts = matchActions(q)
-    if (acts.length)
-      out.push({
-        title: 'Ações',
-        entries: acts.map((a) => ({
-          id: `act:${a.id}`,
-          label: a.label,
-          icon: a.id === 'settings' || a.id === 'winsettings' ? <GearIcon /> : <PowerIcon />,
-          activate: () => runAction(a.id, hide),
-        })),
-      })
+
+    const ranked = rankAll(pool, q, history)
+    const out: Section[] = []
+    const best = ranked[0]
+    if (best) out.push({ title: 'Melhor resultado', entries: [best.item.make()] })
+    // remaining results grouped by source; groups ordered by their best score
+    const groups = new Map<Source, Entry[]>()
+    for (const r of ranked.slice(1)) {
+      const g = groups.get(r.item.source) ?? []
+      if (g.length < SECTION_CAP[r.item.source]) g.push(r.item.make())
+      groups.set(r.item.source, g)
+    }
+    for (const [source, entries] of groups) out.push({ title: SECTION_TITLE[source], entries })
     out.push({
       title: 'Web',
       entries: [
@@ -187,15 +251,21 @@ export function LauncherView() {
           id: 'web',
           label: `Pesquisar na web: ${q}`,
           icon: <GlobeIcon />,
-          activate: () => launch(webUrl(settings.webSearch, q)),
+          activate: () => launch(webUrl(webSearch, q)),
         },
       ],
     })
     return out
-  }, [q, apps, pinned, files, settings.webSearch, launch, hide])
+  }, [q, apps, pinned, files, history, webSearch, launch, hide])
 
   const flat = useMemo(() => sections.flatMap((s) => s.entries), [sections])
-  const pinnedCount = !q && sections[0]?.tiles ? sections[0].entries.length : 0
+  // arrow left/right move inside the leading tile sections (most used + pinned)
+  const pinnedCount = q ? 0 : sections.reduce((n, s, i) => (s.tiles && sections.slice(0, i).every((p) => p.tiles) ? n + s.entries.length : n), 0)
+  const go = (en: Entry | undefined, reveal: boolean) => {
+    if (!en) return
+    if (en.usageId) recordLaunch(en.usageId, q)
+    en.activate(reveal)
+  }
   const cur = Math.min(sel, Math.max(0, flat.length - 1))
 
   useEffect(() => {
@@ -223,7 +293,7 @@ export function LauncherView() {
         break
       case 'Enter':
         e.preventDefault()
-        flat[cur]?.activate(e.ctrlKey)
+        go(flat[cur], e.ctrlKey)
         break
       case 'Escape':
         e.preventDefault()
@@ -239,7 +309,7 @@ export function LauncherView() {
 
   let counter = 0
   return (
-    <div className="launcher glass panel" ref={panelRef} onKeyDown={onKey}>
+    <div className="launcher glass panel" ref={panelRef} onKeyDown={onKey} data-searching={q ? '' : undefined}>
       <div className="launcher__search">
         <SearchIcon />
         <input
@@ -266,7 +336,7 @@ export function LauncherView() {
         {sections.map((s) => {
           let lastLetter = ''
           return (
-            <section key={s.title} className="lsec" aria-label={s.title}>
+            <section key={s.title} className={s.title === 'Melhor resultado' ? 'lsec lsec--best' : 'lsec'} aria-label={s.title}>
               <h2>{s.title}</h2>
               <div className={s.tiles ? 'tiles' : undefined}>
                 {s.entries.map((en) => {
@@ -284,7 +354,7 @@ export function LauncherView() {
                         className={s.tiles ? 'tile' : 'lrow'}
                         title={en.label}
                         onMouseMove={() => idx !== cur && setSel(idx)}
-                        onClick={(e) => en.activate(e.ctrlKey)}
+                        onClick={(e) => go(en, e.ctrlKey)}
                       >
                         {en.icon}
                         <span className="lrow__text">

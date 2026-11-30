@@ -5,7 +5,7 @@ import { useStatus, formatDuration, signalBars } from '../quick/useStatus'
 import { BatteryLevelIcon, EthernetIcon, GlobeOffIcon, SpeakerWavesIcon, WifiBarsIcon } from '../icons'
 
 /** Wi-Fi / volume / battery icons; one button that opens the quick settings. */
-export function StatusGroup({ settings }: { settings: Settings }) {
+export function StatusGroup({ settings, vertical }: { settings: Settings; vertical: boolean }) {
   const { net, battery, volume, setVolume } = useStatus()
   const btn = useRef<HTMLButtonElement>(null)
   const wheelAt = useRef(0)
@@ -13,7 +13,7 @@ export function StatusGroup({ settings }: { settings: Settings }) {
   const open = () => {
     if (!settings.replaceQuickSettings) return run(shell.openQuickSettings)
     const r = btn.current?.getBoundingClientRect()
-    run(() => shell.toggleQuickSettings(r ? Math.round(r.left + r.width / 2) : 0))
+    run(() => shell.toggleQuickSettings(r ? Math.round(vertical ? r.top + r.height / 2 : r.left + r.width / 2) : 0))
   }
 
   // Wheel over the speaker: volume +-2%.

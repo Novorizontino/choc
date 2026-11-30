@@ -1,24 +1,31 @@
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { shell } from '../shell'
-import { run } from '../util'
+import { listenSafe, run } from '../util'
+import { onTrayOpen } from '../trayState'
 import { ChevronUpIcon } from '../icons'
 
-/** Chevron that toggles the tray flyout, centered under this button. */
-export function TrayButton() {
+/** Chevron that toggles the tray flyout, centered along the bar's main axis on this button.
+ *  It turns 180 degrees while the flyout is open (the flyout reports that, see trayState). */
+export function TrayButton({ vertical }: { vertical: boolean }) {
   const ref = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => listenSafe(() => onTrayOpen(setOpen)), [])
   return (
     <button
       ref={ref}
       type="button"
       className="gbtn tray-btn"
       aria-label="Mostrar ícones ocultos"
+      aria-expanded={open}
       title="Ícones ocultos"
+      data-open={open || undefined}
       onClick={() => {
         const r = ref.current!.getBoundingClientRect()
-        run(() => shell.toggleTrayFlyout(r.left + r.width / 2))
+        const anchor = vertical ? r.top + r.height / 2 : r.left + r.width / 2
+        run(() => shell.toggleTrayFlyout(anchor))
       }}
     >
-      <ChevronUpIcon style={{ transform: 'rotate(180deg)' }} />
+      <ChevronUpIcon />
     </button>
   )
 }

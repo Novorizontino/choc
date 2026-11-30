@@ -19,12 +19,9 @@
   font-size: 16px;
   font-weight: 650;
 }
+/* neutral like every action button: the accent is only for selected/ON states */
 .chip--accent {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-.chip--accent:hover {
-  background: var(--accent-strong);
+  color: var(--text);
 }
 
 .center__scroll {
@@ -79,11 +76,11 @@
     inset 0 1px 0 var(--glass-edge),
     inset 0 0 0 1px var(--line);
   transition:
-    opacity 0.22s var(--ease-out),
-    transform 0.22s var(--ease-out),
-    max-height 0.22s var(--ease-out);
+    opacity var(--dur-2) var(--ease-state),
+    transform var(--dur-2) var(--ease-state),
+    max-height var(--dur-2) var(--ease-state);
   max-height: 200px;
-  animation: ncard-in 0.35s var(--ease-out);
+  animation: ncard-in var(--dur-3) var(--ease-spring);
 }
 @keyframes ncard-in {
   from {
@@ -239,11 +236,12 @@
   height: 16px;
 }
 .media__play {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: oklch(1 0 0 / 0.16);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 1px var(--line);
 }
 .media__play:hover {
-  background: var(--accent-strong);
+  background: oklch(1 0 0 / 0.26);
 }
 
 .vol {

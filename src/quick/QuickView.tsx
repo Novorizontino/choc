@@ -19,6 +19,7 @@ import {
   mockPowerMode,
   mockVolume,
 } from '../mock'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import {
@@ -56,6 +57,7 @@ export function QuickView() {
   const panelRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
 
   const [page, setPage] = useState<Page>('main')
   const [net, setNet] = useState<NetworkStatus>(mockNetwork)

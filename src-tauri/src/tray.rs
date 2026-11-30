@@ -7,13 +7,13 @@
 //! explorer's tray and AppBar bookkeeping stay intact. The window lives on its own thread with
 //! its own message loop and never blocks for long.
 
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, LogicalSize, Manager, WebviewWindow, WindowEvent};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -433,6 +433,7 @@ pub fn tray_click(id: String, button: String, x: i32, y: i32) -> Result<(), Stri
     let mut pid = 0u32;
     GetWindowThreadProcessId(owner, Some(&mut pid));
     let _ = AllowSetForegroundWindow(pid);
+    note_click(pid);
   }
   if item.callback == 0 {
     return Ok(());
@@ -464,14 +465,96 @@ pub fn tray_click(id: String, button: String, x: i32, y: i32) -> Result<(), Stri
 // --- Flyout window ----------------------------------------------------------------------------
 
 struct FlyoutState {
-  /// Screen x (physical) the flyout is centered on.
-  anchor_x: i32,
+  /// Screen coordinate (physical) along the bar's axis the flyout is centered on.
+  anchor: i32,
   /// Last time the flyout hid because it lost focus.
   blur_hidden_at: Option<Instant>,
+  /// Last icon click: when, and the process that owns the icon. Its context menu or window
+  /// takes the foreground, which must not close the flyout.
+  last_click: Option<(Instant, u32)>,
 }
 
 static FLYOUT: LazyLock<Mutex<FlyoutState>> =
-  LazyLock::new(|| Mutex::new(FlyoutState { anchor_x: 0, blur_hidden_at: None }));
+  LazyLock::new(|| Mutex::new(FlyoutState { anchor: 0, blur_hidden_at: None, last_click: None }));
+static WATCHING: AtomicBool = AtomicBool::new(false);
+/// How long after an icon click a loss of focus is assumed to come from that click.
+const CLICK_GRACE: Duration = Duration::from_secs(5);
+
+/// Remembers the process of a clicked icon (see `on_blur`).
+fn note_click(pid: u32) {
+  FLYOUT.lock().unwrap().last_click = Some((Instant::now(), pid));
+}
+
+fn window_pid(h: HWND) -> u32 {
+  let mut pid = 0u32;
+  unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+  pid
+}
+
+/// The foreground window belongs to the clicked icon: a popup menu (class #32768), a window of
+/// the icon's process, or a window owned by one.
+fn foreground_is_from_click(fg: HWND, pid: u32) -> bool {
+  use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, GetClassNameW, GetWindow};
+  if fg.is_invalid() {
+    // Nothing in front (transient while a menu opens or closes).
+    return true;
+  }
+  let mut class = [0u16; 16];
+  let n = unsafe { GetClassNameW(fg, &mut class) } as usize;
+  if String::from_utf16_lossy(&class[..n]) == "#32768" || window_pid(fg) == pid {
+    return true;
+  }
+  unsafe { GetWindow(fg, GW_OWNER) }.is_ok_and(|o| !o.is_invalid() && window_pid(o) == pid)
+}
+
+fn blur_hide(w: &WebviewWindow) {
+  if w.is_visible().unwrap_or(false) {
+    let _ = w.hide();
+    FLYOUT.lock().unwrap().blur_hidden_at = Some(Instant::now());
+  }
+}
+
+/// The flyout lost focus. Right after an icon click the app's menu or window took it: keep the
+/// flyout open and hide it only once the foreground moves somewhere else.
+fn on_blur(w: &WebviewWindow) {
+  let click = FLYOUT.lock().unwrap().last_click;
+  let pid = match click {
+    Some((t, pid)) if t.elapsed() < CLICK_GRACE => pid,
+    _ => return blur_hide(w),
+  };
+  use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+  if !foreground_is_from_click(unsafe { GetForegroundWindow() }, pid) {
+    return blur_hide(w);
+  }
+  if WATCHING.swap(true, Ordering::SeqCst) {
+    return;
+  }
+  let w = w.clone();
+  let own = w.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+  let spawned = std::thread::Builder::new().name("choc-tray-watch".into()).spawn(move || {
+    loop {
+      std::thread::sleep(Duration::from_millis(80));
+      if !crate::popups::is_shown(crate::popups::TRAY) {
+        break;
+      }
+      let fg = unsafe { GetForegroundWindow() };
+      if fg.0 as isize == own {
+        // Focus came back to the flyout: the normal blur handling applies again.
+        break;
+      }
+      // A later click on another icon changes the process to follow.
+      let pid = FLYOUT.lock().unwrap().last_click.map_or(pid, |(_, p)| p);
+      if !foreground_is_from_click(fg, pid) {
+        blur_hide(&w);
+        break;
+      }
+    }
+    WATCHING.store(false, Ordering::SeqCst);
+  });
+  if spawned.is_err() {
+    WATCHING.store(false, Ordering::SeqCst);
+  }
+}
 
 pub fn setup_flyout(win: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
   let h = HWND(win.hwnd()?.0);
@@ -486,12 +569,7 @@ pub fn setup_flyout(win: &WebviewWindow) -> Result<(), Box<dyn std::error::Error
   }
   let w = win.clone();
   win.on_window_event(move |e| match e {
-    WindowEvent::Focused(false) => {
-      if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
-        FLYOUT.lock().unwrap().blur_hidden_at = Some(Instant::now());
-      }
-    }
+    WindowEvent::Focused(false) => on_blur(&w),
     WindowEvent::CloseRequested { api, .. } => {
       api.prevent_close();
       let _ = w.hide();
@@ -501,27 +579,21 @@ pub fn setup_flyout(win: &WebviewWindow) -> Result<(), Box<dyn std::error::Error
   Ok(())
 }
 
-fn position_flyout(app: &AppHandle, tray: &WebviewWindow) -> tauri::Result<()> {
-  let Some(bar) = app.get_webview_window("bar") else { return Ok(()) };
-  let bar_pos = bar.outer_position()?;
-  let bar_size = bar.outer_size()?;
-  let scale = bar.scale_factor()?;
+/// Places the flyout next to the bar it was opened from, centered on its anchor.
+fn position_flyout(tray: &WebviewWindow) -> tauri::Result<()> {
+  let Some(g) = crate::appbar::geom(&crate::popups::owner()) else { return Ok(()) };
   let size = tray.outer_size()?;
-  let anchor = FLYOUT.lock().unwrap().anchor_x;
-  let gap = (6.0 * scale).round() as i32;
-  let mut x = anchor - size.width as i32 / 2;
-  let y = bar_pos.y + bar_size.height as i32 + gap;
-  if let Some(mon) = bar.current_monitor()? {
-    let (mx, mw) = (mon.position().x, mon.size().width as i32);
-    x = x.clamp(mx + gap, (mx + mw - size.width as i32 - gap).max(mx + gap));
-  }
-  tray.set_position(PhysicalPosition::new(x, y))
+  let anchor = FLYOUT.lock().unwrap().anchor;
+  let pos = crate::popups::next_to_bar(&g, size.width as i32, size.height as i32, crate::popups::Along::At(anchor));
+  tray.set_position(pos)
 }
 
+/// `anchor_x`: logical px along the calling bar's axis (x for a horizontal bar, y for a vertical one).
 #[tauri::command]
-pub fn toggle_tray_flyout(app: AppHandle, anchor_x: f64) -> Result<(), String> {
+pub fn toggle_tray_flyout(app: AppHandle, window: WebviewWindow, anchor_x: f64) -> Result<(), String> {
   let tray = app.get_webview_window("tray").ok_or("missing tray window")?;
-  if tray.is_visible().unwrap_or(false) {
+  let bar = crate::appbar::bar_for_window(&window);
+  if crate::popups::toggles_off(&tray, &bar) {
     return crate::popups::hide_returning_focus(&tray).map_err(|e| e.to_string());
   }
   {
@@ -530,13 +602,13 @@ pub fn toggle_tray_flyout(app: AppHandle, anchor_x: f64) -> Result<(), String> {
     if st.blur_hidden_at.take().is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
       return Ok(());
     }
-    let bar = app.get_webview_window("bar").ok_or("missing bar window")?;
-    let pos = bar.outer_position().map_err(|e| e.to_string())?;
-    let scale = bar.scale_factor().map_err(|e| e.to_string())?;
-    st.anchor_x = pos.x + (anchor_x * scale).round() as i32;
+    let g = crate::appbar::geom(&bar).ok_or("missing bar window")?;
+    st.anchor = crate::popups::anchor_on_bar(&g, if anchor_x.is_finite() { anchor_x } else { 0.0 });
+    st.last_click = None;
   }
   crate::popups::hide_others(&app, crate::popups::TRAY);
-  position_flyout(&app, &tray).map_err(|e| e.to_string())?;
+  crate::popups::set_owner(&bar);
+  position_flyout(&tray).map_err(|e| e.to_string())?;
   crate::settings::sync_affinity(&tray);
   tray.show().map_err(|e| e.to_string())?;
   crate::backdrop::refresh_soon();
@@ -552,7 +624,7 @@ pub fn resize_tray_flyout(app: AppHandle, width: f64, height: f64) -> Result<(),
   let tray = app.get_webview_window("tray").ok_or("missing tray window")?;
   tray.set_size(LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
   crate::backdrop::refresh_soon();
-  position_flyout(&app, &tray).map_err(|e| e.to_string())
+  position_flyout(&tray).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

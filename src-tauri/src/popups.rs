@@ -23,8 +23,89 @@ pub const POWERMENU: &str = "powermenu";
 /// The Win+P / Win+K / Win+V / Win+X menus.
 pub const MENUS: [&str; 4] = [PROJECT, CAST, CLIPBOARD, POWERMENU];
 
-/// Screen x (physical) the quick settings window is centered on.
+/// Screen coordinate (physical) along the bar's axis the quick settings window is centered on.
 static QUICK_ANCHOR: AtomicI32 = AtomicI32::new(0);
+
+/// Label of the bar the open popup was opened from (or for, with hotkeys): popups are placed
+/// next to it and keep it revealed while auto-hide is on.
+static OWNER: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(crate::appbar::MAIN_LABEL.to_string()));
+
+pub fn owner() -> String {
+  OWNER.lock().unwrap().clone()
+}
+
+pub fn set_owner(bar: &str) {
+  *OWNER.lock().unwrap() = bar.to_string();
+}
+
+/// Every transient popup that opens from a bar.
+const TRANSIENT: [&str; 8] = [TRAY, LAUNCHER, CENTER, QUICK, PROJECT, CAST, CLIPBOARD, POWERMENU];
+
+/// A popup opened from `bar` is visible. Win32 checks plus one short lock; any thread.
+pub fn bar_has_open_popup(bar: &str) -> bool {
+  owner() == bar && TRANSIENT.iter().any(|l| is_shown(l))
+}
+
+/// Where a popup goes along the bar's axis.
+#[derive(Clone, Copy)]
+pub enum Along {
+  /// Start of the axis (left / top).
+  Start,
+  /// End of the axis (right / bottom).
+  End,
+  /// Centered on a screen coordinate along the axis (physical px).
+  At(i32),
+}
+
+/// Top-left (physical) of a `w` x `h` popup next to a bar: below a top bar, above a bottom bar,
+/// right of a left bar, left of a right bar; clamped inside the bar's monitor work area.
+pub fn next_to_bar(g: &crate::appbar::BarGeom, w: i32, h: i32, along: Along) -> PhysicalPosition<i32> {
+  use crate::settings::{EDGE_BOTTOM, EDGE_RIGHT};
+  let gap = (6.0 * g.scale).round() as i32;
+  let margin = (8.0 * g.scale).round() as i32;
+  let a = g.avail;
+  let clamp = |v: i32, lo: i32, hi: i32| v.clamp(lo, hi.max(lo));
+  if g.vertical() {
+    let x = if g.edge == EDGE_RIGHT { g.bar.left - gap - w } else { g.bar.right + gap };
+    let y = match along {
+      Along::Start => a.top + margin,
+      Along::End => a.bottom - h - margin,
+      Along::At(c) => c - h / 2,
+    };
+    PhysicalPosition::new(clamp(x, a.left, a.right - w), clamp(y, a.top + margin, a.bottom - h - margin))
+  } else {
+    let y = if g.edge == EDGE_BOTTOM { g.bar.top - gap - h } else { g.bar.bottom + gap };
+    let x = match along {
+      Along::Start => a.left + margin,
+      Along::End => a.right - w - margin,
+      Along::At(c) => c - w / 2,
+    };
+    PhysicalPosition::new(clamp(x, a.left + margin, a.right - w - margin), clamp(y, a.top, a.bottom - h))
+  }
+}
+
+/// Geometry of the bar that owns the popups.
+fn owner_geom() -> Option<crate::appbar::BarGeom> {
+  crate::appbar::geom(&owner())
+}
+
+/// Converts a logical offset along a bar's axis into a screen coordinate.
+pub fn anchor_on_bar(g: &crate::appbar::BarGeom, logical: f64) -> i32 {
+  let origin = if g.vertical() { g.bar.top } else { g.bar.left };
+  origin + (logical * g.scale).round() as i32
+}
+
+/// Length of the bar's axis in logical px.
+pub fn bar_length(g: &crate::appbar::BarGeom) -> f64 {
+  let px = if g.vertical() { g.bar.bottom - g.bar.top } else { g.bar.right - g.bar.left };
+  px as f64 / g.scale
+}
+
+/// Whether a toggle must hide a visible popup: only when it was opened from the same bar;
+/// from another bar it moves there instead.
+pub fn toggles_off(win: &WebviewWindow, bar: &str) -> bool {
+  win.is_visible().unwrap_or(false) && owner() == bar
+}
 
 /// When each popup last hid because it lost focus. A click on the bar button that opens a
 /// popup may first blur it; without this the same click would reopen it at once.
@@ -92,7 +173,7 @@ pub fn setup(app: &AppHandle) {
 /// Hides every transient popup (tray flyout, launcher, notification center, quick settings,
 /// the Win+P/K/V/X menus) except `keep`.
 pub fn hide_others(app: &AppHandle, keep: &str) {
-  for label in [TRAY, LAUNCHER, CENTER, QUICK, PROJECT, CAST, CLIPBOARD, POWERMENU] {
+  for label in TRANSIENT {
     if label != keep
       && let Some(w) = app.get_webview_window(label)
       && w.is_visible().unwrap_or(false)
@@ -136,11 +217,15 @@ fn show_focused(win: &WebviewWindow) -> tauri::Result<()> {
   win.set_focus()
 }
 
-/// Primary monitor work area (physical) and its scale factor.
-fn primary_work_area(app: &AppHandle) -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>, f64)> {
-  let mon = app.primary_monitor().ok().flatten()?;
-  let wa = mon.work_area();
-  Some((wa.position, wa.size, mon.scale_factor()))
+/// Free area of the owner bar's monitor (work area minus the bar, physical) and its scale.
+fn owner_area() -> Option<(PhysicalPosition<i32>, PhysicalSize<u32>, f64)> {
+  let g = owner_geom()?;
+  let a = g.avail;
+  Some((
+    PhysicalPosition::new(a.left, a.top),
+    PhysicalSize::new((a.right - a.left).max(1) as u32, (a.bottom - a.top).max(1) as u32),
+    g.scale,
+  ))
 }
 
 fn place(win: &WebviewWindow, pos: PhysicalPosition<i32>, size: PhysicalSize<u32>) -> tauri::Result<()> {
@@ -150,8 +235,8 @@ fn place(win: &WebviewWindow, pos: PhysicalPosition<i32>, size: PhysicalSize<u32
   win.set_position(pos)
 }
 
-fn position_launcher(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
-  let Some((wp, ws, scale)) = primary_work_area(app) else { return Ok(()) };
+fn position_launcher(win: &WebviewWindow) -> tauri::Result<()> {
+  let Some((wp, ws, scale)) = owner_area() else { return Ok(()) };
   let w = ((680.0 * scale).round() as u32).min(ws.width);
   let h = ((460.0 * scale).round() as u32).min(ws.height);
   let x = wp.x + (ws.width as i32 - w as i32) / 2;
@@ -160,20 +245,22 @@ fn position_launcher(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> 
   place(win, PhysicalPosition::new(x, y), PhysicalSize::new(w, h))
 }
 
-fn position_center(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
-  let Some((wp, ws, scale)) = primary_work_area(app) else { return Ok(()) };
-  let gap = (8.0 * scale).round() as i32;
-  let w = (380.0 * scale).round() as i32;
-  let h = (ws.height as i32 - 2 * gap).max(100);
-  let x = wp.x + ws.width as i32 - w - gap;
-  let y = wp.y + gap;
+/// Full-height panel at the end of a horizontal bar (right), next to a vertical one.
+fn position_center(win: &WebviewWindow) -> tauri::Result<()> {
+  let Some(g) = owner_geom() else { return Ok(()) };
+  let a = g.avail;
+  let gap = (8.0 * g.scale).round() as i32;
+  let w = ((380.0 * g.scale).round() as i32).min(a.right - a.left - 2 * gap).max(100);
+  let h = (a.bottom - a.top - 2 * gap).max(100);
+  let x = if g.edge == crate::settings::EDGE_LEFT { a.left + gap } else { a.right - w - gap };
+  let y = a.top + gap;
   place(win, PhysicalPosition::new(x, y), PhysicalSize::new(w as u32, h as u32))
 }
 
-/// Shows the launcher in `mode` or hides it. Callable from any thread.
-pub fn toggle_launcher_impl(app: &AppHandle, mode: &str) -> Result<(), String> {
+/// Shows the launcher in `mode` on `bar`'s monitor, or hides it. Callable from any thread.
+pub fn toggle_launcher_impl(app: &AppHandle, bar: &str, mode: &str) -> Result<(), String> {
   let win = app.get_webview_window(LAUNCHER).ok_or("missing launcher window")?;
-  if win.is_visible().unwrap_or(false) {
+  if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
   if just_blur_hidden(LAUNCHER) {
@@ -181,75 +268,63 @@ pub fn toggle_launcher_impl(app: &AppHandle, mode: &str) -> Result<(), String> {
   }
   let mode = if mode == "search" { "search" } else { "apps" };
   hide_others(app, LAUNCHER);
-  position_launcher(app, &win).map_err(|e| e.to_string())?;
+  set_owner(bar);
+  position_launcher(&win).map_err(|e| e.to_string())?;
   show_focused(&win).map_err(|e| e.to_string())?;
   let _ = app.emit_to(LAUNCHER, "launcher-shown", mode);
   Ok(())
 }
 
-/// Shows or hides the notification center. Callable from any thread.
-pub fn toggle_center_impl(app: &AppHandle) -> Result<(), String> {
+/// Shows or hides the notification center next to `bar`. Callable from any thread.
+pub fn toggle_center_impl(app: &AppHandle, bar: &str) -> Result<(), String> {
   let win = app.get_webview_window(CENTER).ok_or("missing center window")?;
-  if win.is_visible().unwrap_or(false) {
+  if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
   if just_blur_hidden(CENTER) {
     return Ok(());
   }
   hide_others(app, CENTER);
-  position_center(app, &win).map_err(|e| e.to_string())?;
+  set_owner(bar);
+  position_center(&win).map_err(|e| e.to_string())?;
   show_focused(&win).map_err(|e| e.to_string())?;
   crate::notifications::refresh_soon();
   Ok(())
 }
 
-/// Places quick settings under the bar, centered on its anchor, inside the bar's monitor.
-fn position_quick(app: &AppHandle, win: &WebviewWindow) -> tauri::Result<()> {
-  let Some(bar) = app.get_webview_window("bar") else { return Ok(()) };
-  let bar_pos = bar.outer_position()?;
-  let bar_size = bar.outer_size()?;
-  let scale = bar.scale_factor()?;
+/// Places quick settings next to the owner bar, centered on its anchor, inside the monitor.
+fn position_quick(win: &WebviewWindow) -> tauri::Result<()> {
+  let Some(g) = owner_geom() else { return Ok(()) };
   let size = win.outer_size()?;
-  let gap = (6.0 * scale).round() as i32;
-  let margin = (8.0 * scale).round() as i32;
-  let mut x = QUICK_ANCHOR.load(Ordering::SeqCst) - size.width as i32 / 2;
-  let y = bar_pos.y + bar_size.height as i32 + gap;
-  if let Some(mon) = bar.current_monitor()? {
-    let (mx, mw) = (mon.position().x, mon.size().width as i32);
-    x = x.clamp(mx + margin, (mx + mw - size.width as i32 - margin).max(mx + margin));
-  }
-  win.set_position(PhysicalPosition::new(x, y))
+  let pos = next_to_bar(&g, size.width as i32, size.height as i32, Along::At(QUICK_ANCHOR.load(Ordering::SeqCst)));
+  win.set_position(pos)
 }
 
-/// Shows or hides quick settings. `anchor_x` is logical px relative to the bar window; `None`
-/// anchors it near the right end of the bar. Callable from any thread.
-pub fn toggle_quick_impl(app: &AppHandle, anchor_x: Option<f64>) -> Result<(), String> {
+/// Shows or hides quick settings next to `bar`. `anchor` is logical px along that bar's axis;
+/// `None` anchors it near the end of the bar. Callable from any thread.
+pub fn toggle_quick_impl(app: &AppHandle, bar: &str, anchor: Option<f64>) -> Result<(), String> {
   let win = app.get_webview_window(QUICK).ok_or("missing quick settings window")?;
-  if win.is_visible().unwrap_or(false) {
+  if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
   if just_blur_hidden(QUICK) {
     return Ok(());
   }
-  let bar = app.get_webview_window("bar").ok_or("missing bar window")?;
-  let pos = bar.outer_position().map_err(|e| e.to_string())?;
-  let scale = bar.scale_factor().map_err(|e| e.to_string())?;
-  let anchor = match anchor_x {
+  let g = crate::appbar::geom(bar).ok_or("missing bar window")?;
+  let anchor = match anchor {
     Some(a) if a.is_finite() => a,
-    _ => {
-      let width = bar.outer_size().map_err(|e| e.to_string())?.width as f64 / scale;
-      (width - 140.0).max(0.0)
-    }
+    _ => (bar_length(&g) - 140.0).max(0.0),
   };
-  QUICK_ANCHOR.store(pos.x + (anchor * scale).round() as i32, Ordering::SeqCst);
+  QUICK_ANCHOR.store(anchor_on_bar(&g, anchor), Ordering::SeqCst);
   hide_others(app, QUICK);
-  position_quick(app, &win).map_err(|e| e.to_string())?;
+  set_owner(bar);
+  position_quick(&win).map_err(|e| e.to_string())?;
   show_focused(&win).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn toggle_quick_settings(app: AppHandle, anchor_x: f64) -> Result<(), String> {
-  toggle_quick_impl(&app, Some(anchor_x))
+pub fn toggle_quick_settings(app: AppHandle, window: WebviewWindow, anchor_x: f64) -> Result<(), String> {
+  toggle_quick_impl(&app, &crate::appbar::bar_for_window(&window), Some(anchor_x))
 }
 
 #[tauri::command]
@@ -260,7 +335,7 @@ pub fn resize_quick_settings(app: AppHandle, width: f64, height: f64) -> Result<
   }
   win.set_size(LogicalSize::new(width.clamp(200.0, 800.0), height.clamp(100.0, 1200.0))).map_err(|e| e.to_string())?;
   crate::backdrop::refresh_soon();
-  position_quick(&app, &win).map_err(|e| e.to_string())
+  position_quick(&win).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -276,8 +351,8 @@ pub(crate) fn hide(app: &AppHandle, label: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn toggle_launcher(app: AppHandle, mode: String) -> Result<(), String> {
-  toggle_launcher_impl(&app, &mode)
+pub fn toggle_launcher(app: AppHandle, window: WebviewWindow, mode: String) -> Result<(), String> {
+  toggle_launcher_impl(&app, &crate::appbar::bar_for_window(&window), &mode)
 }
 
 #[tauri::command]
@@ -286,8 +361,8 @@ pub fn hide_launcher(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn toggle_notification_center(app: AppHandle) -> Result<(), String> {
-  toggle_center_impl(&app)
+pub fn toggle_notification_center(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+  toggle_center_impl(&app, &crate::appbar::bar_for_window(&window))
 }
 
 #[tauri::command]
@@ -302,19 +377,6 @@ pub fn is_shown(label: &str) -> bool {
   win.hwnd().is_ok_and(|h| unsafe { IsWindowVisible(HWND(h.0)) }.as_bool())
 }
 
-/// The bar's bottom edge, its monitor's x range and scale (physical px).
-fn under_bar(app: &AppHandle) -> Option<(i32, i32, i32, f64)> {
-  let bar = app.get_webview_window("bar")?;
-  let pos = bar.outer_position().ok()?;
-  let size = bar.outer_size().ok()?;
-  let scale = bar.scale_factor().ok()?;
-  let (mx, mw) = match bar.current_monitor().ok().flatten() {
-    Some(m) => (m.position().x, m.size().width as i32),
-    None => (pos.x, size.width as i32),
-  };
-  Some((pos.y + size.height as i32, mx, mw, scale))
-}
-
 /// Logical size of each menu window.
 fn menu_size(label: &str) -> (f64, f64) {
   match label {
@@ -325,38 +387,39 @@ fn menu_size(label: &str) -> (f64, f64) {
   }
 }
 
-/// Project and cast sit at the right end under the bar (like quick settings), the power menu
-/// at the left end (under Start), clipboard history centered in the upper third.
-fn position_menu(app: &AppHandle, win: &WebviewWindow, label: &str) -> tauri::Result<()> {
+/// Project and cast sit at the end of the bar (like quick settings), the power menu at its
+/// start (next to Start), clipboard history centered in the upper third of the free area.
+fn position_menu(win: &WebviewWindow, label: &str) -> tauri::Result<()> {
   let (lw, lh) = menu_size(label);
   if label == CLIPBOARD {
-    let Some((wp, ws, scale)) = primary_work_area(app) else { return Ok(()) };
+    let Some((wp, ws, scale)) = owner_area() else { return Ok(()) };
     let w = ((lw * scale).round() as u32).min(ws.width);
     let h = ((lh * scale).round() as u32).min(ws.height);
     let x = wp.x + (ws.width as i32 - w as i32) / 2;
     let y = wp.y + (ws.height as i32 - h as i32).max(0) / 3;
     return place(win, PhysicalPosition::new(x, y), PhysicalSize::new(w, h));
   }
-  let Some((bottom, mx, mw, scale)) = under_bar(app) else { return Ok(()) };
-  let gap = (6.0 * scale).round() as i32;
-  let margin = (8.0 * scale).round() as i32;
-  let w = (lw * scale).round() as i32;
-  let h = (lh * scale).round() as i32;
-  let x = if label == POWERMENU { mx + margin } else { mx + mw - w - margin };
-  place(win, PhysicalPosition::new(x, bottom + gap), PhysicalSize::new(w as u32, h as u32))
+  let Some(g) = owner_geom() else { return Ok(()) };
+  let a = g.avail;
+  let w = ((lw * g.scale).round() as i32).min(a.right - a.left).max(1);
+  let h = ((lh * g.scale).round() as i32).min(a.bottom - a.top).max(1);
+  let pos = next_to_bar(&g, w, h, if label == POWERMENU { Along::Start } else { Along::End });
+  place(win, pos, PhysicalSize::new(w as u32, h as u32))
 }
 
-/// Shows one of the Win+P/K/V/X menus, or hides it if it is open. Callable from any thread.
-pub fn toggle_menu_impl(app: &AppHandle, label: &'static str) -> Result<(), String> {
+/// Shows one of the Win+P/K/V/X menus next to `bar`, or hides it if it is open. Callable from
+/// any thread.
+pub fn toggle_menu_impl(app: &AppHandle, bar: &str, label: &'static str) -> Result<(), String> {
   let win = app.get_webview_window(label).ok_or_else(|| format!("missing {label} window"))?;
-  if win.is_visible().unwrap_or(false) {
+  if toggles_off(&win, bar) {
     return hide_returning_focus(&win).map_err(|e| e.to_string());
   }
   if just_blur_hidden(label) {
     return Ok(());
   }
   hide_others(app, label);
-  position_menu(app, &win, label).map_err(|e| e.to_string())?;
+  set_owner(bar);
+  position_menu(&win, label).map_err(|e| e.to_string())?;
   show_focused(&win).map_err(|e| e.to_string())?;
   let _ = app.emit_to(label, "menu-shown", ());
   if label == CAST {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { shell } from '../shell'
 import { run } from '../util'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { NotificationList } from './NotificationList'
@@ -17,6 +18,7 @@ export function CenterView() {
   useSettings()
   const ref = useRef<HTMLDivElement>(null)
   useGlassPointer(ref)
+  usePanelEnter(ref)
   const [now, setNow] = useState(() => new Date())
   const [canClear, setCanClear] = useState(false)
 

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from '../util'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useRef } from 'react'
 import { CloseIcon, MinusIcon } from '../icons'
@@ -24,6 +25,7 @@ export function SettingsView() {
   const [page, setPage] = useState<Id>('appearance')
   const ref = useRef<HTMLDivElement>(null)
   useGlassPointer(ref)
+  usePanelEnter(ref, { persistent: true })
 
   const content: Record<Id, ReactNode> = {
     appearance: <Appearance s={s} set={set} />,
@@ -68,8 +70,10 @@ export function SettingsView() {
           ))}
         </nav>
         <main className="settings__page">
-          <h1>{NAV.find((n) => n.id === page)!.label}</h1>
-          <div className="settings__stack">{content[page]}</div>
+          <div className="settings__section" key={page}>
+            <h1>{NAV.find((n) => n.id === page)!.label}</h1>
+            <div className="settings__stack">{content[page]}</div>
+          </div>
         </main>
       </div>
     </div>

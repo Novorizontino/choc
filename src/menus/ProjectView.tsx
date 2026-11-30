@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react'
 import { shell, type DisplayMode } from '../shell'
 import { isTauri, run } from '../util'
 import { mockDisplayCount, mockDisplayMode } from '../mock'
+import { usePanelEnter } from '../usePanelEnter'
 import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { hideMenu, useMenu } from './useMenu'
@@ -66,6 +67,7 @@ export function ProjectView() {
   useSettings()
   const panelRef = useRef<HTMLDivElement>(null)
   useGlassPointer(panelRef)
+  usePanelEnter(panelRef)
   const [current, setCurrent] = useState<DisplayMode>(isTauri ? 'internal' : mockDisplayMode)
   const [count, setCount] = useState(isTauri ? 1 : mockDisplayCount)
   const single = count < 2
