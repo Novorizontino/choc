@@ -52,6 +52,8 @@ slint::include_modules!();
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
 /// Held for the life of the process: one Choc per user session.
 const INSTANCE_MUTEX: windows::core::PCWSTR = w!("Local\\ChocNativeInstance");
+/// Set by a second launch: the running instance opens its settings window.
+const SHOW_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeShowSettings");
 
 fn hwnd_of(w: &slint::Window) -> Option<HWND> {
   match w.window_handle().window_handle().ok()?.as_raw() {
@@ -243,17 +245,36 @@ struct Timers {
   health: Timer,
 }
 
-fn signal_quit() {
+/// Sets a named event of the running instance. False when it isn't running.
+fn signal(name: windows::core::PCWSTR) -> bool {
+  use windows::Win32::Foundation::CloseHandle;
   use windows::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
   unsafe {
-    match OpenEventW(EVENT_MODIFY_STATE, false, QUIT_EVENT) {
+    match OpenEventW(EVENT_MODIFY_STATE, false, name) {
       Ok(e) => {
         let _ = SetEvent(e);
-        println!("quit signalled");
+        let _ = CloseHandle(e);
+        true
       }
-      Err(_) => println!("not running"),
+      Err(_) => false,
     }
   }
+}
+
+fn signal_quit() {
+  println!("{}", if signal(QUIT_EVENT) { "quit signalled" } else { "not running" });
+}
+
+/// A second launch sets SHOW_EVENT (auto-reset): open the settings window each time.
+fn watch_show() {
+  use windows::Win32::Foundation::WAIT_OBJECT_0;
+  use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+  let _ = std::thread::Builder::new().name("choc-show".into()).spawn(|| unsafe {
+    let Ok(ev) = CreateEventW(None, false, false, SHOW_EVENT) else { return };
+    while WaitForSingleObject(ev, INFINITE) == WAIT_OBJECT_0 {
+      let _ = slint::invoke_from_event_loop(settings_view::open);
+    }
+  });
 }
 
 fn watch_quit() {
@@ -297,7 +318,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     return Ok(());
   }
   if !claim_instance() {
-    println!("already running");
+    // Like opening an app that is already open: bring up its settings.
+    println!("already running{}", if signal(SHOW_EVENT) { ": settings shown" } else { "" });
     return Ok(());
   }
   if args.iter().any(|a| a == "--diag") {
@@ -473,6 +495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   network::start();
   power::start();
   watch_quit();
+  watch_show();
   updater::check_on_start();
 
   slint::run_event_loop_until_quit()?;
