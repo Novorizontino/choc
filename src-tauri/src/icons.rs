@@ -50,6 +50,10 @@ fn resolve(key: &str) -> Option<String> {
       "path" => shell_image(value),
       "aumid" => shell_image(&format!("shell:AppsFolder\\{value}")),
       "hwnd" => value.parse::<isize>().ok().and_then(window_icon),
+      "self" => Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/128x128.png"))
+      )),
       _ => None,
     }
   })

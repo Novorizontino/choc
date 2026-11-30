@@ -270,8 +270,20 @@ pub fn app_info(h: HWND) -> AppInfo {
   AppInfo { exe: exe_lower, aumid, app_id, app_name, packaged }
 }
 
+fn own_exe() -> Option<String> {
+  static OWN: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+    std::env::current_exe().ok().map(|p| p.to_string_lossy().to_lowercase())
+  });
+  OWN.clone()
+}
+
 /// iconKey for an app: see icons.rs for the format.
 pub fn icon_key_for(info: &AppInfo, window: Option<isize>) -> String {
+  // Choc's own windows (settings) use the icon compiled into Choc: the shell's icon cache can
+  // keep serving an old icon for choc.exe long after the exe's icon changed.
+  if !info.exe.is_empty() && Some(info.exe.as_str()) == own_exe().as_deref() {
+    return "self:".into();
+  }
   let mut parts = Vec::new();
   if let Some(a) = &info.aumid {
     parts.push(format!("aumid:{a}"));
