@@ -82,6 +82,44 @@ export interface Settings {
   replaceQuickSettings: boolean
   /** Show the battery percentage next to the battery icon on the bar. */
   showBatteryPercent: boolean
+  /** Win+P opens Choc's display-mode menu (PC only / duplicate / extend / second only). */
+  replaceProjectMenu: boolean
+  /** Win+X opens Choc's power-user menu. */
+  replacePowerMenu: boolean
+  /** Win+K opens Choc's cast / connect menu. */
+  replaceCastMenu: boolean
+  /** Win+V opens Choc's clipboard history. */
+  replaceClipboard: boolean
+}
+
+/** Windows display topology (what Win+P switches). */
+export type DisplayMode = 'internal' | 'clone' | 'extend' | 'external'
+
+export interface CastDevice {
+  id: string
+  name: string
+  /** Wireless display (Miracast) or Bluetooth/wireless audio. */
+  kind: 'display' | 'audio'
+  connected: boolean
+  /** The backend can connect/disconnect it itself; when false the UI offers the system flow. */
+  canConnect: boolean
+}
+
+export interface ClipboardItem {
+  id: string
+  kind: 'text' | 'image' | 'other'
+  /** Text content (trimmed to ~2000 chars), or null. */
+  text: string | null
+  /** PNG/JPEG data URL thumbnail for images, or null. */
+  image: string | null
+  /** ISO 8601. */
+  time: string
+}
+
+export interface ClipboardHistory {
+  /** Windows' clipboard history setting is on (Settings > System > Clipboard). */
+  enabled: boolean
+  items: ClipboardItem[]
 }
 
 export interface NetworkStatus {
@@ -301,6 +339,36 @@ export const shell = {
   getPowerMode: () => invoke<PowerMode>('get_power_mode'),
   setPowerMode: (mode: PowerMode) => invoke<void>('set_power_mode', { mode }),
 
+  // Win+P display mode menu (window 'project', url index.html?view=project)
+  getDisplayMode: () => invoke<DisplayMode>('get_display_mode'),
+  setDisplayMode: (mode: DisplayMode) => invoke<void>('set_display_mode', { mode }),
+  /** Number of connected displays (the menu can say there is only one). */
+  getDisplayCount: () => invoke<number>('get_display_count'),
+
+  // Win+K cast menu (window 'cast', url index.html?view=cast)
+  /** Starts discovery while the menu is open; results stream via cast-devices-changed. */
+  getCastDevices: () => invoke<CastDevice[]>('get_cast_devices'),
+  connectCastDevice: (id: string) => invoke<void>('connect_cast_device', { id }),
+  disconnectCastDevice: (id: string) => invoke<void>('disconnect_cast_device', { id }),
+
+  // Win+V clipboard history (window 'clipboard', url index.html?view=clipboard)
+  getClipboardHistory: () => invoke<ClipboardHistory>('get_clipboard_history'),
+  /** Puts the item on the clipboard, hides the menu, gives focus back to the previous app and
+   *  sends Ctrl+V to it. */
+  pasteClipboardItem: (id: string) => invoke<void>('paste_clipboard_item', { id }),
+  deleteClipboardItem: (id: string) => invoke<void>('delete_clipboard_item', { id }),
+  clearClipboardHistory: () => invoke<void>('clear_clipboard_history'),
+
+  // Win+X power-user menu (window 'powermenu', url index.html?view=powermenu)
+  /** Runs a program/document with optional args, elevated (UAC prompt) when asked.
+   *  Covers control panel items (e.g. 'appwiz.cpl'), mmc snap-ins ('devmgmt.msc'),
+   *  'wt.exe', 'taskmgr.exe', 'ms-settings:...' URIs, etc. */
+  runCommand: (file: string, args: string | null, elevated: boolean) =>
+    invoke<void>('run_command', { file, args, elevated }),
+
+  /** Hides any of the four menus above: 'project' | 'cast' | 'clipboard' | 'powermenu'. */
+  hideMenu: (label: 'project' | 'cast' | 'clipboard' | 'powermenu') => invoke<void>('hide_menu', { label }),
+
   quit: () => invoke<void>('quit'),
 }
 
@@ -339,4 +407,11 @@ export const events = {
     listen<BluetoothStatus>('bluetooth-changed', (e) => cb(e.payload)),
   onBrightnessChanged: (cb: (level: number | null) => void): Promise<UnlistenFn> =>
     listen<number | null>('brightness-changed', (e) => cb(e.payload)),
+  onCastDevicesChanged: (cb: (d: CastDevice[]) => void): Promise<UnlistenFn> =>
+    listen<CastDevice[]>('cast-devices-changed', (e) => cb(e.payload)),
+  onClipboardChanged: (cb: (h: ClipboardHistory) => void): Promise<UnlistenFn> =>
+    listen<ClipboardHistory>('clipboard-changed', (e) => cb(e.payload)),
+  /** Sent to a menu window each time the backend shows it (refresh state, reset selection). */
+  onMenuShown: (cb: () => void): Promise<UnlistenFn> =>
+    getCurrentWebviewWindow().listen('menu-shown', () => cb()),
 }

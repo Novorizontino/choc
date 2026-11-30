@@ -125,6 +125,94 @@
         }
       },
       {
+        "label": "project",
+        "title": "Choc Project",
+        "url": "index.html?view=project",
+        "width": 360,
+        "height": 300,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": true,
+        "focus": true,
+        "visible": false,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
+      },
+      {
+        "label": "cast",
+        "title": "Choc Cast",
+        "url": "index.html?view=cast",
+        "width": 380,
+        "height": 460,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": true,
+        "focus": true,
+        "visible": false,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
+      },
+      {
+        "label": "clipboard",
+        "title": "Choc Clipboard",
+        "url": "index.html?view=clipboard",
+        "width": 400,
+        "height": 520,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": true,
+        "focus": true,
+        "visible": false,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
+      },
+      {
+        "label": "powermenu",
+        "title": "Choc Power Menu",
+        "url": "index.html?view=powermenu",
+        "width": 280,
+        "height": 560,
+        "decorations": false,
+        "transparent": true,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": true,
+        "focus": true,
+        "visible": false,
+        "windowEffects": {
+          "effects": [
+            "acrylic"
+          ]
+        }
+      },
+      {
         "label": "settings",
         "title": "Choc Settings",
         "url": "index.html?view=settings",

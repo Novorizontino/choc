@@ -195,6 +195,26 @@ export function Shortcuts({ s, set }: P) {
         checked={s.replaceQuickSettings}
         onChange={(v) => set({ replaceQuickSettings: v })}
       />
+      <Toggle
+        label="Win+P abre o menu Projetar do Choc"
+        checked={s.replaceProjectMenu}
+        onChange={(v) => set({ replaceProjectMenu: v })}
+      />
+      <Toggle
+        label="Win+K abre o menu Transmitir do Choc"
+        checked={s.replaceCastMenu}
+        onChange={(v) => set({ replaceCastMenu: v })}
+      />
+      <Toggle
+        label="Win+V abre a área de transferência do Choc"
+        checked={s.replaceClipboard}
+        onChange={(v) => set({ replaceClipboard: v })}
+      />
+      <Toggle
+        label="Win+X abre o menu rápido do Choc"
+        checked={s.replacePowerMenu}
+        onChange={(v) => set({ replacePowerMenu: v })}
+      />
       <div className="row">
         <label className="row__label" htmlFor="engine">
           Mecanismo de pesquisa na web

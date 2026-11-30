@@ -8,7 +8,11 @@
     "launcher",
     "center",
     "settings",
-    "quick"
+    "quick",
+    "project",
+    "cast",
+    "clipboard",
+    "powermenu"
   ],
   "permissions": [
     "core:default",

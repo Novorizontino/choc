@@ -177,7 +177,7 @@ fn unpremultiply(px: &mut [u8]) {
 }
 
 /// BGRA straight alpha -> PNG data URL.
-fn encode_png(w: u32, h: u32, bgra: &[u8]) -> Option<String> {
+pub(crate) fn encode_png(w: u32, h: u32, bgra: &[u8]) -> Option<String> {
   let mut rgba = bgra.to_vec();
   rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
   let mut out = Vec::new();

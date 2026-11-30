@@ -1,4 +1,5 @@
-//! Low-level keyboard hook that routes the Windows key, Ctrl+Esc, Win+S, Win+N and Win+A to Choc.
+//! Low-level keyboard hook that routes the Windows key, Ctrl+Esc, Win+S, Win+N, Win+A and
+//! Win+P/K/V/X to Choc.
 //!
 //! The hook lives on its own thread with a message loop. The callback only updates a little
 //! state, decides whether to swallow the key, and posts work elsewhere: Tauri calls go to a
@@ -30,7 +31,7 @@
 //! process's WH_KEYBOARD_LL hook. Measured live: zero callbacks, the Win key reached the system
 //! and opened Start. See tauri-apps/wry#1761.
 //!
-//! **Start not replaced** — Win passes through as usual; only the Win+S/N/A combos Choc owns are
+//! **Start not replaced** — Win passes through as usual; only the Win+key combos Choc owns are
 //! swallowed, and the Win key-up is then re-sent after a dummy key (VK 0xE8, the AutoHotkey
 //! "menu mask") so Start doesn't open on it.
 
@@ -45,7 +46,7 @@ use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
   GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-  KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_ESCAPE, VK_L, VK_LWIN, VK_N, VK_RWIN, VK_S,
+  KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_ESCAPE, VK_K, VK_L, VK_LWIN, VK_N, VK_P, VK_RWIN, VK_S, VK_V, VK_X,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
   CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP, MSG, PostThreadMessageW,
@@ -68,6 +69,8 @@ enum Action {
   Launcher(&'static str),
   Center,
   Quick,
+  /// One of the Win+P/K/V/X menus (window label).
+  Menu(&'static str),
   Lock,
 }
 
@@ -83,7 +86,7 @@ struct State {
   combo_injected: bool,
   /// Not-replaced mode: a key other than Win reached the system while Win was held.
   other_passed: bool,
-  /// Choc consumed a Win+key combo (S/N/A/L) while Win was held.
+  /// Choc consumed a Win+key combo (S/N/A/P/K/V/X/L) while Win was held.
   consumed: bool,
   /// Keys whose key-down was swallowed: their key-up (and repeats) are swallowed too.
   eaten: [bool; 256],
@@ -131,6 +134,14 @@ fn combo_action(vk: u32) -> Option<Action> {
     Some(Action::Center)
   } else if vk == VK_A.0 as u32 && crate::settings::replace_quick() {
     Some(Action::Quick)
+  } else if vk == VK_P.0 as u32 && crate::settings::replace_project() {
+    Some(Action::Menu(crate::popups::PROJECT))
+  } else if vk == VK_K.0 as u32 && crate::settings::replace_cast() {
+    Some(Action::Menu(crate::popups::CAST))
+  } else if vk == VK_V.0 as u32 && crate::settings::replace_clipboard() {
+    Some(Action::Menu(crate::popups::CLIPBOARD))
+  } else if vk == VK_X.0 as u32 && crate::settings::replace_power() {
+    Some(Action::Menu(crate::popups::POWERMENU))
   } else {
     None
   }
@@ -277,6 +288,7 @@ fn run_worker(rx: std::sync::mpsc::Receiver<Action>) {
       Action::Launcher(mode) => crate::popups::toggle_launcher_impl(app, mode),
       Action::Center => crate::popups::toggle_center_impl(app),
       Action::Quick => crate::popups::toggle_quick_impl(app, None),
+      Action::Menu(label) => crate::popups::toggle_menu_impl(app, label),
       Action::Lock => unsafe { LockWorkStation() }.map_err(|e| e.to_string()),
     };
     if let Err(e) = r {

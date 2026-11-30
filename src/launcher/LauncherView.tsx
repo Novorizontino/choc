@@ -6,12 +6,15 @@ import { useGlassPointer } from '../useGlassPointer'
 import { useSettings } from '../settings/useSettings'
 import { FileIcon, FolderIcon, GearIcon, GlobeIcon, PowerIcon, SearchIcon } from '../icons'
 import { LazyIcon } from './LazyIcon'
+import { SystemGlyph } from './SystemGlyph'
+import { matchSystem, runSysAction } from './systemItems'
 import { POWER_ACTIONS, matchActions, norm, rank, shortPath, webUrl, type ActionId } from './search'
 
 interface Entry {
   id: string
   label: string
   sub?: string
+  badge?: string
   icon: ReactNode
   /** reveal = Ctrl+Enter */
   activate: (reveal: boolean) => void
@@ -131,6 +134,25 @@ export function LauncherView() {
     const out: Section[] = []
     const matchedApps = rank(apps, q, (a) => a.name, 8)
     if (matchedApps.length) out.push({ title: 'Apps', entries: matchedApps.map(appEntry) })
+    const matchedSys = matchSystem(q, 6)
+    if (matchedSys.length)
+      out.push({
+        title: 'Configurações',
+        entries: matchedSys.map((it) => ({
+          id: `sys:${it.id}`,
+          label: it.name,
+          badge: it.admin ? 'Admin' : undefined,
+          icon: (
+            <span className="licon">
+              <SystemGlyph glyph={it.glyph} />
+            </span>
+          ),
+          activate: () => {
+            runSysAction(it.action)
+            hide()
+          },
+        })),
+      })
     const matchedFiles = files.slice(0, 8)
     if (matchedFiles.length)
       out.push({
@@ -269,6 +291,7 @@ export function LauncherView() {
                           <span className="lrow__label">{en.label}</span>
                           {en.sub && <span className="lrow__sub">{en.sub}</span>}
                         </span>
+                        {en.badge && <span className="lbadge">{en.badge}</span>}
                       </div>
                     </Fragment>
                   )

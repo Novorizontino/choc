@@ -9,7 +9,8 @@ use tauri::window::{Effect, EffectsBuilder};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Windows whose native material follows the `material` setting.
-pub const GLASS_WINDOWS: [&str; 6] = ["bar", "tray", "launcher", "center", "settings", "quick"];
+pub const GLASS_WINDOWS: [&str; 10] =
+  ["bar", "tray", "launcher", "center", "settings", "quick", "project", "cast", "clipboard", "powermenu"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -33,6 +34,10 @@ pub struct Settings {
   pub web_search: String,
   pub replace_quick_settings: bool,
   pub show_battery_percent: bool,
+  pub replace_project_menu: bool,
+  pub replace_power_menu: bool,
+  pub replace_cast_menu: bool,
+  pub replace_clipboard: bool,
   pub gel_refraction: f64,
   pub gel_blur: f64,
 }
@@ -59,6 +64,10 @@ impl Default for Settings {
       web_search: "google".into(),
       replace_quick_settings: true,
       show_battery_percent: true,
+      replace_project_menu: true,
+      replace_power_menu: true,
+      replace_cast_menu: true,
+      replace_clipboard: true,
       gel_refraction: 0.5,
       gel_blur: 0.4,
     }
@@ -111,6 +120,10 @@ static REPLACE_START: AtomicBool = AtomicBool::new(true);
 static REPLACE_SEARCH: AtomicBool = AtomicBool::new(true);
 static REPLACE_NOTIFICATIONS: AtomicBool = AtomicBool::new(true);
 static REPLACE_QUICK: AtomicBool = AtomicBool::new(true);
+static REPLACE_PROJECT: AtomicBool = AtomicBool::new(true);
+static REPLACE_POWER: AtomicBool = AtomicBool::new(true);
+static REPLACE_CAST: AtomicBool = AtomicBool::new(true);
+static REPLACE_CLIPBOARD: AtomicBool = AtomicBool::new(true);
 static BAR_HEIGHT: AtomicU32 = AtomicU32::new(40);
 
 fn publish_flags(s: &Settings) {
@@ -118,6 +131,10 @@ fn publish_flags(s: &Settings) {
   REPLACE_SEARCH.store(s.replace_search, Ordering::SeqCst);
   REPLACE_NOTIFICATIONS.store(s.replace_notifications, Ordering::SeqCst);
   REPLACE_QUICK.store(s.replace_quick_settings, Ordering::SeqCst);
+  REPLACE_PROJECT.store(s.replace_project_menu, Ordering::SeqCst);
+  REPLACE_POWER.store(s.replace_power_menu, Ordering::SeqCst);
+  REPLACE_CAST.store(s.replace_cast_menu, Ordering::SeqCst);
+  REPLACE_CLIPBOARD.store(s.replace_clipboard, Ordering::SeqCst);
   BAR_HEIGHT.store(s.bar_height as u32, Ordering::SeqCst);
 }
 
@@ -160,6 +177,18 @@ pub fn replace_notifications() -> bool {
 }
 pub fn replace_quick() -> bool {
   REPLACE_QUICK.load(Ordering::SeqCst)
+}
+pub fn replace_project() -> bool {
+  REPLACE_PROJECT.load(Ordering::SeqCst)
+}
+pub fn replace_power() -> bool {
+  REPLACE_POWER.load(Ordering::SeqCst)
+}
+pub fn replace_cast() -> bool {
+  REPLACE_CAST.load(Ordering::SeqCst)
+}
+pub fn replace_clipboard() -> bool {
+  REPLACE_CLIPBOARD.load(Ordering::SeqCst)
 }
 /// Logical bar height (32..56).
 pub fn bar_height() -> f64 {

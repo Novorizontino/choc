@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { events } from './shell'
 import { isTauri, listenSafe } from './util'
 import { useSettings } from './settings/useSettings'
@@ -36,7 +36,16 @@ ${stripes}
 export function GelBackdrop() {
   const s = useSettings()
   const on = s.material === 'gel'
-  const [frame, setFrame] = useState<string | null>(null)
+  const [frame, setFrame] = useState<HTMLImageElement | null>(null)
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    if (!on) return
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [on])
 
   useEffect(() => {
     if (!on) return
@@ -46,8 +55,8 @@ export function GelBackdrop() {
       const im = new Image()
       im.src = url
       im.decode().then(
-        () => alive && setFrame(url),
-        () => alive && setFrame(url),
+        () => alive && setFrame(im),
+        () => alive && im.naturalWidth > 0 && setFrame(im),
       )
     }
     if (!isTauri) {
@@ -66,35 +75,71 @@ export function GelBackdrop() {
     }
   }, [on])
 
-  if (!on) return null
-
   const refraction = Math.min(1, Math.max(0, s.gelRefraction))
   const blur = Math.min(1, Math.max(0, s.gelBlur))
   const scale = refraction * MAX_SCALE
   const a = blur * 3
   const b = blur * 14
-  // the layer reaches past the window so blur and displacement never pull in transparent edges
-  const pad = Math.ceil(scale / 2 + 2 * (a + b)) + 16
-  const style = {
-    '--gel-pad': `${pad}px`,
-    inset: `${-pad}px`,
-    borderWidth: `${pad}px`,
-    filter: `blur(${a.toFixed(2)}px) url(#choc-gel) blur(${b.toFixed(2)}px) saturate(1.9)`,
-    ...(frame
-      ? { borderImage: `url("${frame}") 1 fill / ${pad}px / 0 stretch` }
-      : null),
-  } as CSSProperties
+  // The layer reaches past the window by more than displacement/2 + 3 sigma of both blurs,
+  // so nothing visible ever samples outside it.
+  const pad = Math.ceil(scale / 2 + 3 * (a + b)) + 16
+
+  // Paint the capture centred in a bigger canvas, and extrude its outermost pixel row/column
+  // into the padding (edge-clamp). The capture stays aligned with what is behind the window.
+  useEffect(() => {
+    const cv = canvasRef.current
+    if (!on || !cv || !frame) return
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
+    const { w, h } = size
+    cv.width = Math.max(1, Math.round((w + 2 * pad) * dpr))
+    cv.height = Math.max(1, Math.round((h + 2 * pad) * dpr))
+    const g = cv.getContext('2d')
+    if (!g) return
+    g.imageSmoothingQuality = 'high'
+    const iw = frame.naturalWidth
+    const ih = frame.naturalHeight
+    const P = pad * dpr
+    const W = w * dpr
+    const H = h * dpr
+    g.drawImage(frame, 0, 0, iw, ih, P, P, W, H)
+    g.drawImage(frame, 0, 0, iw, 1, P, 0, W, P) // top
+    g.drawImage(frame, 0, ih - 1, iw, 1, P, P + H, W, P) // bottom
+    g.drawImage(frame, 0, 0, 1, ih, 0, P, P, H) // left
+    g.drawImage(frame, iw - 1, 0, 1, ih, P + W, P, P, H) // right
+    g.drawImage(frame, 0, 0, 1, 1, 0, 0, P, P)
+    g.drawImage(frame, iw - 1, 0, 1, 1, P + W, 0, P, P)
+    g.drawImage(frame, 0, ih - 1, 1, 1, 0, P + H, P, P)
+    g.drawImage(frame, iw - 1, ih - 1, 1, 1, P + W, P + H, P, P)
+  }, [on, frame, size, pad])
+
+  if (!on) return null
 
   return (
     <>
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true" focusable="false">
+        {/* mini bar preview (backdrop-filter) */}
         <filter id="choc-gel" colorInterpolationFilters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="11" result="noise" />
           <feGaussianBlur in="noise" stdDeviation="3" result="soft" />
           <feDisplacementMap in="SourceGraphic" in2="soft" scale={scale} xChannelSelector="R" yChannelSelector="G" />
         </filter>
+        {/* the backdrop layer: the region is exactly the layer (0..100% of its box) and every blur
+            duplicates the edge pixels instead of fading to transparent */}
+        <filter id="choc-gel-layer" x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB">
+          <feGaussianBlur in="SourceGraphic" stdDeviation={a} edgeMode="duplicate" result="pre" />
+          <feTurbulence type="fractalNoise" baseFrequency="0.006 0.009" numOctaves="2" seed="11" result="noise" />
+          <feGaussianBlur in="noise" stdDeviation="3" edgeMode="duplicate" result="soft" />
+          <feDisplacementMap in="pre" in2="soft" scale={scale} xChannelSelector="R" yChannelSelector="G" result="bent" />
+          <feGaussianBlur in="bent" stdDeviation={b} edgeMode="duplicate" result="post" />
+          <feColorMatrix in="post" type="saturate" values="1.9" />
+        </filter>
       </svg>
-      <div className="gel-backdrop" style={style} aria-hidden="true" />
+      <canvas
+        ref={canvasRef}
+        className="gel-backdrop"
+        style={{ inset: `${-pad}px`, width: `calc(100% + ${2 * pad}px)`, height: `calc(100% + ${2 * pad}px)` }}
+        aria-hidden="true"
+      />
     </>
   )
 }

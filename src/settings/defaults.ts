@@ -23,4 +23,8 @@ export const defaultSettings: Settings = {
   webSearch: 'google',
   replaceQuickSettings: true,
   showBatteryPercent: true,
+  replaceProjectMenu: true,
+  replacePowerMenu: true,
+  replaceCastMenu: true,
+  replaceClipboard: true,
 }

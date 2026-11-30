@@ -194,3 +194,19 @@ kbd {
   height: 28px;
   padding: 0 14px;
 }
+
+.lbadge {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--warn);
+  border: 1px solid color-mix(in oklch, var(--warn) 55%, transparent);
+}
+.lrow .licon .sysglyph {
+  width: 22px;
+  height: 22px;
+  color: var(--accent-strong);
+}

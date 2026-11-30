@@ -5,6 +5,9 @@ mod appbar;
 mod audio;
 mod backdrop;
 mod brightness;
+mod cast;
+mod clipboard;
+mod display;
 mod icons;
 mod keyhook;
 mod launcher;
@@ -14,6 +17,7 @@ mod notifications;
 mod pinned;
 mod popups;
 mod power;
+mod powermenu;
 mod radios;
 mod settings;
 mod shortcuts;
@@ -181,6 +185,18 @@ pub fn run() {
       brightness::set_brightness,
       radios::get_bluetooth,
       radios::set_bluetooth_enabled,
+      display::get_display_mode,
+      display::set_display_mode,
+      display::get_display_count,
+      cast::get_cast_devices,
+      cast::connect_cast_device,
+      cast::disconnect_cast_device,
+      clipboard::get_clipboard_history,
+      clipboard::paste_clipboard_item,
+      clipboard::delete_clipboard_item,
+      clipboard::clear_clipboard_history,
+      powermenu::run_command,
+      popups::hide_menu,
       quit,
     ])
     .setup(|app| {
@@ -216,6 +232,7 @@ pub fn run() {
       power::start();
       audio::start();
       brightness::start();
+      clipboard::start();
       Ok(())
     })
     .build(tauri::generate_context!())

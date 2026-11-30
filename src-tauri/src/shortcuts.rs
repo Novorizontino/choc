@@ -22,7 +22,7 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
   }
 }
 
-fn win_combo(extra: Option<VIRTUAL_KEY>) {
+pub(crate) fn win_combo(extra: Option<VIRTUAL_KEY>) {
   let mut inputs = vec![key(VK_LWIN, false)];
   if let Some(k) = extra {
     inputs.push(key(k, false));

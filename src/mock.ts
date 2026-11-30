@@ -4,6 +4,9 @@ import type {
   AudioDevice,
   BatteryStatus,
   BluetoothStatus,
+  CastDevice,
+  ClipboardHistory,
+  DisplayMode,
   FileItem,
   LaunchItem,
   MediaInfo,
@@ -138,3 +141,30 @@ export const mockAudioDevices: AudioDevice[] = [
 export const mockBluetooth: BluetoothStatus = { available: true, enabled: true }
 export const mockBrightness = 0.7
 export const mockPowerMode: PowerMode = 'balanced'
+
+export const mockDisplayMode: DisplayMode = 'extend'
+export const mockDisplayCount = 2
+
+export const mockCastDevices: CastDevice[] = [
+  { id: 'tv', name: 'TV da Sala (Miracast)', kind: 'display', connected: false, canConnect: true },
+  { id: 'proj', name: 'Projetor Sala 3', kind: 'display', connected: false, canConnect: false },
+  { id: 'bt', name: 'Caixa JBL Flip 6', kind: 'audio', connected: true, canConnect: true },
+]
+
+const mockShot = (() => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#6366f1"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><circle cx="90" cy="70" r="28" fill="#fde047"/><path d="M0 180 90 110l70 50 70-60 90 80z" fill="#0f172a" opacity=".6"/></svg>'
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`
+})()
+
+export const mockClipboard: ClipboardHistory = {
+  enabled: true,
+  items: [
+    { id: 'c1', kind: 'text', text: 'npm run build 2>&1 | tail -n 20', image: null, time: ago(1) },
+    { id: 'c2', kind: 'image', text: null, image: mockShot, time: ago(4) },
+    { id: 'c3', kind: 'text', text: 'Olá, Marina! Reservei a mesa perto da janela para as 12h30. Se preferir outro horário, me avise até as 11h para eu ajustar com o restaurante. Abraços', image: null, time: ago(12) },
+    { id: 'c4', kind: 'text', text: 'https://github.com/tauri-apps/tauri', image: null, time: ago(45) },
+    { id: 'c5', kind: 'text', text: 'R$ 1.249,90', image: null, time: ago(130) },
+    { id: 'c6', kind: 'other', text: null, image: null, time: ago(60 * 26) },
+  ],
+}
