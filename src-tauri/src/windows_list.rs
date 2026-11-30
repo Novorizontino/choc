@@ -260,7 +260,11 @@ pub fn app_info(h: HWND) -> AppInfo {
   if exe_lower.contains("\\windowsapps\\") || exe_lower.contains("\\systemapps\\") {
     packaged = true;
   }
-  let aumid = window_aumid(h);
+  // Explorer windows carry no explicit AUMID, but the shell (and the File Explorer pin) group
+  // them under its implicit one; without this a pinned File Explorer gets a second icon.
+  let aumid = window_aumid(h).or_else(|| {
+    exe_lower.ends_with(r"\windows\explorer.exe").then(|| "Microsoft.Windows.Explorer".to_string())
+  });
   let app_id = aumid.clone().unwrap_or_else(|| exe_lower.clone());
   let app_name = if exe.is_empty() { window_title(h) } else { app_name_for(&exe) };
   AppInfo { exe: exe_lower, aumid, app_id, app_name, packaged }
