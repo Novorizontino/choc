@@ -1,0 +1,166 @@
+import { Theme } from "../theme.slint";
+import { StartIcon, SearchIcon, TaskViewIcon } from "../widgets/icons.slint";
+import { Ctl } from "state.slint";
+
+// A glass square of the preview bar (a bar button).
+component MiniBtn inherits Rectangle {
+    in property <length> size;
+    width: self.size;
+    height: self.size;
+    @children
+}
+
+// A fake app button: a coloured rounded square, the active one gets the highlight.
+component MiniApp inherits Rectangle {
+    in property <color> c;
+    in property <bool> active;
+    in property <length> size;
+    width: self.size * 1.15;
+    height: self.size;
+    border-radius: self.size / 2;
+    background: root.active ? Theme.active : transparent;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.size * 0.62;
+        height: self.width;
+        border-radius: 4px;
+        background: root.c;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 4px;
+        width: 10px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+}
+
+// Small live preview of the bar over a colourful backdrop (src/settings/MiniBar.tsx). The tint is
+// drawn flat over the gradient (the real bar has the system material under it).
+export component MiniBar inherits Rectangle {
+    property <bool> vertical: Ctl.v.position >= 2;
+    property <length> bar: Ctl.v.bar-height * 1px;
+    property <length> btn: root.bar * 0.82;
+    property <length> ico: root.bar * 0.6;
+    height: root.vertical ? 200px : 112px;
+    border-radius: 14px;
+    clip: true;
+    background: #1e293b;
+
+    Rectangle {
+        background: @linear-gradient(120deg, #ff7a59 0%, #3b82f6 55%, #22c55e 100%);
+        opacity: 0.9;
+    }
+
+    bar-box := Rectangle {
+        x: root.vertical ? (Ctl.v.position == 3 ? root.width - self.width - 14px : 14px) : 14px;
+        y: root.vertical ? 14px : (Ctl.v.position == 1 ? root.height - self.height - 14px : 14px);
+        width: root.vertical ? root.bar : root.width - 28px;
+        height: root.vertical ? root.height - 28px : root.bar;
+        border-radius: 10px;
+        background: Theme.tint;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.12);
+
+        if !root.vertical: HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 3px;
+            alignment: stretch;
+            MiniBtn {
+                size: root.btn;
+                StartIcon { size: root.ico; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.search-btn: MiniBtn {
+                size: root.btn;
+                SearchIcon { size: root.ico; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.taskview-btn: MiniBtn {
+                size: root.btn;
+                TaskViewIcon { size: root.ico; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.align == 1: Rectangle { horizontal-stretch: 1; }
+            if Ctl.v.align == 0: Rectangle { width: 8px; }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: center;
+                MiniApp { size: root.btn; c: #f5b942; }
+                MiniApp { size: root.btn; c: #3b82f6; active: true; }
+                MiniApp { size: root.btn; c: #22c55e; }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                padding-left: 8px;
+                padding-right: 8px;
+                Text {
+                    text: Ctl.v.clock24 ? "14:32" : "02:32 PM";
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: right;
+                }
+                if Ctl.v.date: Text {
+                    text: "29/11/2026";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        if root.vertical: VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 3px;
+            alignment: stretch;
+            MiniBtn {
+                size: root.btn;
+                StartIcon { size: root.ico * 0.9; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.search-btn: MiniBtn {
+                size: root.btn;
+                SearchIcon { size: root.ico * 0.9; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.taskview-btn: MiniBtn {
+                size: root.btn;
+                TaskViewIcon { size: root.ico * 0.9; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+            }
+            if Ctl.v.align == 1: Rectangle { vertical-stretch: 1; }
+            if Ctl.v.align == 0: Rectangle { height: 8px; }
+            VerticalLayout {
+                spacing: 4px;
+                alignment: center;
+                MiniApp { size: root.btn * 0.9; c: #f5b942; }
+                MiniApp { size: root.btn * 0.9; c: #3b82f6; active: true; }
+                MiniApp { size: root.btn * 0.9; c: #22c55e; }
+            }
+            Rectangle { vertical-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: Ctl.v.clock24 ? "14" : "02";
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "32";
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                if Ctl.v.date: Text {
+                    text: "29/11";
+                    color: Theme.muted;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

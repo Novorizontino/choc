@@ -300,6 +300,16 @@ pub fn init_windows(material: &str, dark: bool) {
   }
 }
 
+/// Re-applies the system material (and the dark / light frame) to every popup window.
+pub fn apply_material(material: &str, dark: bool) {
+  for p in all() {
+    let h = p.hwnd.get();
+    if h != 0 {
+      dwm::backdrop(HWND(h as *mut _), true, material, dark);
+    }
+  }
+}
+
 /// Writes the theme tokens to every popup window (each has its own `Theme` global).
 pub fn apply_theme(colors: &theme::Colors, bar_h: f32) {
   for p in all() {

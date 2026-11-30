@@ -676,8 +676,9 @@ fn run_async(action: Action, history: Option<History>) {
     }
     match run(&action) {
       Ok(Outcome::Done) => {}
-      // The settings window comes with phase 6.
-      Ok(Outcome::OpenChocSettings) => eprintln!("[launcher] open Choc settings: not implemented yet"),
+      Ok(Outcome::OpenChocSettings) => {
+        let _ = slint::invoke_from_event_loop(crate::settings_view::open);
+      }
       Err(e) => eprintln!("[launcher] {action:?} failed: {e}"),
     }
   });

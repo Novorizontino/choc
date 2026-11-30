@@ -1,0 +1,161 @@
+import { Ctl } from "state.slint";
+import { Theme } from "../theme.slint";
+import { Slider } from "../widgets/slider.slint";
+import { Toggle } from "../widgets/toggle.slint";
+import { Segmented } from "../widgets/segmented.slint";
+
+// A row card (.row): the surface every setting sits on.
+export component Card inherits Rectangle {
+    border-radius: 12px;
+    background: Theme.text.with-alpha(0.06);
+    border-width: 1px;
+    border-color: Theme.line;
+}
+
+// label (+ hint) on the left, the control (children) on the right. Hints stay on one line.
+export component SRow inherits Card {
+    in property <string> label;
+    in property <string> hint;
+    height: max(46px, lay.preferred-height + 22px);
+
+    lay := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 550;
+                overflow: elide;
+            }
+            if root.hint != "": Text {
+                text: root.hint;
+                color: Theme.muted;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// label (+ hint) on top, the control (children) below (.row--stack). `hint-lines` is the number
+// of lines the hint needs (Slint cannot size wrapped text inside a layout).
+export component SStack inherits Card {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> value;
+    in property <int> hint-lines: 1;
+    height: lay.preferred-height + 24px;
+
+    lay := VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 11px;
+        padding-bottom: 13px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: root.label;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 550;
+                }
+                if root.hint != "": Text {
+                    text: root.hint;
+                    color: Theme.muted;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                    height: root.hint-lines * 16px;
+                }
+            }
+            if root.value != "": Text {
+                text: root.value;
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                min-width: 46px;
+            }
+        }
+        @children
+    }
+}
+
+export component STog inherits SRow {
+    in property <string> key;
+    in property <bool> checked;
+    Toggle {
+        checked: root.checked;
+        toggled(v) => { Ctl.bool-changed(root.key, v); }
+    }
+}
+
+export component SSlider inherits SStack {
+    in property <string> key;
+    in property <float> t;
+    in property <float> step: 0.02;
+    Slider {
+        value: root.t;
+        step: root.step;
+        changed(v) => { Ctl.unit-changed(root.key, v); }
+    }
+}
+
+// A segmented control on a stacked row.
+export component SSeg inherits SStack {
+    in property <string> key;
+    in property <[string]> options;
+    in property <int> current;
+    Segmented {
+        options: root.options;
+        current: root.current;
+        selected(i) => { Ctl.index-changed(root.key, i); }
+    }
+}
+
+// A text button (.btn).
+export component Btn inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <bool> strong;
+    callback clicked();
+    height: 32px;
+    min-width: txt.preferred-width + 32px;
+    border-radius: 16px;
+    opacity: root.enabled ? 1 : 0.45;
+    background: ta.has-hover && root.enabled ? Theme.hover : (root.strong ? Theme.text.with-alpha(0.14) : Theme.text.with-alpha(0.07));
+    border-width: 1px;
+    border-color: Theme.text.with-alpha(root.strong ? 0.22 : 0.12);
+    animate background { duration: Theme.dur-2; }
+    transform-scale-x: ta.pressed && root.enabled ? 0.96 : 1;
+    transform-scale-y: ta.pressed && root.enabled ? 0.96 : 1;
+    animate transform-scale-x, transform-scale-y { duration: Theme.dur-1; easing: ease-out; }
+    txt := Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12.5px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

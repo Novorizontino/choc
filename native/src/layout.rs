@@ -2,9 +2,8 @@
 //! settings are read from choc-core (`bar_edge`, `bar_all_monitors`, `bar_auto_hide`,
 //! `bar_height`); `apply_layout` makes the windows match them.
 //!
-//! Nothing changes settings while the app runs yet (the settings window is phase 6, and the
-//! core has no settings-changed event), so `apply_layout` runs at startup only. Phase 6 calls it
-//! after `settings::update`.
+//! `apply_layout` runs at startup and, through `crate::apply_settings`, after every change made
+//! in the settings window.
 //!
 //! All of it runs on the UI thread; `request_sync` is the entry for other threads.
 

@@ -1,0 +1,194 @@
+import { Theme } from "../theme.slint";
+import { CloseIcon } from "../widgets/icons.slint";
+import { Ctl, SView } from "state.slint";
+import { AppearancePage, BarPage, ClockPage, ShortcutsPage, NotificationsPage, AboutPage } from "pages.slint";
+
+export { Ctl, SView }
+
+// A caption button of the title bar (minimize, close).
+component CaptionBtn inherits Rectangle {
+    in property <bool> danger;
+    callback clicked();
+    width: 38px;
+    height: 30px;
+    border-radius: 15px;
+    background: ta.has-hover ? (root.danger ? #e5484db3 : Theme.hover) : transparent;
+    animate background { duration: Theme.dur-2; }
+    @children
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> current;
+    callback clicked();
+    height: 34px;
+    border-radius: 17px;
+    background: root.current ? Theme.accent.with-alpha(0.22) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.current ? 1px : 0px;
+    border-color: Theme.accent.with-alpha(0.4);
+    animate background { duration: Theme.dur-2; }
+    transform-scale-x: ta.pressed ? 0.97 : 1;
+    transform-scale-y: ta.pressed ? 0.97 : 1;
+    animate transform-scale-x, transform-scale-y { duration: Theme.dur-1; easing: ease-out; }
+    // The accent mark on the left of the current item.
+    Rectangle {
+        x: 1px;
+        y: 9px;
+        width: 3px;
+        height: parent.height - 18px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        opacity: root.current ? 1 : 0;
+        animate opacity { duration: Theme.dur-2; }
+    }
+    Text {
+        x: 14px;
+        text: root.label;
+        color: root.current || ta.has-hover ? Theme.text : Theme.muted;
+        font-size: 13px;
+        font-weight: 550;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Choc settings: a normal window (taskbar button, activatable), custom title bar, fixed size.
+export component SettingsWindow inherits Window {
+    title: "Configurações do Choc";
+    no-frame: true;
+    background: transparent;
+    width: 760px;
+    height: 560px;
+
+    callback drag();
+    callback minimize();
+    callback close();
+
+    property <[string]> nav: ["Aparência", "Barra", "Relógio", "Atalhos", "Notificações", "Sobre"];
+
+    Rectangle {
+        background: Theme.panel-tint;
+
+        VerticalLayout {
+            // Title bar (drag area + caption buttons)
+            Rectangle {
+                height: 40px;
+                drag-area := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            root.drag();
+                        }
+                    }
+                }
+                Text {
+                    x: 16px;
+                    text: "Configurações do Choc";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    alignment: end;
+                    padding-top: 5px;
+                    padding-right: 6px;
+                    CaptionBtn {
+                        clicked => { root.minimize(); }
+                        Rectangle {
+                            x: (parent.width - self.width) / 2;
+                            y: parent.height / 2;
+                            width: 13px;
+                            height: 1.6px;
+                            border-radius: 1px;
+                            background: Theme.text;
+                        }
+                    }
+                    CaptionBtn {
+                        danger: true;
+                        clicked => { root.close(); }
+                        CloseIcon {
+                            size: 15px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.line;
+                }
+            }
+
+            HorizontalLayout {
+                // Navigation
+                Rectangle {
+                    width: 176px;
+                    VerticalLayout {
+                        padding: 12px;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 2px;
+                        alignment: start;
+                        for label[i] in root.nav: NavItem {
+                            label: label;
+                            current: Ctl.page == i;
+                            clicked => { Ctl.page = i; }
+                        }
+                    }
+                    Rectangle {
+                        x: parent.width - 1px;
+                        width: 1px;
+                        background: Theme.line;
+                    }
+                }
+
+                // Page
+                Rectangle {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    flick := Flickable {
+                        viewport-width: self.width;
+                        viewport-height: max(self.height, col.preferred-height + 40px);
+
+                        col := VerticalLayout {
+                            x: 22px;
+                            y: 18px;
+                            width: parent.width - 44px;
+                            spacing: 14px;
+                            Text {
+                                text: root.nav[Ctl.page];
+                                color: Theme.text;
+                                font-size: 20px;
+                                font-weight: 650;
+                            }
+                            if Ctl.page == 0: AppearancePage { }
+                            if Ctl.page == 1: BarPage { }
+                            if Ctl.page == 2: ClockPage { }
+                            if Ctl.page == 3: ShortcutsPage { }
+                            if Ctl.page == 4: NotificationsPage { }
+                            if Ctl.page == 5: AboutPage { }
+                        }
+                    }
+                    // Scroll indicator
+                    if flick.viewport-height > flick.height: Rectangle {
+                        x: parent.width - 8px;
+                        y: 4px - flick.viewport-y * (parent.height - 8px) / flick.viewport-height;
+                        width: 4px;
+                        height: (parent.height - 8px) * flick.height / flick.viewport-height;
+                        border-radius: 2px;
+                        background: Theme.text.with-alpha(0.3);
+                    }
+                }
+            }
+        }
+    }
+}

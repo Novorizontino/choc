@@ -22,6 +22,7 @@ mod layout;
 mod menus;
 mod popups;
 mod quick_view;
+mod settings_view;
 mod status;
 mod theme;
 mod tray_view;
@@ -133,7 +134,7 @@ fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
 fn install_host() {
   host::install(Host {
     menu_shown: menus::shown,
-    settings_hwnd: || 0,
+    settings_hwnd: settings_view::hwnd,
     request_reregister: appbar::request_reregister,
     request_redock: appbar::request_redock,
     request_sync: layout::request_sync,
@@ -154,12 +155,39 @@ fn cleanup() {
   taskbar::restore_for_exit();
 }
 
+/// Applies `s` to every window: the theme tokens of the popups and the settings window, and (with
+/// `windows_ready`, i.e. once the event loop runs and the windows exist) the system material of
+/// the popups and the settings window plus the bars' layout. `prev` is the settings before the
+/// change (None at startup): it decides whether the bars must re-dock or only refresh what they
+/// show (clock, buttons, theme). The bars apply the theme and material themselves. UI thread.
+/// Called at startup and by the settings window after every saved change.
+pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Settings, windows_ready: bool) {
+  let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
+  let colors = theme::derive(s, dark);
+  popups::apply_theme(&colors, s.bar_height as f32);
+  settings_view::apply_theme(&colors, &s.material, dark);
+  if !windows_ready {
+    return;
+  }
+  popups::apply_material(&s.material, dark);
+  let relayout = prev.is_none_or(|p| {
+    p.bar_height != s.bar_height
+      || p.bar_position != s.bar_position
+      || p.bar_all_monitors != s.bar_all_monitors
+      || p.bar_auto_hide != s.bar_auto_hide
+  });
+  if relayout {
+    layout::apply_layout();
+  } else {
+    bar::with_ctl(|c| c.apply_settings());
+  }
+}
+
 /// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popups.
 fn init_windows(timers: &'static Timers) {
   let s = settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   layout::apply_layout();
-
   // Create the popups now (off screen, rounded corners) so showing one later is only a visibility change.
   popups::init_windows(&s.material, dark);
 
@@ -244,7 +272,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .with_winit_custom_application_handler(Handler { raw_input_off: false })
     .with_winit_window_attributes_hook(|a| {
       use winit::platform::windows::WindowAttributesExtWindows;
-      a.with_skip_taskbar(true)
+      // Every Choc window is a tool window; only the settings window keeps its taskbar button.
+      a.with_skip_taskbar(!settings_view::take_normal_next())
     });
   if let Some(r) = &renderer {
     selector = selector.renderer_name(r.clone());
@@ -369,11 +398,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   );
 
   let _controller = bar::install(event_rx);
-  {
-    let s = settings::current();
-    let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
-    popups::apply_theme(&theme::derive(&s, dark), s.bar_height as f32);
-  }
+  // Before the event loop only the theme tokens: init_windows (below) docks the bars and creates
+  // the popups' windows with the material.
+  apply_settings(None, &settings::current(), false);
 
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));

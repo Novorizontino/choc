@@ -644,9 +644,8 @@ pub fn install(win: &CenterWindow) {
     with_view(|v| v.request_access());
   });
   win.on_open_settings(|| {
-    // The settings window is phase 6.
-    eprintln!("[center] open settings (phase 6)");
     popups::hide(PopupKind::Center, false);
+    crate::settings_view::open();
   });
   win.on_media_prev(|| {
     with_view(|v| v.media_control("previous"));

@@ -20,12 +20,22 @@ fn set<T>(h: HWND, attr: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, valu
 /// (acrylic and blur: acrylic; mica: mica; none: nothing). Gel is a phase 7 material and uses
 /// acrylic until then.
 pub fn backdrop(h: HWND, rounded: bool, material: &str, dark: bool) {
+  backdrop_as(h, rounded, material, dark, false);
+}
+
+/// Same for a normal app window (the settings window): it keeps its taskbar button and can be
+/// activated, so the subclass lets `WS_EX_APPWINDOW` through and keeps `WS_EX_TOOLWINDOW` off.
+pub fn backdrop_window(h: HWND, material: &str, dark: bool) {
+  backdrop_as(h, true, material, dark, true);
+}
+
+fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool) {
   set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &if dark { TRUE } else { FALSE });
   unsafe {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW};
     // Re-applying (a material or theme change) must not stack a second subclass.
-    if !SetWindowSubclass(h, Some(frame_subclass), FRAME_SUBCLASS_ID, 0).as_bool() {
+    if !SetWindowSubclass(h, Some(frame_subclass), FRAME_SUBCLASS_ID, normal as usize).as_bool() {
       eprintln!("[dwm] SetWindowSubclass failed");
     }
     let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
@@ -67,7 +77,7 @@ unsafe extern "system" fn frame_subclass(
   wparam: windows::Win32::Foundation::WPARAM,
   lparam: windows::Win32::Foundation::LPARAM,
   _id: usize,
-  _data: usize,
+  data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
   use windows::Win32::Foundation::{LPARAM, LRESULT};
   use windows::Win32::UI::Shell::DefSubclassProc;
@@ -88,6 +98,11 @@ unsafe extern "system" fn frame_subclass(
       // tool windows (no taskbar button, not in Alt+Tab) and keep WS_EX_NOACTIVATE if set.
       WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
         let ss = &mut *(lparam.0 as *mut STYLESTRUCT);
+        if data == 1 {
+          // A normal window: always a taskbar button, never a tool window.
+          ss.styleNew = (ss.styleNew | WS_EX_APPWINDOW.0) & !WS_EX_TOOLWINDOW.0;
+          return DefSubclassProc(h, msg, wparam, lparam);
+        }
         ss.styleNew = (ss.styleNew | WS_EX_TOOLWINDOW.0 | (ss.styleOld & WS_EX_NOACTIVATE.0)) & !WS_EX_APPWINDOW.0;
       }
       _ => {}

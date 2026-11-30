@@ -1,0 +1,267 @@
+import { Theme } from "../theme.slint";
+import { Ctl } from "state.slint";
+import { SRow, SStack, STog, SSlider, SSeg, Btn, Card } from "parts.slint";
+import { MiniBar } from "minibar.slint";
+
+export component AppearancePage inherits VerticalLayout {
+    spacing: 8px;
+    MiniBar { }
+    SStack {
+        label: "Cor de destaque";
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            for c[i] in Ctl.swatches: Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: c;
+                border-width: 1px;
+                border-color: #00000026;
+                // The selection ring.
+                Rectangle {
+                    x: -4px;
+                    y: -4px;
+                    width: parent.width + 8px;
+                    height: parent.height + 8px;
+                    border-radius: self.width / 2;
+                    border-width: 2px;
+                    border-color: Theme.text;
+                    opacity: Ctl.v.accent-idx == i ? 1 : 0;
+                    animate opacity { duration: Theme.dur-2; }
+                }
+                transform-scale-x: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                transform-scale-y: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                animate transform-scale-x, transform-scale-y { duration: Theme.dur-2; easing: ease-out; }
+                sw := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Ctl.index-changed("accent", i); }
+                }
+            }
+        }
+        // Custom colour: a hex field (there is no colour dialog).
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: Ctl.v.accent;
+                border-width: 1px;
+                border-color: #00000026;
+                Rectangle {
+                    x: -4px;
+                    y: -4px;
+                    width: parent.width + 8px;
+                    height: parent.height + 8px;
+                    border-radius: self.width / 2;
+                    border-width: 2px;
+                    border-color: Theme.text;
+                    opacity: Ctl.v.accent-idx == -1 ? 1 : 0;
+                }
+            }
+            Rectangle {
+                width: 112px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.text.with-alpha(0.07);
+                border-width: 1px;
+                border-color: Ctl.accent-text-ok ? Theme.line : #e5484d;
+                forward-focus: hex;
+                hex := TextInput {
+                    x: 12px;
+                    width: parent.width - 24px;
+                    height: parent.height;
+                    text <=> Ctl.accent-text;
+                    font-size: 12.5px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent.with-alpha(0.45);
+                    selection-foreground-color: Theme.text;
+                    edited => { Ctl.accent-edited(self.text); }
+                }
+            }
+            Text {
+                text: "Cor personalizada (#rrggbb)";
+                color: Theme.muted;
+                font-size: 11.5px;
+                vertical-alignment: center;
+            }
+        }
+    }
+    SSlider {
+        label: "Opacidade da cor da barra";
+        hint: "Quanto da camada colorida cobre o material nativo";
+        value: "\{Math.round(Ctl.v.tint-opacity * 100)}%";
+        key: "tintOpacity";
+        t: Ctl.v.tint-opacity;
+    }
+    SSlider {
+        label: "Intensidade do destaque";
+        hint: "0% deixa o vidro cinza neutro";
+        value: "\{Math.round(Ctl.v.accent-tint * 100)}%";
+        key: "accentTint";
+        t: Ctl.v.accent-tint;
+    }
+    SSeg {
+        label: "Material";
+        key: "material";
+        options: ["Acrílico", "Mica", "Desfoque", "Gel", "Nenhum"];
+        current: Ctl.v.material;
+    }
+    if Ctl.v.material == 3: VerticalLayout {
+        spacing: 8px;
+        SSlider {
+            label: "Refração";
+            hint: "Quanto o gel entorta o que está atrás da janela";
+            value: "\{Math.round(Ctl.v.gel-refraction * 100)}%";
+            key: "gelRefraction";
+            t: Ctl.v.gel-refraction;
+        }
+        SSlider {
+            label: "Desfoque do gel";
+            value: "\{Math.round(Ctl.v.gel-blur * 100)}%";
+            key: "gelBlur";
+            t: Ctl.v.gel-blur;
+        }
+        Text {
+            text: "Com o Gel ativo, as janelas do Choc não aparecem em prints e gravações.";
+            color: Theme.muted;
+            font-size: 11.5px;
+            wrap: word-wrap;
+            height: 32px;
+        }
+    }
+    SSeg {
+        label: "Tema";
+        key: "theme";
+        options: ["Automático", "Escuro", "Claro"];
+        current: Ctl.v.theme;
+    }
+}
+
+export component BarPage inherits VerticalLayout {
+    spacing: 8px;
+    MiniBar { }
+    SSeg {
+        label: "Posição da barra";
+        key: "barPosition";
+        options: ["Topo", "Embaixo", "Esquerda", "Direita"];
+        current: Ctl.v.position;
+    }
+    STog {
+        label: "Mostrar em todos os monitores";
+        key: "barAllMonitors";
+        checked: Ctl.v.all-monitors;
+    }
+    STog {
+        label: "Ocultar automaticamente";
+        hint: "A barra some e volta quando o mouse encosta na borda";
+        key: "barAutoHide";
+        checked: Ctl.v.auto-hide;
+    }
+    SSlider {
+        label: "Espessura da barra";
+        value: "\{Ctl.v.bar-height} px";
+        key: "barHeight";
+        t: Ctl.v.bar-height-t;
+        step: 1 / 24;
+    }
+    SSeg {
+        label: "Alinhamento dos aplicativos";
+        key: "appAlignment";
+        options: ["Esquerda", "Centro"];
+        current: Ctl.v.align;
+    }
+    STog { label: "Botão de pesquisa"; key: "showSearchButton"; checked: Ctl.v.search-btn; }
+    STog { label: "Botão de visão de tarefas"; key: "showTaskViewButton"; checked: Ctl.v.taskview-btn; }
+    STog { label: "Botão para ocultar a barra do Windows"; key: "showTaskbarToggle"; checked: Ctl.v.taskbar-toggle; }
+    STog { label: "Mostrar porcentagem da bateria"; key: "showBatteryPercent"; checked: Ctl.v.battery-pct; }
+}
+
+export component ClockPage inherits VerticalLayout {
+    spacing: 8px;
+    STog { label: "Formato de 24 horas"; key: "clock24h"; checked: Ctl.v.clock24; }
+    STog { label: "Mostrar segundos"; key: "clockSeconds"; checked: Ctl.v.seconds; }
+    STog { label: "Mostrar a data"; key: "showDate"; checked: Ctl.v.date; }
+}
+
+export component ShortcutsPage inherits VerticalLayout {
+    spacing: 8px;
+    STog {
+        label: "Tecla Windows abre o Choc";
+        hint: "Substitui o menu Iniciar pelo lançador do Choc";
+        key: "replaceStartMenu";
+        checked: Ctl.v.r-start;
+    }
+    STog { label: "Win+S abre a busca do Choc"; key: "replaceSearch"; checked: Ctl.v.r-search; }
+    STog {
+        label: "Win+N abre as notificações do Choc";
+        hint: "O relógio também abre a central do Choc";
+        key: "replaceNotifications";
+        checked: Ctl.v.r-notif;
+    }
+    STog {
+        label: "Win+A e os ícones de status abrem o painel do Choc";
+        hint: "Wi-Fi, volume e bateria na barra abrem as configurações rápidas do Choc";
+        key: "replaceQuickSettings";
+        checked: Ctl.v.r-quick;
+    }
+    STog { label: "Win+P abre o menu Projetar do Choc"; key: "replaceProjectMenu"; checked: Ctl.v.r-project; }
+    STog { label: "Win+K abre o menu Transmitir do Choc"; key: "replaceCastMenu"; checked: Ctl.v.r-cast; }
+    STog { label: "Win+V abre a área de transferência do Choc"; key: "replaceClipboard"; checked: Ctl.v.r-clip; }
+    STog { label: "Win+X abre o menu rápido do Choc"; key: "replacePowerMenu"; checked: Ctl.v.r-power; }
+    SSeg {
+        label: "Mecanismo de pesquisa na web";
+        key: "webSearch";
+        options: ["Google", "Bing", "DuckDuckGo"];
+        current: Ctl.v.engine;
+    }
+}
+
+export component NotificationsPage inherits VerticalLayout {
+    spacing: 8px;
+    SStack {
+        label: "Acesso às notificações";
+        hint: Ctl.access-text;
+        hint-lines: 2;
+        if Ctl.access-can-request: HorizontalLayout {
+            alignment: start;
+            Btn {
+                label: "Permitir acesso";
+                strong: true;
+                clicked => { Ctl.request-access(); }
+            }
+        }
+    }
+}
+
+export component AboutPage inherits VerticalLayout {
+    spacing: 8px;
+    SStack {
+        label: "Choc";
+        hint: "Choc \{Ctl.version} · substituto da barra de tarefas do Windows 11";
+    }
+    SStack {
+        label: "Atualizações";
+        hint: Ctl.update-text;
+        hint-lines: 2;
+        HorizontalLayout {
+            alignment: start;
+            Btn {
+                label: "Procurar atualizações";
+                enabled: Ctl.update-enabled;
+                clicked => { Ctl.check-update(); }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Btn {
+            label: "Sair do Choc";
+            clicked => { Ctl.quit(); }
+        }
+    }
+}

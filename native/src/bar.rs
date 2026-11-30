@@ -368,7 +368,7 @@ impl Controller {
     }
     on!(on_gear_clicked, |c| {
       c.close_menu();
-      eprintln!("[bar] settings clicked (phase 6)");
+      crate::settings_view::open();
     });
     on!(on_taskbar_toggle_clicked, |c| c.taskbar_toggle());
     on!(on_sliver_clicked, |c| {
