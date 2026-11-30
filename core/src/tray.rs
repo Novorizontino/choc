@@ -359,11 +359,10 @@ fn is_foreign_getstate(cds: &COPYDATASTRUCT) -> bool {
     return false;
   }
   let at = |off: usize| unsafe { std::ptr::read_unaligned((cds.lpData as *const u8).add(off) as *const u32) };
-  if at(40) != ABM_GETSTATE {
-    return false;
-  }
-  let own = crate::taskbar::is_own_pid(at(48)) || (len >= 60 && crate::taskbar::is_own_pid(at(56)));
-  !own
+  // 64-byte layout (native 64-bit APPBARDATA, 8-byte hWnd): message at 48, pid at 56.
+  // 56-byte layout (APPBARDATA3264, 4-byte hWnd): message at 40, pid at 48.
+  let (msg, pid) = if len >= 64 && at(48) == ABM_GETSTATE { (at(48), at(56)) } else { (at(40), at(48)) };
+  msg == ABM_GETSTATE && !crate::taskbar::is_own_pid(pid)
 }
 
 fn tick(h: HWND) {
