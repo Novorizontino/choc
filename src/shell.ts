@@ -90,6 +90,15 @@ export interface Settings {
   replaceCastMenu: boolean
   /** Win+V opens Choc's clipboard history. */
   replaceClipboard: boolean
+  /** Screen edge the bar docks to. Left/right make a vertical bar whose width is barHeight. */
+  barPosition: 'top' | 'bottom' | 'left' | 'right'
+  /** Show a bar on every monitor (secondary bars are windows 'bar-1', 'bar-2', ... created at
+   *  runtime with url index.html?view=bar&secondary=1). Popups open on the monitor of the bar
+   *  they were opened from. */
+  barAllMonitors: boolean
+  /** The bar reserves no screen space and slides out of view; touching the edge with the mouse
+   *  brings it back (see events.onBarReveal). */
+  barAutoHide: boolean
 }
 
 /** Windows display topology (what Win+P switches). */
@@ -260,6 +269,9 @@ export const shell = {
     invoke<void>('tray_click', { id, button, x, y }),
   /** Shows the tray flyout window under the bar, horizontally centered on `anchorX`
    *  (logical px, relative to the bar window), or hides it if visible. */
+  /** anchorX: position along the bar's main axis in logical px of the calling bar window (x for a
+   *  horizontal bar, y for a vertical one); the backend opens the flyout next to the bar's edge
+   *  on that bar's monitor. Same convention for every anchorX below. */
   toggleTrayFlyout: (anchorX: number) => invoke<void>('toggle_tray_flyout', { anchorX }),
   /** Asks the flyout window to fit its content (logical px). */
   resizeTrayFlyout: (width: number, height: number) =>
@@ -407,6 +419,12 @@ export const events = {
     listen<BluetoothStatus>('bluetooth-changed', (e) => cb(e.payload)),
   onBrightnessChanged: (cb: (level: number | null) => void): Promise<UnlistenFn> =>
     listen<number | null>('brightness-changed', (e) => cb(e.payload)),
+  /** Auto-hide only, current bar window only: true when the bar must slide in (mouse at the
+   *  edge, a popup of this bar open, or a key/hover keeping it), false when it must slide out.
+   *  The backend keeps the window in place and click-through while hidden, so the slide is pure
+   *  CSS; it waits ~250 ms after sending false before making the window click-through. */
+  onBarReveal: (cb: (revealed: boolean) => void): Promise<UnlistenFn> =>
+    getCurrentWebviewWindow().listen<boolean>('bar-reveal', (e) => cb(e.payload)),
   onCastDevicesChanged: (cb: (d: CastDevice[]) => void): Promise<UnlistenFn> =>
     listen<CastDevice[]>('cast-devices-changed', (e) => cb(e.payload)),
   onClipboardChanged: (cb: (h: ClipboardHistory) => void): Promise<UnlistenFn> =>
