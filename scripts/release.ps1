@@ -6,7 +6,9 @@
 #
 # Before a new release, bump "version" in native/Cargo.toml.
 #
-# Steps: cargo build --release (native) -> makensis packaging\installer.nsi ->
+# Steps: cargo build --release (native) -> packaging\pack-msix.ps1 (the notifications package:
+# needs the Windows SDK and the CN=ChocDev certificate in CurrentUser\My; back it up with its
+# private key, or users must trust a new one) -> makensis packaging\installer.nsi ->
 # Choc_<version>_x64-setup.exe -> signed with tools\sign (minisign, Tauri's format) -> signature
 # checked by the updater's own code (native updater test release_artifact_verifies) -> latest.json
 # -> gh release create. -DryRun does everything except gh release create.
@@ -72,7 +74,11 @@ New-Item -ItemType Directory -Force $outDir | Out-Null
 $setupName = "Choc_${version}_x64-setup.exe"
 $setup = Join-Path $outDir $setupName
 if (Test-Path $setup) { Remove-Item $setup }
-& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DVIVERSION=$($numeric.Value).0" "/DEXE=$exe" "/DOUTFILE=$setup" "packaging/installer.nsi"
+# Sparse package (notifications), signed with the CN=ChocDev certificate of this machine.
+& (Join-Path $root "packaging/pack-msix.ps1") -Version $numeric.Value -OutDir $outDir
+$msix = Join-Path $outDir "choc.msix"
+$cer = Join-Path $outDir "ChocDev.cer"
+& $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DVIVERSION=$($numeric.Value).0" "/DEXE=$exe" "/DOUTFILE=$setup" "/DMSIX=$msix" "/DCER=$cer" "packaging/installer.nsi"
 if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
 
 # --- Signature -----------------------------------------------------------------------------------

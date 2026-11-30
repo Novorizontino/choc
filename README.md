@@ -41,7 +41,7 @@ O Choc devolve a barra do Windows ao sair, mesmo em caso de pânico, e o desinst
 
 ## Notificações
 
-Ler as notificações do Windows exige identidade de pacote: um pacote esparso (`packaging/AppxManifest.xml`) cuja identidade está no manifesto do exe (`native/res/choc.exe.manifest`). O instalador não o registra (precisa de admin e do Windows SDK). Para registrar: `powershell -ExecutionPolicy Bypass -File packaging\register.ps1` (usa `%LOCALAPPDATA%\Choc` por padrão; `-ExeDir` para outra pasta com um `choc.exe`).
+Ler as notificações do Windows exige identidade de pacote: um pacote esparso (`packaging/AppxManifest.xml`) cuja identidade está no manifesto do exe (`native/res/choc.exe.manifest`). O release (`scripts\release.ps1`) gera o `choc.msix` assinado com `packaging\pack-msix.ps1`, usando o certificado autoassinado `CN=ChocDev` de `CurrentUser\My` (precisa do Windows SDK; guarde o certificado com a chave privada, senão cada usuário terá de confiar num novo). O instalador copia o pacote, o `ChocDev.cer` e o `register-package.ps1` para a pasta do Choc e registra o pacote. Na instalação interativa ele explica e pede, uma vez, permissão de administrador para confiar no certificado. Atualizações e instalações silenciosas nunca pedem: só registram se o certificado já for confiável. Quem pulou essa etapa pode fazer depois em Configurações > Notificações > "Registrar no Windows" (o Choc reinicia). Para desenvolvimento: `powershell -ExecutionPolicy Bypass -File packaging\register.ps1` (usa `%LOCALAPPDATA%\Choc` por padrão; `-ExeDir` para outra pasta com um `choc.exe`).
 
 ## Onde fica cada coisa
 

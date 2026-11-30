@@ -150,12 +150,39 @@ fn access_text(status: &str) -> &'static str {
     "allowed" => "Acesso permitido. As notificações do Windows aparecem na central do Choc.",
     "denied" => "O acesso às notificações foi negado. Permita para ver as notificações na central do Choc.",
     "unspecified" => "O Choc ainda não tem permissão para ler suas notificações.",
+    _ if register_script().is_some() => "O Choc ainda não está registrado no Windows para ler notificações. Registrar pede permissão de administrador uma vez e reinicia o Choc.",
     _ => "O pacote do Choc ainda não está registrado no Windows (veja o script de registro em packaging), então o acesso às notificações não está disponível.",
   }
 }
 
 fn access_can_request(status: &str) -> bool {
-  matches!(status, "unspecified" | "denied")
+  matches!(status, "unspecified" | "denied") || (status == "unavailable" && register_script().is_some())
+}
+
+/// register-package.ps1 next to choc.exe (the installer puts it there with choc.msix).
+fn register_script() -> Option<std::path::PathBuf> {
+  let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+  let script = dir.join("register-package.ps1");
+  (script.is_file() && dir.join("choc.msix").is_file()).then_some(script)
+}
+
+/// Runs register-package.ps1 (it may show the UAC prompt). On success the script quits this Choc
+/// and starts it again, so the new process gets the package identity. Returns its exit code.
+fn run_register_script(script: &std::path::Path) -> i32 {
+  use std::os::windows::process::CommandExt;
+  const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+  let ps = std::env::var_os("SystemRoot")
+    .map(|r| std::path::PathBuf::from(r).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
+    .unwrap_or_else(|| "powershell.exe".into());
+  std::process::Command::new(ps)
+    .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+    .arg(script)
+    .args(["-RestartPid", &std::process::id().to_string()])
+    .creation_flags(CREATE_NO_WINDOW)
+    .status()
+    .ok()
+    .and_then(|s| s.code())
+    .unwrap_or(-1)
 }
 
 /// Top-left that centers a window of `size` (physical px) in `work` (left, top, right, bottom).
@@ -350,6 +377,26 @@ impl View {
     });
     ctl.on_request_access(|| {
       std::thread::spawn(|| {
+        if notifications::get_notification_access() == "unavailable" {
+          let Some(script) = register_script() else { return };
+          on_ui(|v| {
+            let ctl = v.win.global::<Ctl>();
+            ctl.set_access_text("Registrando o Choc no Windows…".into());
+            ctl.set_access_can_request(false);
+          });
+          let code = run_register_script(&script);
+          // 0: the script is restarting Choc. Anything else: say so and offer the button again.
+          if code != 0 {
+            eprintln!("[settings] register-package.ps1 exited with {code}");
+            on_ui(move |v| {
+              let ctl = v.win.global::<Ctl>();
+              let why = if code == 3 { "a permissão de administrador foi negada" } else { "o registro falhou" };
+              ctl.set_access_text(format!("Não foi possível registrar: {why} (código {code}).").into());
+              ctl.set_access_can_request(true);
+            });
+          }
+          return;
+        }
         let status = notifications::request_notification_access(|f| slint::invoke_from_event_loop(f).is_ok());
         on_ui(move |v| v.set_access(&status));
       });
@@ -483,6 +530,7 @@ impl View {
     let ctl = self.win.global::<Ctl>();
     ctl.set_access_text(SharedString::from(access_text(status)));
     ctl.set_access_can_request(access_can_request(status));
+    ctl.set_access_button(if status == "unavailable" { "Registrar no Windows" } else { "Permitir acesso" }.into());
   }
 
   fn refresh_access(&self) {

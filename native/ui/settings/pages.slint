@@ -279,7 +279,7 @@ export component NotificationsPage inherits VerticalLayout {
             if Ctl.access-can-request: HorizontalLayout {
                 alignment: start;
                 Btn {
-                    label: "Permitir acesso";
+                    label: Ctl.access-button;
                     strong: true;
                     clicked => { Ctl.request-access(); }
                 }

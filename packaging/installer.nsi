@@ -19,9 +19,11 @@
 ;   files, the shortcut and the registry keys. Settings in %APPDATA%\dev.choc.bar are kept unless the user asks.
 ;
 ; Notifications need the sparse package in this folder (package identity, see AppxManifest.xml).
-; Registering it needs a trusted certificate (admin) and the Windows SDK, so the installer does not
-; do it: packaging\register.ps1 -ExeDir "$env:LOCALAPPDATA\Choc". The uninstaller removes the
-; registration if there is one.
+; With /DMSIX=<choc.msix> /DCER=<ChocDev.cer> (scripts\release.ps1 passes both) the installer
+; copies them with register-package.ps1 and registers the package. Its self-signed certificate must
+; be trusted machine-wide: an interactive install explains it and asks (one UAC prompt per
+; certificate); updates and silent installs never prompt, they only register when the certificate
+; is already trusted. The uninstaller removes the registration (the certificate stays trusted).
 
 Unicode true
 ManifestDPIAware true
@@ -281,6 +283,33 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
+!ifdef MSIX
+!define REGPKG `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\register-package.ps1"`
+
+; Registers the sparse package (notifications). Never fails the install: without it Choc works,
+; only the notification center says the package is not registered.
+Function RegisterPackage
+  DetailPrint "Registrando o pacote de notificações"
+  ${If} $Passive == 1
+  ${OrIf} ${Silent}
+    nsExec::Exec `${REGPKG} -NoPrompt`
+    Pop $0
+    Return
+  ${EndIf}
+  nsExec::Exec `${REGPKG} -CheckOnly`
+  Pop $0
+  ${If} $0 == 2
+    MessageBox MB_YESNO|MB_ICONINFORMATION "Para mostrar as notificações do Windows na central do Choc, o Windows precisa confiar no certificado do Choc.$\r$\n$\r$\nIsso pede permissão de administrador uma vez. Dá para fazer depois pelas configurações do Choc.$\r$\n$\r$\nConfiar agora?" IDYES +2
+    Return
+  ${EndIf}
+  nsExec::Exec `${REGPKG}`
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Pacote de notificações não registrado (código $0)"
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section "Install"
   Call CloseChoc
   SetOutPath "$INSTDIR"
@@ -291,6 +320,13 @@ Section "Install"
   RMDir /r "$INSTDIR\resources"
   RMDir /r "${WEBVIEW_DATA}\EBWebView"
   RMDir "${WEBVIEW_DATA}"
+
+!ifdef MSIX
+  File "/oname=choc.msix" "${MSIX}"
+  File "/oname=ChocDev.cer" "${CER}"
+  File "register-package.ps1"
+  Call RegisterPackage
+!endif
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -337,6 +373,9 @@ Section "Uninstall"
   Pop $0
 
   Delete "$INSTDIR\${MAINEXE}"
+  Delete "$INSTDIR\choc.msix"
+  Delete "$INSTDIR\ChocDev.cer"
+  Delete "$INSTDIR\register-package.ps1"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
