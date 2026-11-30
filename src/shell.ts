@@ -101,6 +101,14 @@ export interface Settings {
   barAutoHide: boolean
 }
 
+/** A newer Choc release (from the public releases repo). */
+export interface UpdateInfo {
+  version: string
+  currentVersion: string
+  notes: string | null
+  date: string | null
+}
+
 /** Windows display topology (what Win+P switches). */
 export type DisplayMode = 'internal' | 'clone' | 'extend' | 'external'
 
@@ -381,6 +389,12 @@ export const shell = {
   /** Hides any of the four menus above: 'project' | 'cast' | 'clipboard' | 'powermenu'. */
   hideMenu: (label: 'project' | 'cast' | 'clipboard' | 'powermenu') => invoke<void>('hide_menu', { label }),
 
+  // Self-update
+  /** null when Choc is up to date. */
+  checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  /** Downloads and installs the update found by checkUpdate; Choc closes and reopens. */
+  installUpdate: () => invoke<void>('install_update'),
+
   quit: () => invoke<void>('quit'),
 }
 
@@ -425,6 +439,11 @@ export const events = {
    *  CSS; it waits ~250 ms after sending false before making the window click-through. */
   onBarReveal: (cb: (revealed: boolean) => void): Promise<UnlistenFn> =>
     getCurrentWebviewWindow().listen<boolean>('bar-reveal', (e) => cb(e.payload)),
+  /** Sent once ~15 s after start when a newer version exists. */
+  onUpdateAvailable: (cb: (u: UpdateInfo) => void): Promise<UnlistenFn> =>
+    listen<UpdateInfo>('update-available', (e) => cb(e.payload)),
+  onUpdateProgress: (cb: (p: { downloaded: number; total: number | null }) => void): Promise<UnlistenFn> =>
+    listen<{ downloaded: number; total: number | null }>('update-progress', (e) => cb(e.payload)),
   onCastDevicesChanged: (cb: (d: CastDevice[]) => void): Promise<UnlistenFn> =>
     listen<CastDevice[]>('cast-devices-changed', (e) => cb(e.payload)),
   onClipboardChanged: (cb: (h: ClipboardHistory) => void): Promise<UnlistenFn> =>

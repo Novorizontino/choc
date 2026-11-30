@@ -1,6 +1,7 @@
 //! Choc: a Windows 11 taskbar replacement docked to a screen edge (one bar per monitor optionally).
 //! The command and event surface matches `src/shell.ts`.
 
+mod updater;
 mod appbar;
 mod audio;
 mod autohide;
@@ -123,6 +124,7 @@ pub fn run() {
     // press then reaches the system and opens Start. Choc doesn't use device events.
     .device_event_filter(tauri::DeviceEventFilter::Always)
     .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+    .plugin(tauri_plugin_updater::Builder::new().build())
     .on_page_load(|webview, payload| {
       // A bar page (re)loaded: tell it whether it is slid in (auto-hide).
       if payload.event() == tauri::webview::PageLoadEvent::Finished && appbar::is_bar_label(webview.label()) {
@@ -130,6 +132,8 @@ pub fn run() {
       }
     })
     .invoke_handler(tauri::generate_handler![
+      updater::check_update,
+      updater::install_update,
       windows_list::get_windows,
       windows_list::toggle_window,
       windows_list::focus_window,
@@ -209,6 +213,7 @@ pub fn run() {
     .setup(|app| {
       let _ = APP.set(app.handle().clone());
       settings::init();
+      updater::check_on_start(app.handle());
 
       let bar = app.get_webview_window("bar").ok_or("missing `bar` window")?;
       bar.on_window_event(|e| {

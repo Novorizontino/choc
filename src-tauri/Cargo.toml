@@ -24,6 +24,7 @@ tauri-plugin-single-instance = "2"
 png = "0.18"
 base64 = "0.22"
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
+tauri-plugin-updater = "2.14.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { shell, type NotificationAccess, type Settings } from '../shell'
+import { events, shell, type NotificationAccess, type Settings, type UpdateInfo } from '../shell'
+import { getVersion } from '@tauri-apps/api/app'
 import { isTauri, run } from '../util'
 import { Toggle } from '../ui/Toggle'
 import { Slider } from '../ui/Slider'
@@ -290,12 +291,72 @@ export function Notifications() {
   )
 }
 
+type UpdState =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'latest' }
+  | { kind: 'available'; info: UpdateInfo }
+  | { kind: 'installing'; pct: number | null }
+  | { kind: 'error'; msg: string }
+
 export function About() {
+  const [version, setVersion] = useState('0.1.0')
+  const [upd, setUpd] = useState<UpdState>({ kind: 'idle' })
+  useEffect(() => {
+    if (!isTauri) return
+    getVersion().then(setVersion).catch(console.error)
+    const offs = [
+      events.onUpdateAvailable((info) => setUpd((u) => (u.kind === 'installing' ? u : { kind: 'available', info }))),
+      events.onUpdateProgress(({ downloaded, total }) =>
+        setUpd({ kind: 'installing', pct: total ? Math.round((downloaded / total) * 100) : null }),
+      ),
+    ]
+    return () => offs.forEach((p) => p.then((f) => f()).catch(() => {}))
+  }, [])
+  const check = () => {
+    setUpd({ kind: 'checking' })
+    shell
+      .checkUpdate()
+      .then((info) => setUpd(info ? { kind: 'available', info } : { kind: 'latest' }))
+      .catch((e) => setUpd({ kind: 'error', msg: String(e) }))
+  }
+  const install = () => {
+    setUpd({ kind: 'installing', pct: 0 })
+    shell.installUpdate().catch((e) => setUpd({ kind: 'error', msg: String(e) }))
+  }
+  const status =
+    upd.kind === 'checking'
+      ? 'Procurando atualizações…'
+      : upd.kind === 'latest'
+        ? 'Você está na versão mais recente.'
+        : upd.kind === 'available'
+          ? `Versão ${upd.info.version} disponível.`
+          : upd.kind === 'installing'
+            ? `Baixando${upd.pct != null ? ` ${upd.pct}%` : '…'} O Choc vai fechar e abrir de novo.`
+            : upd.kind === 'error'
+              ? `Não foi possível atualizar: ${upd.msg}`
+              : 'O Choc procura atualizações ao iniciar.'
   return (
     <>
       <div className="row row--stack">
         <span className="row__label">Choc</span>
-        <span className="row__hint">Choc 0.1 · substituto da barra de tarefas do Windows 11</span>
+        <span className="row__hint">Choc {version} · substituto da barra de tarefas do Windows 11</span>
+      </div>
+      <div className="row row--stack">
+        <span className="row__label">Atualizações</span>
+        <span className="row__hint">{status}</span>
+        {upd.kind === 'available' && upd.info.notes && <span className="row__hint">{upd.info.notes}</span>}
+        <div>
+          {upd.kind === 'available' ? (
+            <button type="button" className="btn" onClick={install}>
+              Atualizar agora
+            </button>
+          ) : (
+            <button type="button" className="btn" onClick={check} disabled={upd.kind === 'checking' || upd.kind === 'installing'}>
+              Procurar atualizações
+            </button>
+          )}
+        </div>
       </div>
       <div>
         <button type="button" className="btn" onClick={() => run(shell.quit)}>
