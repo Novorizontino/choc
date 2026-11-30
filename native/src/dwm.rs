@@ -1,9 +1,9 @@
 //! DWM helpers: system backdrop (acrylic) on a transparent window, rounded corners, cloaking,
 //! and bringing a window to the foreground.
 
-use windows::Win32::Foundation::{HWND, TRUE};
+use windows::Win32::Foundation::{FALSE, HWND, TRUE};
 use windows::Win32::Graphics::Dwm::{
-  DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+  DWMSBT_MAINWINDOW, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
   DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows::Win32::UI::Controls::MARGINS;
@@ -16,12 +16,15 @@ fn set<T>(h: HWND, attr: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, valu
   }
 }
 
-/// Acrylic system backdrop behind the (transparent) client area, dark variant.
-pub fn acrylic(h: HWND, rounded: bool) {
-  set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &TRUE);
+/// System backdrop behind the (transparent) client area: `material` is the `material` setting
+/// (acrylic and blur: acrylic; mica: mica; none: nothing). Gel is a phase 7 material and uses
+/// acrylic until then.
+pub fn backdrop(h: HWND, rounded: bool, material: &str, dark: bool) {
+  set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &if dark { TRUE } else { FALSE });
   unsafe {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW};
+    // Re-applying (a material or theme change) must not stack a second subclass.
     if !SetWindowSubclass(h, Some(frame_subclass), FRAME_SUBCLASS_ID, 0).as_bool() {
       eprintln!("[dwm] SetWindowSubclass failed");
     }
@@ -32,7 +35,12 @@ pub fn acrylic(h: HWND, rounded: bool) {
       eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
     }
   }
-  set(h, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_TRANSIENTWINDOW);
+  let kind = match material {
+    "mica" => DWMSBT_MAINWINDOW,
+    "none" => DWMSBT_NONE,
+    _ => DWMSBT_TRANSIENTWINDOW,
+  };
+  set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);
   set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
 }
 

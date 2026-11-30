@@ -1,0 +1,60 @@
+import { Theme } from "../theme.slint";
+
+// The pill surface of a bar button (.gbtn): fades a highlighted fill + sheen + accent rim in on
+// hover, and scales down while pressed. Purely visual; callers put a TouchArea on top.
+export component GlassSurface inherits Rectangle {
+    in property <bool> hovered;
+    in property <bool> pressed;
+    in property <bool> active;
+    in property <bool> danger;
+    property <bool> lit: hovered || active;
+
+    border-radius: self.height / 2;
+    transform-scale-x: pressed ? 0.94 : 1;
+    transform-scale-y: pressed ? 0.94 : 1;
+    animate transform-scale-x, transform-scale-y { duration: pressed ? 60ms : Theme.dur-1; easing: ease-out; }
+
+    Rectangle {
+        border-radius: parent.border-radius;
+        background: root.danger ? #e5484d8c : root.pressed ? Theme.active : Theme.hover;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.35);
+        opacity: root.lit ? 1 : 0;
+        animate opacity, background { duration: Theme.dur-2; easing: ease-in-out; }
+        // Top sheen (the CSS linear-gradient 180deg white .18 -> .04).
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: @linear-gradient(180deg, #ffffff2e 0%, #ffffff0a 100%);
+        }
+        // Top edge highlight (inset 0 1px 0 var(--glass-edge)).
+        Rectangle {
+            y: 1px;
+            x: parent.border-radius * 0.6;
+            width: parent.width - parent.border-radius * 1.2;
+            height: 1px;
+            background: Theme.edge;
+        }
+    }
+    @children
+}
+
+// A bar button: a GlassSurface of `Theme.btn` height with a TouchArea on top. Put it in a layout
+// with `cross-axis-alignment: center`.
+export component GlassButton inherits GlassSurface {
+    callback clicked();
+    callback pointer-event(event: PointerEvent);
+    callback scrolled(event: PointerScrollEvent) -> EventResult;
+    out property <bool> has-hover: ta.has-hover;
+    out property <length> mouse-x: ta.mouse-x;
+
+    height: Theme.btn;
+    min-width: self.height;
+    hovered: ta.has-hover;
+    pressed: ta.pressed;
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        pointer-event(e) => { root.pointer-event(e); }
+        scroll-event(e) => { root.scrolled(e) }
+    }
+}

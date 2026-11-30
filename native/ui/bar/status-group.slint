@@ -1,0 +1,58 @@
+import { Theme } from "../theme.slint";
+import { GlassButton } from "../widgets/glass-button.slint";
+import { WifiBarsIcon, EthernetIcon, GlobeOffIcon, SpeakerIcon, BatteryIcon } from "../widgets/icons.slint";
+
+// Network / volume / battery in one button that opens the quick settings. The wheel over the
+// speaker changes the volume.
+export component StatusGroup inherits GlassButton {
+    // "wifi", "ethernet" or "none"
+    in property <string> net-kind: "none";
+    in property <int> net-bars;
+    in property <bool> net-warn;
+    in property <int> vol-waves: 3;
+    in property <bool> vol-silent;
+    in property <bool> battery-present;
+    in property <int> battery-percent;
+    in property <bool> battery-charging;
+    in property <bool> show-percent;
+    callback wheel(float);
+
+    width: row.preferred-width + Theme.bar-h * 0.5;
+
+    row := HorizontalLayout {
+        x: Theme.bar-h * 0.25;
+        width: parent.width - Theme.bar-h * 0.5;
+        spacing: 7px;
+        cross-axis-alignment: center;
+        if root.net-kind == "wifi": WifiBarsIcon { size: Theme.ico-sm; bars: root.net-bars; warn: root.net-warn; }
+        if root.net-kind == "ethernet" && !root.net-warn: EthernetIcon { size: Theme.ico-sm; }
+        if root.net-kind == "ethernet" && root.net-warn: WifiBarsIcon { size: Theme.ico-sm; bars: 0; warn: true; }
+        if root.net-kind == "none": GlobeOffIcon { size: Theme.ico-sm; }
+        spk := SpeakerIcon { size: Theme.ico-sm; waves: root.vol-waves; muted: root.vol-silent; }
+        if root.battery-present: HorizontalLayout {
+            spacing: 3px;
+            cross-axis-alignment: center;
+            BatteryIcon {
+                size: Theme.ico-sm;
+                percent: root.battery-percent;
+                charging: root.battery-charging;
+                ink: root.battery-percent < 20 && !root.battery-charging ? Theme.warn : Theme.text;
+            }
+            if root.show-percent: Text {
+                text: root.battery-percent + "%";
+                color: Theme.text;
+                font-size: Theme.bar-h * 0.3;
+                font-weight: 550;
+                vertical-alignment: center;
+            }
+        }
+    }
+    // Wheel over the speaker only (like the web bar).
+    scrolled(e) => {
+        if (root.mouse-x >= row.x + spk.x - 4px && root.mouse-x <= row.x + spk.x + spk.width + 4px) {
+            root.wheel(e.delta-y / 1px);
+            return accept;
+        }
+        reject
+    }
+}

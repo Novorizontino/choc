@@ -1,0 +1,80 @@
+import { Theme } from "../theme.slint";
+import { AppItem } from "../types.slint";
+import { AppButton } from "app-button.slint";
+
+// The pinned + running apps, centred or left aligned (setting `appAlignment`). Buttons sit on a
+// fixed grid (`slot` wide) so a drag can be turned into a target index by plain arithmetic
+// (`drag-target`, implemented in Rust and unit tested). The TouchArea of each slot never
+// moves; only the button view follows the pointer.
+export component AppStrip inherits Rectangle {
+    in property <[AppItem]> apps;
+    in property <int> pinned-count;
+    in property <bool> align-left;
+    callback app-clicked(int);
+    callback app-middle(int);
+    callback app-menu(int);
+    callback reorder(int, int);
+    callback drag-target(int, length, length, int) -> int;
+
+    out property <length> slot: Theme.app-w + 4px;
+    property <length> content-w: root.apps.length * root.slot - 4px;
+    property <length> origin-x: root.align-left ? 10px : max(0px, (root.width - root.content-w) / 2);
+    property <int> drag-index: -1;
+    property <int> drag-to: -1;
+    property <length> drag-dx: 0px;
+
+    clip: true;
+
+    for app[i] in root.apps: Rectangle {
+        // Visual offset while a drag is in progress.
+        property <length> shift: root.drag-index < 0 ? 0px
+            : root.drag-index == i ? root.drag-dx
+            : (root.drag-index < i && i <= root.drag-to) ? -root.slot
+            : (root.drag-to <= i && i < root.drag-index) ? root.slot : 0px;
+
+        AppButton {
+            x: root.origin-x + i * root.slot + parent.shift;
+            y: (root.height - self.height) / 2;
+            z: root.drag-index == i ? 10 : 0;
+            item: app;
+            hovered: ta.has-hover && (root.drag-index < 0 || root.drag-index == i);
+            pressed: ta.pressed && root.drag-index != i;
+            dragging: root.drag-index == i;
+            animate x { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
+        }
+        ta := TouchArea {
+            x: root.origin-x + i * root.slot;
+            y: (root.height - Theme.btn) / 2;
+            width: Theme.app-w;
+            height: Theme.btn;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up) {
+                    if (e.button == PointerEventButton.left) {
+                        if (root.drag-index == i) {
+                            if (root.drag-to != i) {
+                                root.reorder(i, root.drag-to);
+                            }
+                            root.drag-index = -1;
+                        } else {
+                            root.app-clicked(i);
+                        }
+                    } else if (e.button == PointerEventButton.middle) {
+                        root.app-middle(i);
+                    } else if (e.button == PointerEventButton.right) {
+                        root.app-menu(i);
+                    }
+                } else if (e.kind == PointerEventKind.cancel) {
+                    root.drag-index = -1;
+                }
+            }
+            moved => {
+                if (self.pressed && i < root.pinned-count && root.pinned-count > 1
+                    && (root.drag-index == i || abs(self.mouse-x - self.pressed-x) > 5px)) {
+                    root.drag-index = i;
+                    root.drag-dx = self.mouse-x - self.pressed-x;
+                    root.drag-to = root.drag-target(i, root.drag-dx, root.slot, root.pinned-count);
+                }
+            }
+        }
+    }
+}

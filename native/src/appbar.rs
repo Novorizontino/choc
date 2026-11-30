@@ -5,7 +5,7 @@
 //! All calls except `remove` run on the UI thread, which owns the bar window. No lock is held
 //! across SHAppBarMessage: the shell may send ABN_POSCHANGED re-entrantly while we wait for it.
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
@@ -20,11 +20,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
   WM_DPICHANGED, WM_MOUSEACTIVATE, WM_WINDOWPOSCHANGED, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-/// Bar thickness in logical pixels.
-pub const BAR_HEIGHT: f64 = 36.0;
+/// Bar thickness in logical pixels (the `barHeight` setting).
+static BAR_HEIGHT: AtomicU32 = AtomicU32::new(40);
+
+pub fn set_height(logical: f64) {
+  BAR_HEIGHT.store(logical.round().clamp(1.0, 400.0) as u32, Ordering::SeqCst);
+}
 
 const WM_APPBAR_CALLBACK: u32 = WM_APP + 0x101;
 const WM_REDOCK: u32 = WM_APP + 0x102;
+const WM_REREGISTER: u32 = WM_APP + 0x103;
 const SUBCLASS_ID: usize = 0xC40C;
 
 static BAR: AtomicIsize = AtomicIsize::new(0);
@@ -80,6 +85,35 @@ pub fn remove() {
   }
 }
 
+/// Asks the bar to re-dock (any thread).
+pub fn request_redock() {
+  post(WM_REDOCK);
+}
+
+/// Asks the bar to register again (any thread): explorer restarted and forgot the AppBar.
+pub fn request_reregister() {
+  post(WM_REREGISTER);
+}
+
+/// Puts the bar back on top of the topmost windows (any thread).
+pub fn request_zorder() {
+  let h = HWND(BAR.load(Ordering::SeqCst) as *mut _);
+  if !h.is_invalid() {
+    unsafe {
+      let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+  }
+}
+
+fn post(msg: u32) {
+  let h = HWND(BAR.load(Ordering::SeqCst) as *mut _);
+  if !h.is_invalid() {
+    unsafe {
+      let _ = PostMessageW(Some(h), msg, WPARAM(0), LPARAM(0));
+    }
+  }
+}
+
 /// Physical bar thickness and monitor rect of the primary monitor.
 fn primary() -> (windows::Win32::Foundation::RECT, i32) {
   unsafe {
@@ -90,7 +124,7 @@ fn primary() -> (windows::Win32::Foundation::RECT, i32) {
     if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_err() {
       dy = 96;
     }
-    (mi.rcMonitor, (BAR_HEIGHT * dy as f64 / 96.0).round() as i32)
+    (mi.rcMonitor, (BAR_HEIGHT.load(Ordering::SeqCst) as f64 * dy as f64 / 96.0).round() as i32)
   }
 }
 
@@ -168,6 +202,18 @@ unsafe extern "system" fn subclass_proc(
       }
       WM_REDOCK => {
         dock(h);
+        return LRESULT(0);
+      }
+      WM_REREGISTER => {
+        if REGISTERED.swap(false, Ordering::SeqCst) {
+          let mut data = abd(h);
+          SHAppBarMessage(ABM_REMOVE, &mut data);
+          data.uCallbackMessage = WM_APPBAR_CALLBACK;
+          if SHAppBarMessage(ABM_NEW, &mut data) != 0 {
+            REGISTERED.store(true, Ordering::SeqCst);
+          }
+          dock(h);
+        }
         return LRESULT(0);
       }
       _ => {}

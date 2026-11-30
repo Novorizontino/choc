@@ -1,0 +1,66 @@
+import { Theme } from "../theme.slint";
+import { Chip } from "../widgets/chip.slint";
+import { PinIcon, PlusIcon, CloseIcon } from "../widgets/icons.slint";
+
+// Inline "context menu" (ActionStrip.tsx): the bar is too thin for a drop-down, so the app strip
+// is replaced by a row of chips for the right-clicked group.
+export component ActionStrip inherits Rectangle {
+    in property <string> name;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> pinned;
+    in property <int> windows;
+    callback pin();
+    callback new-window();
+    callback close-windows();
+    callback cancel();
+
+    HorizontalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 6px;
+
+        // Who: icon + name.
+        HorizontalLayout {
+            spacing: 7px;
+            padding-left: 2px;
+            padding-right: 4px;
+            cross-axis-alignment: center;
+            if root.has-icon: Image {
+                width: 20px;
+                height: 20px;
+                source: root.icon;
+            }
+            Text {
+                text: root.name;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+                max-width: 220px;
+                vertical-alignment: center;
+            }
+        }
+        Chip {
+            label: root.pinned ? "Desafixar" : "Fixar";
+            clicked => { root.pin(); }
+            PinIcon { size: 15px; }
+        }
+        Chip {
+            label: "Nova janela";
+            clicked => { root.new-window(); }
+            PlusIcon { size: 15px; }
+        }
+        if root.windows > 0: Chip {
+            label: root.windows > 1 ? "Fechar todas" : "Fechar janela";
+            danger: true;
+            clicked => { root.close-windows(); }
+            CloseIcon { size: 15px; }
+        }
+        Chip {
+            icon-only: true;
+            clicked => { root.cancel(); }
+            CloseIcon { size: 15px; }
+        }
+    }
+}

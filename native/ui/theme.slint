@@ -1,13 +1,31 @@
-// Glass tokens for the spike (dark only). The DWM backdrop shows through the transparent
-// window; Slint only draws the tint and the content on top of it.
+// Design tokens. The colours are in-out: Rust writes them from the settings (accent, tint,
+// light/dark) at startup and on `settings-changed`, see src/theme.rs. All sizes derive from
+// `bar-h` so the same components can be laid out on a vertical bar later (phase 2b).
 export global Theme {
-    out property <color> tint: #14161ab0;
-    out property <color> popup-tint: #16181ccc;
-    out property <color> hover: #ffffff1f;
-    out property <color> pressed: #ffffff2e;
-    out property <color> text: #f2f2f2;
-    out property <color> text-dim: #f2f2f2a0;
-    out property <color> stroke: #ffffff14;
-    out property <duration> hover-time: 150ms;
+    in-out property <length> bar-h: 40px;
+    out property <length> btn: bar-h * 0.82;
+    out property <length> ico: bar-h * 0.6;
+    out property <length> ico-sm: bar-h * 0.4;
+    out property <length> app-w: bar-h * 0.95;
+    out property <length> pad: bar-h * 0.15;
+
+    in-out property <bool> light: false;
+    in-out property <color> accent: #8e8e93;
+    in-out property <color> accent-strong: #a3a3a8;
+    in-out property <color> tint: #20232ab0;
+    in-out property <color> panel-tint: #1a1c20d8;
+    in-out property <color> text: #f5f5f7;
+    in-out property <color> muted: #c2c4cc;
+    in-out property <color> line: #ffffff1a;
+    in-out property <color> hover: #ffffff30;
+    in-out property <color> active: #ffffff48;
+    in-out property <color> edge: #ffffff5c;
+    in-out property <color> warn: #f0b429;
+
+    out property <color> text-dim: muted;
+    out property <duration> dur-1: 120ms;
+    out property <duration> dur-2: 200ms;
+    out property <duration> dur-3: 320ms;
+    out property <duration> hover-time: 200ms;
     out property <duration> enter-time: 180ms;
 }

@@ -17,6 +17,9 @@ renderer-software = ["slint/renderer-software"]
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
+choc-core = { path = "../src-tauri/core" }
+png = "0.18"
+base64 = "0.22"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Dwm",
@@ -27,6 +30,7 @@ windows = { version = "0.62", features = [
   "Win32_System_Console",
   "Win32_System_RemoteDesktop",
   "Win32_System_SystemInformation",
+  "Win32_System_Registry",
   "Win32_System_Shutdown",
   "Win32_System_ProcessStatus",
   "Win32_UI_Controls",
