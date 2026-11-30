@@ -4,12 +4,12 @@ import { Slider } from "../widgets/slider.slint";
 import { Chip } from "../widgets/chip.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { SpeakerIcon, CloseIcon } from "../widgets/icons.slint";
-import { ChevronLeftIcon, ChevronRightIcon } from "../widgets/icons-quick.slint";
+import { CalUpIcon, ChevronDownIcon } from "../widgets/icons-quick.slint";
 import { Card, IconBtn } from "../quick/parts.slint";
-import { NRow } from "types.slint";
+import { NRow, CalCell } from "types.slint";
 import { BellIcon, PrevIcon, NextIcon, PlayIcon, PauseIcon } from "icons.slint";
 
-export { NRow }
+export { NRow, CalCell }
 
 // The group title of an app (.ngroup__head): icon and name.
 component NHead inherits HorizontalLayout {
@@ -205,10 +205,21 @@ export component CenterWindow inherits Window {
     in property <int> vol-waves: 3;
 
     in property <string> cal-title;
-    // Whole weeks, Sunday first, 0 for the empty cells.
-    in property <[int]> cal-cells;
-    // The day of the month that is today in the shown month (0: not this month).
-    in property <int> today;
+    // The days of the few weeks around the scroll position (Rust keeps them).
+    in property <[CalCell]> cal-cells;
+    // year * 12 + month - 1 of the month the header shows; the other days are dimmed.
+    in property <int> cal-month;
+    // Where the grid scrolls to, in weeks since 1969-12-28 (Sunday); the position follows it animated.
+    in-out property <float> cal-target;
+    // False while Rust jumps (the popup opens), so the jump is not animated.
+    in property <bool> cal-animated: true;
+    property <float> cal-pos: root.cal-target;
+    property <length> wheel-acc;
+    animate cal-pos {
+        duration: root.cal-animated ? 220ms : 0ms;
+        easing: ease-out;
+    }
+    changed cal-pos => { root.cal-moved(root.cal-pos); }
 
     callback dismiss(int);
     callback clear-all();
@@ -220,6 +231,8 @@ export component CenterWindow inherits Window {
     callback volume-changed(float);
     callback toggle-mute();
     callback shift-month(int);
+    callback cal-today();
+    callback cal-moved(float);
     callback escape();
 
     public function focus-panel() {
@@ -489,25 +502,34 @@ export component CenterWindow inherits Window {
                                 padding-right: 4px;
                                 padding-bottom: 4px;
                                 height: 32px;
-                                Text {
-                                    text: root.cal-title;
-                                    color: Theme.text;
-                                    font-size: 13px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
+                                Rectangle {
                                     horizontal-stretch: 1;
+                                    Text {
+                                        x: 0;
+                                        width: parent.width;
+                                        text: root.cal-title;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                    // The title brings the calendar back to the current month.
+                                    TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.cal-today(); }
+                                    }
                                 }
                                 IconBtn {
                                     width: 28px;
                                     height: 28px;
                                     clicked => { root.shift-month(-1); }
-                                    ChevronLeftIcon { size: 15px; }
+                                    CalUpIcon { size: 15px; }
                                 }
                                 IconBtn {
                                     width: 28px;
                                     height: 28px;
                                     clicked => { root.shift-month(1); }
-                                    ChevronRightIcon { size: 15px; }
+                                    ChevronDownIcon { size: 15px; }
                                 }
                             }
                             HorizontalLayout {
@@ -521,22 +543,36 @@ export component CenterWindow inherits Window {
                                 }
                             }
                             grid := Rectangle {
-                                height: Math.ceil(root.cal-cells.length / 7) * 32px;
-                                for d[i] in root.cal-cells: Rectangle {
+                                height: 6 * 32px;
+                                clip: true;
+                                for d in root.cal-cells: Rectangle {
                                     property <length> col-w: grid.width / 7;
-                                    x: Math.mod(i, 7) * self.col-w + (self.col-w - self.width) / 2;
-                                    y: Math.floor(i / 7) * 32px;
+                                    x: d.col * self.col-w + (self.col-w - self.width) / 2;
+                                    y: (d.week - root.cal-pos) * 32px + 1px;
                                     width: 30px;
                                     height: 30px;
                                     border-radius: 15px;
-                                    background: d > 0 && d == root.today ? Theme.accent : transparent;
+                                    background: d.today ? Theme.accent : transparent;
                                     Text {
-                                        text: d > 0 ? "\{d}" : "";
-                                        color: d > 0 && d == root.today ? Theme.on-accent : Theme.text;
+                                        text: "\{d.day}";
+                                        color: d.today ? Theme.on-accent : (d.month == root.cal-month ? Theme.text : Theme.muted);
+                                        opacity: d.today || d.month == root.cal-month ? 1 : 0.55;
                                         font-size: 13px;
-                                        font-weight: d > 0 && d == root.today ? 650 : 400;
+                                        font-weight: d.today ? 650 : 400;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
+                                    }
+                                }
+                                // The wheel scrolls by weeks; the position follows the target animated.
+                                TouchArea {
+                                    scroll-event(e) => {
+                                        root.wheel-acc += e.delta-y;
+                                        if (Math.abs(root.wheel-acc) >= 30px) {
+                                            let steps = root.wheel-acc > 0 ? Math.floor(root.wheel-acc / 30px) : Math.ceil(root.wheel-acc / 30px);
+                                            root.wheel-acc -= steps * 30px;
+                                            root.cal-target = Math.min(20000, Math.max(0, Math.round(root.cal-target) - steps));
+                                        }
+                                        accept
                                     }
                                 }
                             }

@@ -17,3 +17,14 @@ export struct NRow {
     // The card is sliding out after a dismiss; Rust removes it when the animation is over.
     leaving: bool,
 }
+
+// One day of the calendar grid. Rows are absolute weeks (week 0 starts Sunday 1969-12-28), so the grid
+// scrolls by a float week position and Rust only keeps the few rows around it.
+export struct CalCell {
+    week: int,
+    col: int,
+    day: int,
+    // year * 12 + month - 1, to dim the days that are not in the month of the header.
+    month: int,
+    today: bool,
+}

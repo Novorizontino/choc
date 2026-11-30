@@ -22,7 +22,7 @@ use crate::clock::{self, LocalTime};
 use crate::icon_cache::{decode_data_url, resize_square};
 use crate::popups::{self, OpenCtx, PopupKind};
 use crate::quick_view::{Throttle, percent, slider_level};
-use crate::{CenterWindow, NRow, status};
+use crate::{CalCell, CenterWindow, NRow, status};
 
 /// A change coming from the core within this long after the user moved the slider is an echo of
 /// that change: it would make the thumb jump back, so it is ignored.
@@ -72,26 +72,63 @@ pub fn weekday(y: i32, m: u32, d: u32) -> u32 {
   (days_from_civil(y as i64, m as i64, d as i64) + 4).rem_euclid(7) as u32
 }
 
-pub fn days_in_month(y: i32, m: u32) -> u32 {
-  match m {
-    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-    4 | 6 | 9 | 11 => 30,
-    _ if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 => 29,
-    _ => 28,
-  }
+/// One day of the calendar grid, as the window draws it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cell {
+  pub week: i64,
+  pub col: i32,
+  pub day: i32,
+  /// `year * 12 + month - 1`.
+  pub month: i32,
+  pub today: bool,
 }
 
-/// The month grid, Sunday first: whole weeks, 0 for the empty cells.
-pub fn calendar_cells(y: i32, m: u32) -> Vec<i32> {
-  let lead = weekday(y, m, 1) as usize;
-  let days = days_in_month(y, m) as usize;
-  let total = (lead + days).div_ceil(7) * 7;
-  (0..total)
-    .map(|i| {
-      let day = i as i64 - lead as i64 + 1;
-      if day >= 1 && day <= days as i64 { day as i32 } else { 0 }
-    })
-    .collect()
+/// Rows that stay below the top one, so the 6 visible weeks and the one being scrolled in are covered.
+const ROWS_KEPT: i64 = 8;
+/// The calendar shows this many week rows.
+const ROWS_SHOWN: i64 = 6;
+
+/// The calendar week of a day (days since 1970-01-01). Week 0 starts on Sunday 1969-12-28.
+pub fn week_of_day(days: i64) -> i64 {
+  (days + 4).div_euclid(7)
+}
+
+/// The Sunday that opens `week`, as days since 1970-01-01.
+pub fn week_first_day(week: i64) -> i64 {
+  week * 7 - 4
+}
+
+/// The days of `count` weeks from `first`, marking `today`.
+pub fn week_rows(first: i64, count: i64, today: (i32, u32, u32)) -> Vec<Cell> {
+  let mut out = Vec::with_capacity((count.max(0) * 7) as usize);
+  for week in first..first + count {
+    for col in 0..7 {
+      let (y, m, d) = civil_from_days(week_first_day(week) + col);
+      let (y, m, d) = (y as i32, m as u32, d as u32);
+      out.push(Cell { week, col: col as i32, day: d as i32, month: y * 12 + m as i32 - 1, today: (y, m, d) == today });
+    }
+  }
+  out
+}
+
+/// The month that fills most of the 6 weeks starting at `top_week` (a tie goes to the later month).
+pub fn dominant_month(top_week: i64) -> (i32, u32) {
+  let mut counts: Vec<(i32, u32, u32)> = Vec::with_capacity(3);
+  for i in 0..ROWS_SHOWN * 7 {
+    let (y, m, _) = civil_from_days(week_first_day(top_week) + i);
+    let (y, m) = (y as i32, m as u32);
+    match counts.iter_mut().find(|c| c.0 == y && c.1 == m) {
+      Some(c) => c.2 += 1,
+      None => counts.push((y, m, 1)),
+    }
+  }
+  let best = counts.iter().fold(counts[0], |b, c| if c.2 >= b.2 { *c } else { b });
+  (best.0, best.1)
+}
+
+/// The scroll target that puts the week of the 1st of `(y, m)` on the top row.
+pub fn month_target(y: i32, m: u32) -> i64 {
+  week_of_day(days_from_civil(y as i64, m as i64, 1))
 }
 
 /// The month `n` months away from `(y, m)`.
@@ -177,7 +214,7 @@ pub fn relative_time(t: i64, now: i64, offset: i64) -> String {
   }
 }
 
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub fn civil_from_days(days: i64) -> (i64, i64, i64) {
   let z = days + 719_468;
   let era = z.div_euclid(146_097);
   let doe = z - era * 146_097;
@@ -275,14 +312,16 @@ struct State {
   art_gen: u32,
   vol: VolumeInfo,
   vol_local: Option<Instant>,
-  /// The month the calendar shows.
+  /// The first week row the window holds.
+  top: i64,
+  /// The month the header shows.
   cal: (i32, u32),
 }
 
 struct View {
   win: slint::Weak<CenterWindow>,
   rows: Rc<VecModel<NRow>>,
-  cells: Rc<VecModel<i32>>,
+  cells: Rc<VecModel<CalCell>>,
   st: RefCell<State>,
   vol_throttle: Throttle,
   tick: Timer,
@@ -411,14 +450,39 @@ impl View {
     win.set_vol_waves(status::volume_waves(percent(st.vol.level) as u32));
   }
 
+  /// Rebuilds the rows around the scroll position and the header.
   fn push_calendar(&self) {
     let Some(win) = self.win.upgrade() else { return };
-    let (y, m) = self.st.borrow().cal;
-    let today = clock::now();
-    self.cells.set_vec(calendar_cells(y, m));
+    let (top, y, m) = {
+      let st = self.st.borrow();
+      (st.top, st.cal.0, st.cal.1)
+    };
+    let t = clock::now();
+    let today = (t.year as i32, t.month as u32, t.day as u32);
+    let cells: Vec<CalCell> = week_rows(top, ROWS_KEPT, today)
+      .into_iter()
+      .map(|c| CalCell { week: c.week as i32, col: c.col, day: c.day, month: c.month, today: c.today })
+      .collect();
+    self.cells.set_vec(cells);
     win.set_cal_title(month_title(y, m).into());
-    let is_this_month = today.year as i32 == y && today.month as u32 == m;
-    win.set_today(if is_this_month { today.day as i32 } else { 0 });
+    win.set_cal_month(y * 12 + m as i32 - 1);
+  }
+
+  /// The scroll position moved (animation frames too): keep the rows and the header up to date.
+  fn calendar_moved(&self, pos: f32) {
+    let top = pos.floor() as i64;
+    let month = dominant_month(pos.round() as i64);
+    let (rows, header) = {
+      let mut st = self.st.borrow_mut();
+      let r = st.top != top;
+      let h = st.cal != month;
+      st.top = top;
+      st.cal = month;
+      (r, h)
+    };
+    if rows || header {
+      self.push_calendar();
+    }
   }
 
   /// Sends the icons of the apps we have not decoded yet to a worker.
@@ -616,12 +680,18 @@ impl View {
     });
   }
 
+  /// The arrows: a month away from the month at the scroll target, animated.
   fn shift_calendar(&self, n: i32) {
-    {
-      let mut st = self.st.borrow_mut();
-      st.cal = shift_month(st.cal.0, st.cal.1, n);
-    }
-    self.push_calendar();
+    let Some(win) = self.win.upgrade() else { return };
+    let (y, m) = dominant_month(win.get_cal_target().round() as i64);
+    let (y, m) = shift_month(y, m, n);
+    win.set_cal_target(month_target(y, m) as f32);
+  }
+
+  fn calendar_today(&self) {
+    let Some(win) = self.win.upgrade() else { return };
+    let t = clock::now();
+    win.set_cal_target(month_target(t.year as i32, t.month as u32) as f32);
   }
 }
 
@@ -652,7 +722,7 @@ fn refresh() {
 
 pub fn install(win: &CenterWindow) {
   let rows = Rc::new(VecModel::<NRow>::default());
-  let cells = Rc::new(VecModel::<i32>::default());
+  let cells = Rc::new(VecModel::<CalCell>::default());
   win.set_rows(ModelRc::from(rows.clone()));
   win.set_cal_cells(ModelRc::from(cells.clone()));
   let now = clock::now();
@@ -673,6 +743,7 @@ pub fn install(win: &CenterWindow) {
       art_gen: 0,
       vol: VolumeInfo::default(),
       vol_local: None,
+      top: month_target(now.year as i32, now.month as u32),
       cal: (now.year as i32, now.month as u32),
     }),
     vol_throttle: Throttle::new(WRITE_GAP, write_volume),
@@ -711,6 +782,12 @@ pub fn install(win: &CenterWindow) {
   win.on_shift_month(|n| {
     with_view(|v| v.shift_calendar(n));
   });
+  win.on_cal_moved(|pos| {
+    with_view(|v| v.calendar_moved(pos));
+  });
+  win.on_cal_today(|| {
+    with_view(|v| v.calendar_today());
+  });
   win.on_escape(|| popups::hide(PopupKind::Center, false));
 }
 
@@ -724,7 +801,17 @@ pub fn on_event(ev: &Event) {
 pub fn prepare(_ctx: &OpenCtx) {
   with_view(|v| {
     let now = clock::now();
-    v.st.borrow_mut().cal = (now.year as i32, now.month as u32);
+    let target = month_target(now.year as i32, now.month as u32);
+    {
+      let mut st = v.st.borrow_mut();
+      st.cal = (now.year as i32, now.month as u32);
+      st.top = target;
+    }
+    if let Some(win) = v.win.upgrade() {
+      // Back on the current month at once; the animation comes back once the popup is up.
+      win.set_cal_animated(false);
+      win.set_cal_target(target as f32);
+    }
     v.push_header();
     v.push_notifs(true);
     v.push_media();
@@ -738,6 +825,13 @@ pub fn after_show() {
     if let Some(win) = v.win.upgrade() {
       win.invoke_focus_panel();
     }
+    Timer::single_shot(Duration::from_millis(120), || {
+      with_view(|v| {
+        if let Some(win) = v.win.upgrade() {
+          win.set_cal_animated(true);
+        }
+      });
+    });
     let weak = Rc::downgrade(v);
     v.tick.start(TimerMode::Repeated, TICK, move || {
       if let Some(v) = weak.upgrade() {
@@ -778,29 +872,80 @@ mod tests {
     assert_eq!(weekday(1970, 1, 1), 4);
     assert_eq!(weekday(2026, 11, 30), 1);
     assert_eq!(weekday(2024, 2, 29), 4);
-    assert_eq!(days_in_month(2024, 2), 29);
-    assert_eq!(days_in_month(2100, 2), 28);
-    assert_eq!(days_in_month(2000, 2), 29);
-    assert_eq!(days_in_month(2026, 11), 30);
-    assert_eq!(days_in_month(2026, 12), 31);
   }
 
   #[test]
-  fn calendar_grid_is_whole_sunday_first_weeks() {
-    // November 2026 starts on a Sunday: 30 days, 5 weeks.
-    let c = calendar_cells(2026, 11);
-    assert_eq!(c.len(), 35);
-    assert_eq!(c[0], 1);
-    assert_eq!(c[29], 30);
-    assert_eq!(c[30..], [0, 0, 0, 0, 0]);
-    // February 2026 starts on a Sunday and has 28 days: exactly 4 weeks.
-    assert_eq!(calendar_cells(2026, 2).len(), 28);
-    // August 2026 starts on a Saturday: 6 leading... 6 empty cells, 6 weeks.
-    let a = calendar_cells(2026, 8);
-    assert_eq!(a.len(), 42);
-    assert_eq!(a[..6], [0; 6]);
-    assert_eq!(a[6], 1);
-    assert_eq!(a.iter().filter(|d| **d > 0).count(), 31);
+  fn civil_dates_round_trip() {
+    for d in [-800_000i64, -4, 0, 59, 11_016, 20_817, 100_000] {
+      let (y, m, dd) = civil_from_days(d);
+      assert_eq!(days_from_civil(y, m, dd), d);
+    }
+    assert_eq!(civil_from_days(0), (1970, 1, 1));
+    assert_eq!(civil_from_days(days_from_civil(2024, 2, 29)), (2024, 2, 29));
+  }
+
+  #[test]
+  fn weeks_start_on_sunday() {
+    assert_eq!(week_first_day(0), -4);
+    assert_eq!(weekday_of_week_start(0), 0);
+    assert_eq!(week_of_day(-4), 0);
+    assert_eq!(week_of_day(2), 0);
+    assert_eq!(week_of_day(3), 1);
+    assert_eq!(week_of_day(-5), -1);
+    // 2026-11-01 is a Sunday: it opens its own week.
+    let nov1 = days_from_civil(2026, 11, 1);
+    assert_eq!(week_first_day(week_of_day(nov1)), nov1);
+  }
+
+  fn weekday_of_week_start(w: i64) -> u32 {
+    (week_first_day(w) + 4).rem_euclid(7) as u32
+  }
+
+  #[test]
+  fn rows_are_whole_weeks_with_neighbour_days() {
+    // August 2026 starts on a Saturday: its first week starts on Sunday July 26.
+    let w = month_target(2026, 8);
+    let rows = week_rows(w, 2, (2026, 8, 3));
+    assert_eq!(rows.len(), 14);
+    assert_eq!(rows[0].day, 26);
+    assert_eq!(rows[0].month, 2026 * 12 + 6);
+    assert_eq!(rows[6].day, 1);
+    assert_eq!(rows[6].month, 2026 * 12 + 7);
+    assert_eq!(rows[7].col, 0);
+    assert_eq!(rows[7].week, w + 1);
+    assert_eq!(rows[7].day, 2);
+    // Only Monday August 3 is today.
+    assert_eq!(rows.iter().filter(|c| c.today).count(), 1);
+    assert!(rows[8].today && rows[8].day == 3);
+    assert!(week_rows(w, 0, (2026, 8, 3)).is_empty());
+  }
+
+  #[test]
+  fn the_month_with_most_days_in_view_owns_the_header() {
+    // Scrolled to a month's first week, that month owns the view.
+    for (y, m) in [(2026, 11), (2026, 8), (2026, 2), (2026, 1), (2024, 2)] {
+      assert_eq!(dominant_month(month_target(y, m)), (y, m));
+    }
+    // Two weeks later November has 28 of 42 days left: December 2026 takes over from the 5th week on.
+    let nov = month_target(2026, 11);
+    assert_eq!(dominant_month(nov + 1), (2026, 11));
+    assert_eq!(dominant_month(nov + 3), (2026, 12));
+    // Across a year boundary.
+    assert_eq!(dominant_month(month_target(2026, 12) + 3), (2027, 1));
+    // Weeks before the epoch work too.
+    assert_eq!(dominant_month(month_target(1969, 6)), (1969, 6));
+  }
+
+  #[test]
+  fn arrows_target_the_first_week_of_the_next_month() {
+    let (y, m) = dominant_month(month_target(2026, 11) + 1);
+    let (y, m) = shift_month(y, m, 1);
+    assert_eq!(month_target(y, m), month_target(2026, 12));
+    assert!(month_target(2026, 12) > month_target(2026, 11));
+    // The 1st is in the target week, and the week before ends in the previous month.
+    let t = month_target(2026, 9);
+    let first = week_first_day(t);
+    assert!(first <= days_from_civil(2026, 9, 1) && days_from_civil(2026, 9, 1) < first + 7);
   }
 
   #[test]
