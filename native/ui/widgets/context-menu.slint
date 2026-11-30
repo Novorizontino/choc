@@ -29,7 +29,7 @@ component CtxRow inherits Rectangle {
 
     TouchArea {
         mouse-cursor: pointer;
-        moved => { root.hovered(); }
+        changed has-hover => { if (self.has-hover) { root.hovered(); } }
         clicked => { root.clicked(); }
     }
     HorizontalLayout {

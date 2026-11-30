@@ -26,14 +26,6 @@ export component GlassSurface inherits Rectangle {
             border-radius: parent.border-radius;
             background: @linear-gradient(180deg, #ffffff2e 0%, #ffffff0a 100%);
         }
-        // Top edge highlight (inset 0 1px 0 var(--glass-edge)).
-        Rectangle {
-            y: 1px;
-            x: parent.border-radius * 0.6;
-            width: parent.width - parent.border-radius * 1.2;
-            height: 1px;
-            background: Theme.edge;
-        }
     }
     @children
 }
@@ -54,6 +46,7 @@ export component GlassButton inherits GlassSurface {
     pressed: ta.pressed;
 
     ta := TouchArea {
+        mouse-cursor: pointer;
         clicked => { root.clicked(); }
         pointer-event(e) => { root.pointer-event(e); }
         scroll-event(e) => { root.scrolled(e) }

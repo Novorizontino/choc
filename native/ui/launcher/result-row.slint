@@ -67,7 +67,8 @@ export component ResultRow inherits Rectangle {
         }
     }
     TouchArea {
-        moved => { root.hovered(); }
+        mouse-cursor: pointer;
+        changed has-hover => { if (self.has-hover) { root.hovered(); } }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
                 root.activated(e.modifiers.control);

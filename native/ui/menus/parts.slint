@@ -85,7 +85,7 @@ export component MenuRow inherits Rectangle {
 
     TouchArea {
         mouse-cursor: root.disabled ? default : pointer;
-        moved => { root.hovered(); }
+        changed has-hover => { if (self.has-hover) { root.hovered(); } }
         clicked => { root.clicked(); }
     }
     @children
