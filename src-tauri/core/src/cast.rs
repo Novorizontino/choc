@@ -8,7 +8,7 @@
 //! Bluetooth & devices for audio.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -52,6 +52,30 @@ static DEVICES: LazyLock<Mutex<HashMap<String, Dev>>> = LazyLock::new(|| Mutex::
 static SESSION: AtomicU64 = AtomicU64::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static DIRTY: AtomicBool = AtomicBool::new(false);
+/// Watchers of the current session that have not finished their first enumeration.
+static PENDING: AtomicU32 = AtomicU32::new(0);
+/// Every watcher of the current session failed to start.
+static FAILED: AtomicBool = AtomicBool::new(false);
+/// Asks the running session to drop its watchers and start over (`rescan`).
+static RESCAN: AtomicBool = AtomicBool::new(false);
+
+/// Where the discovery is, for the UI's spinner and empty state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Progress {
+  /// The first enumeration of some watcher is still running (devices may still come in later).
+  pub enumerating: bool,
+  /// No watcher could be started.
+  pub failed: bool,
+}
+
+pub fn progress() -> Progress {
+  Progress { enumerating: PENDING.load(Ordering::SeqCst) > 0, failed: FAILED.load(Ordering::SeqCst) }
+}
+
+/// Counts one finished enumeration down, never below zero.
+fn enumeration_done() {
+  let _ = PENDING.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+}
 
 fn lookup_bool(props: &IMapView<HSTRING, IInspectable>, key: &str) -> Option<bool> {
   props.Lookup(&HSTRING::from(key)).ok()?.cast::<IReference<bool>>().ok()?.Value().ok()
@@ -142,6 +166,9 @@ fn watch(aqs: &str, kind: &'static str, session: u64) -> windows_core::Result<De
     Ok(())
   }))?;
   watcher.EnumerationCompleted(&TypedEventHandler::<DeviceWatcher, IInspectable>::new(move |_, _| {
+    if SESSION.load(Ordering::SeqCst) == session {
+      enumeration_done();
+    }
     changed(session);
     Ok(())
   }))?;
@@ -153,9 +180,9 @@ fn cast_window_visible() -> bool {
   crate::host::menu_shown(crate::host::Menu::Cast)
 }
 
-/// Runs one discovery session: watchers live until the cast window has been hidden for ~1 s.
-fn run_session(session: u64) {
-  crate::winrt::mta_init();
+/// Starts both watchers for `session`; devices not seen again by them drop out.
+fn start_watchers(session: u64) -> Vec<DeviceWatcher> {
+  DEVICES.lock().unwrap().clear();
   let watchers: Vec<DeviceWatcher> = [(DISPLAY_AQS, "display"), (BLUETOOTH_AQS, "audio")]
     .into_iter()
     .filter_map(|(aqs, kind)| match watch(aqs, kind, session) {
@@ -166,10 +193,35 @@ fn run_session(session: u64) {
       }
     })
     .collect();
+  PENDING.store(watchers.len() as u32, Ordering::SeqCst);
+  FAILED.store(watchers.is_empty(), Ordering::SeqCst);
+  DIRTY.store(true, Ordering::SeqCst);
+  watchers
+}
+
+fn stop_watchers(watchers: Vec<DeviceWatcher>) {
+  for w in watchers {
+    if matches!(w.Status(), Ok(DeviceWatcherStatus::Started | DeviceWatcherStatus::EnumerationCompleted)) {
+      let _ = w.Stop();
+    }
+  }
+}
+
+/// Runs one discovery session: watchers live until the cast window has been hidden for ~1 s.
+fn run_session(session: u64) {
+  crate::winrt::mta_init();
+  let mut session = session;
+  let mut watchers = start_watchers(session);
   let mut hidden_ticks = 0;
   let mut tick = 0u32;
   loop {
     std::thread::sleep(Duration::from_millis(150));
+    if RESCAN.swap(false, Ordering::SeqCst) {
+      // Events of the old watchers carry the old number and are ignored from here on.
+      session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+      stop_watchers(std::mem::take(&mut watchers));
+      watchers = start_watchers(session);
+    }
     if DIRTY.swap(false, Ordering::SeqCst) {
       crate::events::emit(crate::Event::CastDevicesChanged(snapshot()));
     }
@@ -182,11 +234,8 @@ fn run_session(session: u64) {
     }
   }
   SESSION.fetch_add(1, Ordering::SeqCst);
-  for w in watchers {
-    if matches!(w.Status(), Ok(DeviceWatcherStatus::Started | DeviceWatcherStatus::EnumerationCompleted)) {
-      let _ = w.Stop();
-    }
-  }
+  stop_watchers(watchers);
+  PENDING.store(0, Ordering::SeqCst);
   RUNNING.store(false, Ordering::SeqCst);
   // Reopened while this session was winding down.
   if cast_window_visible() {
@@ -200,10 +249,25 @@ pub fn start_discovery() {
     return;
   }
   let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
-  // Devices not seen again by the new watchers drop out.
+  // Until the watchers are up the UI counts as enumerating.
+  PENDING.store(1, Ordering::SeqCst);
+  FAILED.store(false, Ordering::SeqCst);
   DEVICES.lock().unwrap().clear();
   if std::thread::Builder::new().name("choc-cast".into()).spawn(move || run_session(session)).is_err() {
     RUNNING.store(false, Ordering::SeqCst);
+    PENDING.store(0, Ordering::SeqCst);
+    FAILED.store(true, Ordering::SeqCst);
+  }
+}
+
+/// Searches again from scratch (starts discovery if it is not running).
+pub fn rescan() {
+  if RUNNING.load(Ordering::SeqCst) {
+    PENDING.store(1, Ordering::SeqCst);
+    FAILED.store(false, Ordering::SeqCst);
+    RESCAN.store(true, Ordering::SeqCst);
+  } else {
+    start_discovery();
   }
 }
 
@@ -229,6 +293,58 @@ pub fn open_system_flow(id: &str) -> Result<(), String> {
         crate::keyhook::win_combo(Some(windows::Win32::UI::Input::KeyboardAndMouse::VK_K));
       });
       Ok(())
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn enumeration_count_never_goes_negative() {
+    PENDING.store(1, Ordering::SeqCst);
+    enumeration_done();
+    enumeration_done();
+    assert!(!progress().enumerating);
+    PENDING.store(2, Ordering::SeqCst);
+    enumeration_done();
+    assert!(progress().enumerating);
+    PENDING.store(0, Ordering::SeqCst);
+  }
+
+  /// Diagnostic: runs both watchers for 12 s and prints what shows up and when.
+  /// `cargo test --lib cast::tests::discover -- --ignored --nocapture`
+  #[test]
+  #[ignore]
+  fn discover() {
+    crate::winrt::mta_init();
+    let session = SESSION.fetch_add(1, Ordering::SeqCst) + 1;
+    let t0 = std::time::Instant::now();
+    let watchers: Vec<_> = [(DISPLAY_AQS, "display"), (BLUETOOTH_AQS, "audio")]
+      .into_iter()
+      .map(|(aqs, kind)| {
+        let w = watch(aqs, kind, session);
+        println!("{kind}: watch() -> {:?} after {:?}", w.as_ref().map(|_| ()), t0.elapsed());
+        w
+      })
+      .collect();
+    let mut last = 0;
+    for _ in 0..80 {
+      std::thread::sleep(Duration::from_millis(150));
+      let s = snapshot();
+      let raw = DEVICES.lock().unwrap().len();
+      if s.len() + raw != last {
+        last = s.len() + raw;
+        for (id, d) in DEVICES.lock().unwrap().iter() {
+          println!("  raw {id} name={:?} kind={} major={:?} conn={}", d.name, d.kind, d.major, d.connected);
+        }
+        println!("{:?}: raw={raw} shown={:?}", t0.elapsed(), s.iter().map(|d| (&d.name, d.kind)).collect::<Vec<_>>());
+      }
+    }
+    for w in watchers.into_iter().flatten() {
+      println!("status {:?}", w.Status());
+      let _ = w.Stop();
     }
   }
 }
