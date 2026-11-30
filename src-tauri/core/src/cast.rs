@@ -150,7 +150,7 @@ fn watch(aqs: &str, kind: &'static str, session: u64) -> windows_core::Result<De
 }
 
 fn cast_window_visible() -> bool {
-  crate::popups::is_shown(crate::popups::CAST)
+  crate::host::menu_shown(crate::host::Menu::Cast)
 }
 
 /// Runs one discovery session: watchers live until the cast window has been hidden for ~1 s.
@@ -171,7 +171,7 @@ fn run_session(session: u64) {
   loop {
     std::thread::sleep(Duration::from_millis(150));
     if DIRTY.swap(false, Ordering::SeqCst) {
-      crate::emit("cast-devices-changed", snapshot());
+      crate::events::emit(crate::Event::CastDevicesChanged(snapshot()));
     }
     tick += 1;
     if tick.is_multiple_of(3) {
@@ -207,16 +207,15 @@ pub fn start_discovery() {
   }
 }
 
-#[tauri::command]
 pub fn get_cast_devices() -> Vec<CastDevice> {
   start_discovery();
   snapshot()
 }
 
 /// Hands the device to the Windows flow that can actually connect it.
-fn open_system_flow(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
+/// The caller hides the cast popup first.
+pub fn open_system_flow(id: &str) -> Result<(), String> {
   let kind = DEVICES.lock().unwrap().get(id).map(|d| d.kind);
-  let _ = crate::popups::hide(app, crate::popups::CAST);
   match kind {
     Some("audio") => {
       std::thread::spawn(|| crate::powermenu::shell_execute("ms-settings:bluetooth", None, false));
@@ -227,19 +226,9 @@ fn open_system_flow(app: &tauri::AppHandle, id: &str) -> Result<(), String> {
       // even with replaceCastMenu on. Give the foreground back to the previous app first.
       std::thread::spawn(|| {
         std::thread::sleep(Duration::from_millis(120));
-        crate::shortcuts::win_combo(Some(windows::Win32::UI::Input::KeyboardAndMouse::VK_K));
+        crate::keyhook::win_combo(Some(windows::Win32::UI::Input::KeyboardAndMouse::VK_K));
       });
       Ok(())
     }
   }
-}
-
-#[tauri::command]
-pub async fn connect_cast_device(app: tauri::AppHandle, id: String) -> Result<(), String> {
-  open_system_flow(&app, &id)
-}
-
-#[tauri::command]
-pub async fn disconnect_cast_device(app: tauri::AppHandle, id: String) -> Result<(), String> {
-  open_system_flow(&app, &id)
 }

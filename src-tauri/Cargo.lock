@@ -464,6 +464,7 @@ name = "choc"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "choc-core",
  "jpeg-encoder",
  "log",
  "png",
@@ -474,6 +475,22 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "webview2-com",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+]
+
+[[package]]
+name = "choc-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jpeg-encoder",
+ "log",
+ "png",
+ "serde",
+ "serde_json",
  "windows",
  "windows-collections",
  "windows-core",

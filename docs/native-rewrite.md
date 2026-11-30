@@ -73,7 +73,13 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    - Measure Task Manager memory and fps.
    - Check whether the hook survives with `DeviceEvents::Never`.
    - Pick the renderer by memory: femtovg, skia or software.
-1. **Workspace split.** Create `choc-core`, move the system modules, add the `Event` channel.
+1. **Workspace split. Done** (`src-tauri/core`). Create `choc-core`, move the system modules, add the `Event` channel.
+   - `choc_core::events::subscribe()` returns the `Event` receiver; `Event::name()`/`payload()`
+     give the web event name and JSON, `target()` the window for targeted ones (clipboard).
+   - `choc_core::host::install(Host {..})` takes the UI callbacks the core needs (menu shown,
+     settings hwnd, appbar redock/sync/zorder/reregister); `keyhook::set_handler` takes the
+     hotkey actions. `settings-changed` is still emitted by the app after applying the material.
+   - The Tauri `#[tauri::command]` wrappers live in `src-tauri/src/commands.rs`.
    The Tauri app still builds and works unchanged.
 2. **Bar.**
    - Every element of src/bar: AppStrip with drag reorder, ActionStrip, TrayButton,

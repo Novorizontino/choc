@@ -8,7 +8,7 @@ use serde::Serialize;
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
 use windows::Foundation::TypedEventHandler;
 
-use crate::winrt::{mta_async, mta_init};
+use crate::winrt::{mta, mta_init};
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -37,7 +37,7 @@ fn publish_bluetooth(b: BluetoothStatus) {
   if *cur != Some(b) {
     *cur = Some(b);
     drop(cur);
-    crate::emit("bluetooth-changed", b);
+    crate::events::emit(crate::Event::BluetoothChanged(b));
   }
 }
 
@@ -65,25 +65,24 @@ fn set_radio(kind: RadioKind, on: bool, missing: &str) -> Result<(), String> {
   Ok(())
 }
 
-pub async fn set_wifi_radio(on: bool) -> Result<(), String> {
-  mta_async(move || set_radio(RadioKind::WiFi, on, "Nenhum adaptador Wi-Fi encontrado"))
-    .await
+/// Blocking.
+pub fn set_wifi_radio(on: bool) -> Result<(), String> {
+  mta(move || set_radio(RadioKind::WiFi, on, "Nenhum adaptador Wi-Fi encontrado"))
     .unwrap_or_else(|| Err("radio worker failed".into()))
 }
 
-#[tauri::command]
-pub async fn get_bluetooth() -> BluetoothStatus {
+/// Blocking.
+pub fn get_bluetooth() -> BluetoothStatus {
   let cached = *BLUETOOTH.lock().unwrap();
   if let Some(b) = cached {
     return b;
   }
-  mta_async(|| radios().map(|l| bluetooth_of(&l)).unwrap_or_default()).await.unwrap_or_default()
+  mta(|| radios().map(|l| bluetooth_of(&l)).unwrap_or_default()).unwrap_or_default()
 }
 
-#[tauri::command]
-pub async fn set_bluetooth_enabled(enabled: bool) -> Result<(), String> {
-  mta_async(move || set_radio(RadioKind::Bluetooth, enabled, "Nenhum adaptador Bluetooth encontrado"))
-    .await
+/// Blocking.
+pub fn set_bluetooth_enabled(enabled: bool) -> Result<(), String> {
+  mta(move || set_radio(RadioKind::Bluetooth, enabled, "Nenhum adaptador Bluetooth encontrado"))
     .unwrap_or_else(|| Err("radio worker failed".into()))
 }
 

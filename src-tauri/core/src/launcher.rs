@@ -118,20 +118,21 @@ fn refresh_apps() -> Vec<LaunchItem> {
   }
 }
 
-#[tauri::command]
-pub async fn list_apps() -> Vec<LaunchItem> {
+/// Blocking on the first call (enumerates the Apps folder); later calls return the cache and
+/// refresh it in the background when stale.
+pub fn list_apps() -> Vec<LaunchItem> {
   let cached = APPS.lock().unwrap().as_ref().map(|c| (c.at.elapsed() > APPS_MAX_AGE, c.items.clone()));
   match cached {
     Some((stale, items)) => {
       if stale && !REFRESHING.swap(true, Ordering::SeqCst) {
-        tauri::async_runtime::spawn_blocking(|| {
+        std::thread::spawn(|| {
           refresh_apps();
           REFRESHING.store(false, Ordering::SeqCst);
         });
       }
       items
     }
-    None => tauri::async_runtime::spawn_blocking(refresh_apps).await.unwrap_or_default(),
+    None => refresh_apps(),
   }
 }
 
@@ -225,25 +226,22 @@ fn query_index(query: &str, limit: u32) -> windows::core::Result<Vec<FileItem>> 
   Ok(out)
 }
 
-#[tauri::command]
-pub async fn search_files(query: String, limit: u32) -> Vec<FileItem> {
+/// Blocking.
+pub fn search_files(query: String, limit: u32) -> Vec<FileItem> {
   let q = query.trim().to_string();
   if q.is_empty() || limit == 0 {
     return Vec::new();
   }
   let limit = limit.min(200);
-  tauri::async_runtime::spawn_blocking(move || match query_index(&q, limit) {
+  match query_index(&q, limit) {
     Ok(items) => items,
     Err(e) => {
       log::warn!("Windows Search query failed: {e}");
       Vec::new()
     }
-  })
-  .await
-  .unwrap_or_default()
+  }
 }
 
-#[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
   let clean = path.replace('"', "");
   std::process::Command::new("explorer.exe")
@@ -282,7 +280,6 @@ fn run_shutdown(flag: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
 pub fn power(action: String) -> Result<(), String> {
   match action.as_str() {
     "shutdown" => run_shutdown("/s"),

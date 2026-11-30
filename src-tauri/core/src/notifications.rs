@@ -18,7 +18,7 @@ use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 use windows::core::Interface;
 
-use crate::winrt::{iso8601, mta_async, mta_init, stream_data_url};
+use crate::winrt::{iso8601, mta, mta_init, stream_data_url};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -131,7 +131,7 @@ fn publish(list: Vec<Notification>) {
   if last.as_ref() != Some(&list) {
     *last = Some(list.clone());
     drop(last);
-    crate::emit("notifications-changed", list);
+    crate::events::emit(crate::Event::NotificationsChanged(list));
   }
 }
 
@@ -188,19 +188,20 @@ pub fn start() {
     .ok();
 }
 
-#[tauri::command]
-pub async fn get_notification_access() -> String {
-  mta_async(|| access_status().to_string()).await.unwrap_or_else(|| "unavailable".into())
+/// Blocking.
+pub fn get_notification_access() -> String {
+  mta(|| access_status().to_string()).unwrap_or_else(|| "unavailable".into())
 }
 
-#[tauri::command]
-pub async fn request_notification_access(app: tauri::AppHandle) -> String {
+/// Blocking. `run_on_ui_thread` must run the closure on a UI thread (the consent prompt needs
+/// one) and return whether it was scheduled.
+pub fn request_notification_access(run_on_ui_thread: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> String {
   if !has_identity() {
     return "unavailable".into();
   }
   let (tx, rx) = channel::<windows::core::Result<UserNotificationListenerAccessStatus>>();
   // The consent prompt needs a UI thread: start the request on the main thread and wait here.
-  let started = app.run_on_main_thread(move || {
+  let started = run_on_ui_thread(Box::new(move || {
     let op = match UserNotificationListener::Current().and_then(|l| l.RequestAccessAsync()) {
       Ok(op) => op,
       Err(e) => {
@@ -214,14 +215,11 @@ pub async fn request_notification_access(app: tauri::AppHandle) -> String {
     }) {
       let _ = tx.send(Err(e));
     }
-  });
-  if started.is_err() {
+  }));
+  if !started {
     return "unavailable".into();
   }
-  let result = tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(300)))
-    .await
-    .ok()
-    .and_then(|r| r.ok());
+  let result = rx.recv_timeout(Duration::from_secs(300)).ok();
   let status = match result {
     Some(Ok(s)) => access_str(s).to_string(),
     Some(Err(e)) => {
@@ -234,40 +232,37 @@ pub async fn request_notification_access(app: tauri::AppHandle) -> String {
   status
 }
 
-#[tauri::command]
-pub async fn get_notifications() -> Vec<Notification> {
+/// Blocking.
+pub fn get_notifications() -> Vec<Notification> {
   if !has_identity() {
     return Vec::new();
   }
-  let list = mta_async(|| fetch().unwrap_or_else(|e| {
+  let list = mta(|| fetch().unwrap_or_else(|e| {
     log::warn!("GetNotificationsAsync failed: {e}");
     Vec::new()
   }))
-  .await
   .unwrap_or_default();
   *LAST.lock().unwrap() = Some(list.clone());
   list
 }
 
-#[tauri::command]
-pub async fn dismiss_notification(id: u32) -> Result<(), String> {
+/// Blocking.
+pub fn dismiss_notification(id: u32) -> Result<(), String> {
   if !has_identity() {
     return Ok(());
   }
-  let r = mta_async(move || UserNotificationListener::Current().and_then(|l| l.RemoveNotification(id)).map_err(|e| e.to_string()))
-    .await
+  let r = mta(move || UserNotificationListener::Current().and_then(|l| l.RemoveNotification(id)).map_err(|e| e.to_string()))
     .unwrap_or_else(|| Err("worker thread panicked".into()));
   refresh_soon();
   r
 }
 
-#[tauri::command]
-pub async fn clear_notifications() -> Result<(), String> {
+/// Blocking.
+pub fn clear_notifications() -> Result<(), String> {
   if !has_identity() {
     return Ok(());
   }
-  let r = mta_async(|| UserNotificationListener::Current().and_then(|l| l.ClearNotifications()).map_err(|e| e.to_string()))
-    .await
+  let r = mta(|| UserNotificationListener::Current().and_then(|l| l.ClearNotifications()).map_err(|e| e.to_string()))
     .unwrap_or_else(|| Err("worker thread panicked".into()));
   refresh_soon();
   r

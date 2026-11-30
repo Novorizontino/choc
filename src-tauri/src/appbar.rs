@@ -368,7 +368,7 @@ fn create_secondary(app: &AppHandle, label: &str, m: &Monitor) -> Result<(), Str
       api.prevent_close();
     }
   });
-  if let Err(e) = w.set_effects(crate::settings::material_effects(&crate::settings::current().material)) {
+  if let Err(e) = w.set_effects(crate::material::material_effects(&crate::settings::current().material)) {
     log::warn!("set_effects on {label} failed: {e}");
   }
   let h = hwnd_val(HWND(w.hwnd().map_err(|e| e.to_string())?.0));
@@ -397,7 +397,7 @@ fn finish_secondary(w: &WebviewWindow, label: &str, h: HWND, device: String) -> 
     revealed: true,
   });
   // dock() shows the window: the capture affinity must be right before that.
-  crate::settings::sync_affinity(w);
+  crate::material::sync_affinity(w);
   dock(h);
   crate::autohide::announce(label);
   Ok(())

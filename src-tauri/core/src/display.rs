@@ -88,24 +88,21 @@ pub fn set_mode(mode: &str) -> Result<(), String> {
   // the bar's monitor changed without a message reaching it.
   std::thread::spawn(|| {
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    crate::appbar::request_redock();
-    crate::appbar::request_sync();
+    crate::host::request_redock();
+    crate::host::request_sync();
   });
   Ok(())
 }
 
-#[tauri::command]
 pub fn get_display_mode() -> &'static str {
   current_mode()
 }
 
-#[tauri::command]
-pub async fn set_display_mode(mode: String) -> Result<(), String> {
-  // SetDisplayConfig blocks while the displays switch (up to a few seconds).
-  tauri::async_runtime::spawn_blocking(move || set_mode(&mode)).await.map_err(|e| e.to_string())?
+/// Blocking: SetDisplayConfig blocks while the displays switch (up to a few seconds).
+pub fn set_display_mode(mode: String) -> Result<(), String> {
+  set_mode(&mode)
 }
 
-#[tauri::command]
 pub fn get_display_count() -> u32 {
   display_count()
 }

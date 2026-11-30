@@ -36,7 +36,10 @@
 //! "menu mask") so Start doesn't open on it.
 
 use std::cell::RefCell;
+
 use std::sync::OnceLock;
+
+use crate::host::Menu;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
@@ -54,6 +57,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// dwExtraInfo of every key event Choc injects ("CHOC").
+/// Synthetic Win+key press (marked so this hook lets it through): Win down, `extra` down/up,
+/// Win up.
+pub fn win_combo(extra: Option<VIRTUAL_KEY>) {
+  let mut inputs = vec![key(VK_LWIN.0, 0, false, false)];
+  if let Some(k) = extra {
+    inputs.push(key(k.0, 0, false, false));
+    inputs.push(key(k.0, 0, false, true));
+  }
+  inputs.push(key(VK_LWIN.0, 0, false, true));
+  send(&inputs);
+}
+
 pub const INJECTED_MARKER: usize = 0x4348_4F43;
 
 const VK_MASK: u16 = 0xE8;
@@ -64,14 +79,26 @@ const WM_INJECT_COMBO: u32 = WM_APP + 0x202;
 /// Re-install the hook (posted on session unlock / resume).
 const WM_REINSTALL: u32 = WM_APP + 0x203;
 
-#[derive(Clone, Copy)]
-enum Action {
+/// What a hotkey asks the host app to do (`Lock` is handled here).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+  /// The launcher in "apps" or "search" mode.
   Launcher(&'static str),
   Center,
   Quick,
-  /// One of the Win+P/K/V/X menus (window label).
-  Menu(&'static str),
+  /// One of the Win+P/K/V/X menus.
+  Menu(Menu),
   Lock,
+}
+
+/// Opens the popup for a hotkey, on the monitor under the mouse pointer. Set by the host.
+pub type Handler = fn(Action) -> Result<(), String>;
+
+static HANDLER: OnceLock<Handler> = OnceLock::new();
+
+/// Installs the host's handler (before `start`); hotkeys do nothing until then.
+pub fn set_handler(handler: Handler) {
+  let _ = HANDLER.set(handler);
 }
 
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -135,13 +162,13 @@ fn combo_action(vk: u32) -> Option<Action> {
   } else if vk == VK_A.0 as u32 && crate::settings::replace_quick() {
     Some(Action::Quick)
   } else if vk == VK_P.0 as u32 && crate::settings::replace_project() {
-    Some(Action::Menu(crate::popups::PROJECT))
+    Some(Action::Menu(Menu::Project))
   } else if vk == VK_K.0 as u32 && crate::settings::replace_cast() {
-    Some(Action::Menu(crate::popups::CAST))
+    Some(Action::Menu(Menu::Cast))
   } else if vk == VK_V.0 as u32 && crate::settings::replace_clipboard() {
-    Some(Action::Menu(crate::popups::CLIPBOARD))
+    Some(Action::Menu(Menu::Clipboard))
   } else if vk == VK_X.0 as u32 && crate::settings::replace_power() {
-    Some(Action::Menu(crate::popups::POWERMENU))
+    Some(Action::Menu(Menu::PowerMenu))
   } else {
     None
   }
@@ -283,15 +310,12 @@ fn send_combo(win_vk: u16, vk: u16, scan: u16, extended: bool) {
 
 fn run_worker(rx: std::sync::mpsc::Receiver<Action>) {
   while let Ok(action) = rx.recv() {
-    let Some(app) = crate::app() else { continue };
-    // Hotkeys open on the monitor under the mouse pointer.
-    let bar = crate::appbar::bar_at_cursor();
     let r = match action {
-      Action::Launcher(mode) => crate::popups::toggle_launcher_impl(app, &bar, mode),
-      Action::Center => crate::popups::toggle_center_impl(app, &bar),
-      Action::Quick => crate::popups::toggle_quick_impl(app, &bar, None),
-      Action::Menu(label) => crate::popups::toggle_menu_impl(app, &bar, label),
       Action::Lock => unsafe { LockWorkStation() }.map_err(|e| e.to_string()),
+      other => match HANDLER.get() {
+        Some(handler) => handler(other),
+        None => continue,
+      },
     };
     if let Err(e) = r {
       log::warn!("hotkey action failed: {e}");

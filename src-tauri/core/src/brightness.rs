@@ -15,7 +15,7 @@ use windows::Win32::System::Wmi::{
 };
 use windows::core::{BSTR, PCWSTR, w};
 
-use crate::winrt::{mta_async, mta_init};
+use crate::winrt::{mta, mta_init};
 
 static LEVEL: LazyLock<Mutex<Option<f64>>> = LazyLock::new(|| Mutex::new(None));
 
@@ -130,29 +130,28 @@ fn publish(level: Option<f64>, force: bool) {
   if force || *cur != level {
     *cur = level;
     drop(cur);
-    crate::emit("brightness-changed", level);
+    crate::events::emit(crate::Event::BrightnessChanged(level));
   }
 }
 
-#[tauri::command]
-pub async fn get_brightness() -> Option<f64> {
-  mta_async(read).await.flatten()
+/// Blocking.
+pub fn get_brightness() -> Option<f64> {
+  mta(read).flatten()
 }
 
-#[tauri::command]
-pub async fn set_brightness(level: f64) -> Result<(), String> {
+/// Blocking.
+pub fn set_brightness(level: f64) -> Result<(), String> {
   if !level.is_finite() {
     return Err("invalid level".into());
   }
   let level = level.clamp(0.0, 1.0);
-  mta_async(move || {
+  mta(move || {
     write(level)?;
     // The driver applies the change asynchronously; report what it settled on.
     std::thread::sleep(Duration::from_millis(50));
     publish(read().or(Some(level)), true);
     Ok(())
   })
-  .await
   .unwrap_or_else(|| Err("brightness worker failed".into()))
 }
 

@@ -67,11 +67,9 @@ pub fn shell_execute(file: &str, args: Option<&str>, elevated: bool) -> Result<(
   }
 }
 
-#[tauri::command]
-pub async fn run_command(file: String, args: Option<String>, elevated: bool) -> Result<(), String> {
-  tauri::async_runtime::spawn_blocking(move || shell_execute(&file, args.as_deref(), elevated))
-    .await
-    .map_err(|e| e.to_string())?
+/// Blocking.
+pub fn run_command(file: String, args: Option<String>, elevated: bool) -> Result<(), String> {
+  shell_execute(&file, args.as_deref(), elevated)
 }
 
 #[cfg(test)]

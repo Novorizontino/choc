@@ -24,11 +24,11 @@ src-tauri\target\debug\choc.exe --restore-taskbar
 
 - `src/shell.ts`: contrato entre a UI e o Rust (comandos e eventos).
 - `src-tauri/src/appbar.rs`: encaixe no topo como AppBar (reserva a área de trabalho).
-- `src-tauri/src/windows_list.rs`: janelas abertas, foco, minimizar, abrir apps.
-- `src-tauri/src/icons.rs`: ícones em PNG (cache).
-- `src-tauri/src/pinned.rs`: fixados, em `%APPDATA%\dev.choc.bar\pinned.json` (a primeira execução copia os fixados da barra do Windows).
-- `src-tauri/src/tray.rs`: host da bandeja (janela `Shell_TrayWnd` própria que repassa tudo à Explorer) e a janelinha da bandeja.
-- `src-tauri/src/taskbar.rs`: ocultar/mostrar a barra do Windows.
+- `src-tauri/core/src/windows_list.rs`: janelas abertas, foco, minimizar, abrir apps.
+- `src-tauri/core/src/icons.rs`: ícones em PNG (cache).
+- `src-tauri/core/src/pinned.rs`: fixados, em `%APPDATA%\dev.choc.bar\pinned.json` (a primeira execução copia os fixados da barra do Windows).
+- `src-tauri/core/src/tray.rs`: host da bandeja (janela `Shell_TrayWnd` própria que repassa tudo à Explorer); a janelinha da bandeja fica em `src-tauri/src/tray_flyout.rs`.
+- `src-tauri/core/src/taskbar.rs`: ocultar/mostrar a barra do Windows.
 - `src-tauri/src/shortcuts.rs`: Iniciar, Pesquisa, Visão de Tarefas, Configurações rápidas, Notificações, Mostrar área de trabalho.
 
 ## Limitações conhecidas

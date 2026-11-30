@@ -53,13 +53,12 @@ fn publish_battery() -> BatteryStatus {
     *cur = Some(b);
     drop(cur);
     if !first {
-      crate::emit("battery-changed", b);
+      crate::events::emit(crate::Event::BatteryChanged(b));
     }
   }
   b
 }
 
-#[tauri::command]
 pub fn get_battery() -> BatteryStatus {
   let cached = *BATTERY.lock().unwrap();
   cached.unwrap_or_else(publish_battery)
@@ -95,7 +94,6 @@ fn overlay_api() -> &'static OverlayApi {
   })
 }
 
-#[tauri::command]
 pub fn get_power_mode() -> &'static str {
   let Some(get) = overlay_api().get else { return "balanced" };
   let mut guid = GUID::zeroed();
@@ -110,7 +108,6 @@ pub fn get_power_mode() -> &'static str {
   }
 }
 
-#[tauri::command]
 pub fn set_power_mode(mode: String) -> Result<(), String> {
   let guid = match mode.as_str() {
     "efficiency" => EFFICIENCY,

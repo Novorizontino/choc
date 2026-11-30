@@ -127,7 +127,7 @@ fn is_taskbar_window(h: HWND) -> bool {
 }
 
 fn is_settings_window(h: HWND) -> bool {
-  let s = crate::popups::settings_hwnd();
+  let s = crate::host::settings_hwnd();
   s != 0 && s == hwnd_val(h)
 }
 
@@ -356,7 +356,7 @@ unsafe extern "system" fn win_event(
   }
   if event == EVENT_SYSTEM_FOREGROUND {
     note_foreground(h);
-    crate::appbar::request_zorder();
+    crate::host::request_zorder();
   } else if event != EVENT_OBJECT_DESTROY {
     // Ignore child windows (very noisy); destroyed windows can't be inspected.
     let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
@@ -381,7 +381,7 @@ fn refresh() {
   if *last != snap {
     *last = snap.clone();
     drop(last);
-    crate::emit("windows-changed", snap);
+    crate::events::emit(crate::Event::WindowsChanged(snap));
   }
 }
 
@@ -422,9 +422,9 @@ pub fn start() {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-#[tauri::command]
-pub async fn get_windows() -> Vec<AppWindow> {
-  let snap = tauri::async_runtime::spawn_blocking(snapshot).await.unwrap_or_default();
+/// Blocking.
+pub fn get_windows() -> Vec<AppWindow> {
+  let snap = snapshot();
   *LAST_SNAPSHOT.lock().unwrap() = snap.clone();
   snap
 }
@@ -465,7 +465,6 @@ fn focus(h: HWND) {
   LAST_FG.store(hwnd_val(h), Ordering::SeqCst);
 }
 
-#[tauri::command]
 pub fn toggle_window(hwnd: isize) -> Result<(), String> {
   let h = crate::hwnd(hwnd);
   unsafe {
@@ -482,19 +481,16 @@ pub fn toggle_window(hwnd: isize) -> Result<(), String> {
   Ok(())
 }
 
-#[tauri::command]
 pub fn focus_window(hwnd: isize) {
   focus(crate::hwnd(hwnd));
 }
 
-#[tauri::command]
 pub fn minimize_window(hwnd: isize) {
   unsafe {
     let _ = ShowWindowAsync(crate::hwnd(hwnd), SW_MINIMIZE);
   }
 }
 
-#[tauri::command]
 pub fn close_window(hwnd: isize) {
   unsafe {
     let _ = PostMessageW(Some(crate::hwnd(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -502,9 +498,9 @@ pub fn close_window(hwnd: isize) {
 }
 
 /// Starts an exe, a .lnk or `shell:AppsFolder\<AUMID>`.
-#[tauri::command]
-pub async fn launch(target: String) -> Result<(), String> {
-  tauri::async_runtime::spawn_blocking(move || {
+/// Blocking.
+pub fn launch(target: String) -> Result<(), String> {
+  {
     com_init();
     // As Explorer's child (not Choc's), like the real taskbar.
     match crate::shellexec::open(&target, None) {
@@ -529,7 +525,5 @@ pub async fn launch(target: String) -> Result<(), String> {
       )
     };
     if r.0 as isize > 32 { Ok(()) } else { Err(format!("ShellExecute failed ({}) for {target}", r.0 as isize)) }
-  })
-  .await
-  .map_err(|e| e.to_string())?
+  }
 }

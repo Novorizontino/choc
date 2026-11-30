@@ -1,0 +1,23 @@
+[package]
+name = "choc-core"
+version = "0.1.0"
+description = "Choc: UI-independent Windows system modules (audio, network, tray host, keyboard hook...)"
+edition = "2024"
+rust-version = "1.92"
+
+[lib]
+name = "choc_core"
+
+[dependencies]
+serde_json = { workspace = true }
+serde = { workspace = true }
+log = { workspace = true }
+png = { workspace = true }
+base64 = { workspace = true }
+jpeg-encoder = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-core = { workspace = true }
+windows-future = { workspace = true }
+windows-collections = { workspace = true }
+windows = { workspace = true }

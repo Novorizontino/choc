@@ -179,20 +179,16 @@ pub fn restore_from_cli() {
   save();
 }
 
-#[tauri::command]
 pub fn get_windows_taskbar_hidden() -> bool {
   PREF_HIDDEN.load(Ordering::SeqCst)
 }
 
-#[tauri::command]
-pub async fn set_windows_taskbar_hidden(hidden: bool) -> bool {
-  let _ = tauri::async_runtime::spawn_blocking(move || {
-    PREF_HIDDEN.store(hidden, Ordering::SeqCst);
-    if hidden { hide_native() } else { show_native() }
-    save();
-  })
-  .await;
+/// Blocking.
+pub fn set_windows_taskbar_hidden(hidden: bool) -> bool {
+  PREF_HIDDEN.store(hidden, Ordering::SeqCst);
+  if hidden { hide_native() } else { show_native() }
+  save();
   let state = PREF_HIDDEN.load(Ordering::SeqCst);
-  crate::emit("taskbar-hidden-changed", state);
+  crate::events::emit(crate::Event::TaskbarHiddenChanged(state));
   state
 }

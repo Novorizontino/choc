@@ -1,46 +1,29 @@
 //! Choc: a Windows 11 taskbar replacement docked to a screen edge (one bar per monitor optionally).
 //! The command and event surface matches `src/shell.ts`.
 
-mod updater;
 mod appbar;
-mod audio;
 mod autohide;
 mod backdrop;
-mod brightness;
-mod cast;
-mod clipboard;
-mod display;
-mod icons;
-mod keyhook;
+mod commands;
 mod lazy;
-mod launcher;
-mod media;
-mod network;
-mod notifications;
-mod pinned;
+mod material;
 mod popups;
-mod power;
-mod powermenu;
-mod radios;
-mod settings;
-mod shellexec;
 mod shortcuts;
-mod startguard;
-mod taskbar;
-mod tray;
-mod windows_list;
-mod winrt;
+mod tray_flyout;
+mod updater;
 
-use std::path::PathBuf;
+// The system modules live in choc-core; keep their short paths for the window code.
+pub(crate) use choc_core::{
+  audio, brightness, cast, clipboard, from_wide, hwnd, hwnd_val, keyhook, media, network, notifications, power, radios,
+  settings, taskbar, tray, windows_list,
+};
+
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use choc_core::host::{self, Host, Menu};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-
-/// Must match `identifier` in tauri.conf.json (Tauri's app_config_dir is %APPDATA%\<identifier>).
-const IDENTIFIER: &str = "dev.choc.bar";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
@@ -50,49 +33,55 @@ pub(crate) fn app() -> Option<&'static AppHandle> {
   APP.get()
 }
 
-/// Emits a global event if the app is running (no-op in CLI mode or before setup).
-pub(crate) fn emit<S: serde::Serialize + Clone>(event: &str, payload: S) {
-  if let Some(app) = APP.get() {
-    let _ = app.emit(event, payload);
+/// Forwards the core's events to the webviews (`app.emit`, or `emit_to` for targeted ones).
+fn forward_core_events(app: AppHandle) {
+  let rx = choc_core::events::subscribe();
+  let spawned = std::thread::Builder::new().name("choc-events".into()).spawn(move || {
+    for ev in rx {
+      let _ = match ev.target() {
+        Some(label) => app.emit_to(label, ev.name(), ev.payload()),
+        None => app.emit(ev.name(), ev.payload()),
+      };
+    }
+  });
+  if let Err(e) = spawned {
+    log::error!("could not start the event forwarder: {e}");
   }
 }
 
-/// %APPDATA%\dev.choc.bar, created on demand. Works without an AppHandle (CLI mode).
-pub(crate) fn config_dir() -> PathBuf {
-  let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-  let dir = base.join(IDENTIFIER);
-  let _ = std::fs::create_dir_all(&dir);
-  dir
+fn menu_label(m: Menu) -> &'static str {
+  match m {
+    Menu::Project => popups::PROJECT,
+    Menu::Cast => popups::CAST,
+    Menu::Clipboard => popups::CLIPBOARD,
+    Menu::PowerMenu => popups::POWERMENU,
+  }
 }
 
-/// Initializes COM (STA) once on the current thread. Never uninitialized: threads that call
-/// this are either long-lived workers or pool threads.
-pub(crate) fn com_init() {
-  thread_local! { static INIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-  INIT.with(|i| {
-    if !i.get() {
-      // S_FALSE / RPC_E_CHANGED_MODE are fine: COM is usable either way.
-      let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-      i.set(true);
-    }
+/// A hotkey from the core's keyboard hook: open the popup on the monitor under the pointer.
+fn hotkey(action: keyhook::Action) -> Result<(), String> {
+  use keyhook::Action;
+  let Some(app) = app() else { return Ok(()) };
+  let bar = appbar::bar_at_cursor();
+  match action {
+    Action::Launcher(mode) => popups::toggle_launcher_impl(app, &bar, mode),
+    Action::Center => popups::toggle_center_impl(app, &bar),
+    Action::Quick => popups::toggle_quick_impl(app, &bar, None),
+    Action::Menu(m) => popups::toggle_menu_impl(app, &bar, menu_label(m)),
+    Action::Lock => Ok(()),
+  }
+}
+
+fn install_host() {
+  host::install(Host {
+    menu_shown: |m| popups::is_shown(menu_label(m)),
+    settings_hwnd: popups::settings_hwnd,
+    request_reregister: appbar::request_reregister,
+    request_redock: appbar::request_redock,
+    request_sync: appbar::request_sync,
+    request_zorder: appbar::request_zorder,
   });
-}
-
-pub(crate) fn wide(s: &str) -> Vec<u16> {
-  s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-pub(crate) fn from_wide(buf: &[u16]) -> String {
-  let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-  String::from_utf16_lossy(&buf[..end])
-}
-
-pub(crate) fn hwnd(h: isize) -> HWND {
-  HWND(h as *mut core::ffi::c_void)
-}
-
-pub(crate) fn hwnd_val(h: HWND) -> isize {
-  h.0 as isize
+  keyhook::set_handler(hotkey);
 }
 
 /// Restores everything Choc changed in the shell. Idempotent; called on exit and on panic.
@@ -139,84 +128,86 @@ pub fn run() {
     .invoke_handler(tauri::generate_handler![
       updater::check_update,
       updater::install_update,
-      windows_list::get_windows,
-      windows_list::toggle_window,
-      windows_list::focus_window,
-      windows_list::minimize_window,
-      windows_list::close_window,
-      windows_list::launch,
-      icons::get_icon,
-      pinned::get_pinned,
-      pinned::pin_window_app,
-      pinned::unpin,
-      pinned::reorder_pinned,
-      tray::get_tray_icons,
-      tray::tray_click,
-      tray::toggle_tray_flyout,
-      tray::resize_tray_flyout,
-      tray::hide_tray_flyout,
+      commands::get_windows,
+      commands::toggle_window,
+      commands::focus_window,
+      commands::minimize_window,
+      commands::close_window,
+      commands::launch,
+      commands::get_icon,
+      commands::get_pinned,
+      commands::pin_window_app,
+      commands::unpin,
+      commands::reorder_pinned,
+      commands::get_tray_icons,
+      commands::tray_click,
+      tray_flyout::toggle_tray_flyout,
+      tray_flyout::resize_tray_flyout,
+      tray_flyout::hide_tray_flyout,
       shortcuts::open_start,
       shortcuts::open_search,
       shortcuts::open_task_view,
       shortcuts::open_quick_settings,
       shortcuts::open_notifications,
       shortcuts::show_desktop,
-      taskbar::get_windows_taskbar_hidden,
-      taskbar::set_windows_taskbar_hidden,
-      settings::get_settings,
-      settings::set_settings,
-      settings::open_settings,
+      commands::get_windows_taskbar_hidden,
+      commands::set_windows_taskbar_hidden,
+      commands::get_settings,
+      commands::set_settings,
+      material::open_settings,
       popups::toggle_launcher,
       popups::hide_launcher,
       popups::toggle_notification_center,
       popups::hide_notification_center,
-      launcher::list_apps,
-      launcher::search_files,
-      launcher::reveal_path,
-      launcher::power,
-      notifications::get_notification_access,
-      notifications::request_notification_access,
-      notifications::get_notifications,
-      notifications::dismiss_notification,
-      notifications::clear_notifications,
-      media::get_media,
-      media::media_control,
-      media::get_volume,
-      media::set_volume,
-      media::set_muted,
+      commands::list_apps,
+      commands::search_files,
+      commands::reveal_path,
+      commands::power,
+      commands::get_notification_access,
+      commands::request_notification_access,
+      commands::get_notifications,
+      commands::dismiss_notification,
+      commands::clear_notifications,
+      commands::get_media,
+      commands::media_control,
+      commands::get_volume,
+      commands::set_volume,
+      commands::set_muted,
       popups::toggle_quick_settings,
       popups::hide_quick_settings,
       popups::resize_quick_settings,
-      network::get_network_status,
-      network::scan_wifi,
-      network::connect_wifi,
-      network::disconnect_wifi,
-      network::set_wifi_enabled,
-      power::get_battery,
-      power::get_power_mode,
-      power::set_power_mode,
-      audio::get_audio_devices,
-      audio::set_default_audio_device,
-      brightness::get_brightness,
-      brightness::set_brightness,
-      radios::get_bluetooth,
-      radios::set_bluetooth_enabled,
-      display::get_display_mode,
-      display::set_display_mode,
-      display::get_display_count,
-      cast::get_cast_devices,
-      cast::connect_cast_device,
-      cast::disconnect_cast_device,
-      clipboard::get_clipboard_history,
-      clipboard::paste_clipboard_item,
-      clipboard::delete_clipboard_item,
-      clipboard::clear_clipboard_history,
-      powermenu::run_command,
+      commands::get_network_status,
+      commands::scan_wifi,
+      commands::connect_wifi,
+      commands::disconnect_wifi,
+      commands::set_wifi_enabled,
+      commands::get_battery,
+      commands::get_power_mode,
+      commands::set_power_mode,
+      commands::get_audio_devices,
+      commands::set_default_audio_device,
+      commands::get_brightness,
+      commands::set_brightness,
+      commands::get_bluetooth,
+      commands::set_bluetooth_enabled,
+      commands::get_display_mode,
+      commands::set_display_mode,
+      commands::get_display_count,
+      commands::get_cast_devices,
+      commands::connect_cast_device,
+      commands::disconnect_cast_device,
+      commands::get_clipboard_history,
+      commands::paste_clipboard_item,
+      commands::delete_clipboard_item,
+      commands::clear_clipboard_history,
+      commands::run_command,
       popups::hide_menu,
       quit,
     ])
     .setup(|app| {
       let _ = APP.set(app.handle().clone());
+      forward_core_events(app.handle().clone());
+      install_host();
       settings::init();
       updater::check_on_start(app.handle());
 
@@ -232,7 +223,7 @@ pub fn run() {
       lazy::start(app.handle());
       let material = settings::current().material;
       if material != "acrylic" {
-        settings::apply_material(app.handle(), &material);
+        material::apply_material(app.handle(), &material);
       }
 
       windows_list::start();

@@ -26,7 +26,7 @@ use windows::Win32::Networking::WinSock::ADDRESS_FAMILY;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::core::{GUID, PCWSTR};
 
-use crate::winrt::{mta_async, mta_init};
+use crate::winrt::{mta, mta_init};
 use crate::{from_wide, wide};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
@@ -338,7 +338,7 @@ fn publish(s: NetworkStatus) {
   if cur.as_ref() != Some(&s) {
     *cur = Some(s.clone());
     drop(cur);
-    crate::emit("network-changed", s);
+    crate::events::emit(crate::Event::NetworkChanged(s));
   }
 }
 
@@ -622,49 +622,43 @@ fn wait_connect(rx: &Receiver<WlanEvent>, iface: &GUID, profile: &str) -> Result
 
 // --- Commands --------------------------------------------------------------------------------
 
-#[tauri::command]
-pub async fn get_network_status() -> NetworkStatus {
+/// Blocking.
+pub fn get_network_status() -> NetworkStatus {
   let cached = STATUS.lock().unwrap().clone();
   if let Some(s) = cached {
     return s;
   }
-  mta_async(compute).await.unwrap_or_default()
+  mta(compute).unwrap_or_default()
 }
 
-#[tauri::command]
-pub async fn scan_wifi() -> Vec<WifiNetwork> {
-  tauri::async_runtime::spawn_blocking(scan_blocking).await.unwrap_or_default()
+/// Blocking.
+pub fn scan_wifi() -> Vec<WifiNetwork> {
+  scan_blocking()
 }
 
-#[tauri::command]
-pub async fn connect_wifi(ssid: String, password: Option<String>) -> Result<(), String> {
-  tauri::async_runtime::spawn_blocking(move || connect_blocking(ssid, password))
-    .await
-    .map_err(|e| e.to_string())?
+/// Blocking.
+pub fn connect_wifi(ssid: String, password: Option<String>) -> Result<(), String> {
+  connect_blocking(ssid, password)
 }
 
-#[tauri::command]
-pub async fn disconnect_wifi() -> Result<(), String> {
-  tauri::async_runtime::spawn_blocking(|| {
-    let h = Wlan::open().map_err(|_| "Wi-Fi indisponível".to_string())?;
-    for (iface, state) in h.interfaces() {
-      if state == wlan_interface_state_connected {
-        let r = unsafe { WlanDisconnect(h.0, &iface, None) };
-        if r != 0 {
-          return Err(format!("Não foi possível desconectar (erro {r})"));
-        }
+/// Blocking.
+pub fn disconnect_wifi() -> Result<(), String> {
+  let h = Wlan::open().map_err(|_| "Wi-Fi indisponível".to_string())?;
+  for (iface, state) in h.interfaces() {
+    if state == wlan_interface_state_connected {
+      let r = unsafe { WlanDisconnect(h.0, &iface, None) };
+      if r != 0 {
+        return Err(format!("Não foi possível desconectar (erro {r})"));
       }
     }
-    refresh_soon();
-    Ok(())
-  })
-  .await
-  .map_err(|e| e.to_string())?
+  }
+  refresh_soon();
+  Ok(())
 }
 
-#[tauri::command]
-pub async fn set_wifi_enabled(enabled: bool) -> Result<(), String> {
-  let r = crate::radios::set_wifi_radio(enabled).await;
+/// Blocking.
+pub fn set_wifi_enabled(enabled: bool) -> Result<(), String> {
+  let r = crate::radios::set_wifi_radio(enabled);
   refresh_soon();
   r
 }

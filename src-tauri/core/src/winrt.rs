@@ -1,4 +1,5 @@
-//! Small helpers shared by the WinRT-based modules (notifications, media).
+//! Small helpers shared by the WinRT-based modules (notifications, media). Blocking: async callers
+//! wrap them in their own blocking-thread helper.
 
 use base64::Engine;
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
@@ -13,11 +14,6 @@ pub fn mta<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<
   })
   .join()
   .ok()
-}
-
-/// `mta` without blocking an async runtime worker.
-pub async fn mta_async<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
-  tauri::async_runtime::spawn_blocking(move || mta(f)).await.ok().flatten()
 }
 
 /// Joins the MTA on the current thread (for long-lived worker threads).

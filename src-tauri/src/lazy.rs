@@ -132,13 +132,13 @@ fn create(app: &AppHandle, label: &'static str) -> Result<WebviewWindow, String>
   if settings {
     b = b.min_inner_size(560.0, 420.0).center();
   }
-  if let Some(fx) = crate::settings::material_effects(&crate::settings::current().material) {
+  if let Some(fx) = crate::material::material_effects(&crate::settings::current().material) {
     b = b.effects(fx);
   }
   let w = b.build().map_err(|e| e.to_string())?;
   SEEN.lock().unwrap().insert(label, Instant::now());
   if label == TRAY {
-    crate::tray::setup_flyout(&w).map_err(|e| e.to_string())?;
+    crate::tray_flyout::setup_flyout(&w).map_err(|e| e.to_string())?;
   } else {
     crate::popups::setup_window(&w, label);
   }

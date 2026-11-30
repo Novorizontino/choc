@@ -15,7 +15,7 @@ use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVaria
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, STGM_READ};
 use windows::core::{GUID, PCWSTR, PWSTR, implement};
 
-use crate::winrt::{mta_async, mta_init};
+use crate::winrt::{mta, mta_init};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -117,7 +117,7 @@ fn publish(list: Vec<AudioDevice>) {
     *cur = Some(list.clone());
     drop(cur);
     if !first {
-      crate::emit("audio-devices-changed", list);
+      crate::events::emit(crate::Event::AudioDevicesChanged(list));
     }
   }
 }
@@ -198,18 +198,18 @@ pub fn start() {
   std::thread::Builder::new().name("choc-audio-devices".into()).spawn(run).ok();
 }
 
-#[tauri::command]
-pub async fn get_audio_devices() -> Vec<AudioDevice> {
+/// Blocking: cached list, or a fresh enumeration.
+pub fn get_audio_devices() -> Vec<AudioDevice> {
   let cached = DEVICES.lock().unwrap().clone();
   if let Some(l) = cached {
     return l;
   }
-  mta_async(list).await.and_then(|r| r.map_err(|e| log::warn!("get_audio_devices failed: {e}")).ok()).unwrap_or_default()
+  mta(list).and_then(|r| r.map_err(|e| log::warn!("get_audio_devices failed: {e}")).ok()).unwrap_or_default()
 }
 
-#[tauri::command]
-pub async fn set_default_audio_device(id: String) -> Result<(), String> {
-  mta_async(move || -> Result<(), String> {
+/// Blocking.
+pub fn set_default_audio_device(id: String) -> Result<(), String> {
+  mta(move || -> Result<(), String> {
     let config: IPolicyConfig =
       unsafe { CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL) }.map_err(|e| e.to_string())?;
     let wid = crate::wide(&id);
@@ -222,6 +222,5 @@ pub async fn set_default_audio_device(id: String) -> Result<(), String> {
     crate::media::wake_volume();
     Ok(())
   })
-  .await
   .unwrap_or_else(|| Err("audio worker failed".into()))
 }

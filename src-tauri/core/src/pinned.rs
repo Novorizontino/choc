@@ -60,7 +60,7 @@ fn save_and_emit(list: &[PinnedApp]) {
   if let Ok(json) = serde_json::to_string_pretty(list) {
     let _ = std::fs::write(file(), json);
   }
-  crate::emit("pinned-changed", list.to_vec());
+  crate::events::emit(crate::Event::PinnedChanged(list.to_vec()));
 }
 
 fn seed_from_windows() -> Vec<PinnedApp> {
@@ -124,69 +124,57 @@ fn apps_folder_resolves(aumid: &str) -> bool {
   unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None).is_ok() }
 }
 
-#[tauri::command]
-pub async fn get_pinned() -> Vec<PinnedApp> {
-  tauri::async_runtime::spawn_blocking(|| with_list(|l| l.clone())).await.unwrap_or_default()
+/// Blocking.
+pub fn get_pinned() -> Vec<PinnedApp> {
+  with_list(|l| l.clone())
 }
 
-#[tauri::command]
-pub async fn pin_window_app(hwnd: isize) -> Result<Vec<PinnedApp>, String> {
-  tauri::async_runtime::spawn_blocking(move || {
-    com_init();
-    let info = app_info(crate::hwnd(hwnd));
-    if info.exe.is_empty() && info.aumid.is_none() {
-      return Err("cannot identify the app of this window".to_string());
-    }
-    let target = match &info.aumid {
-      Some(a) if info.packaged || apps_folder_resolves(a) => format!("shell:AppsFolder\\{a}"),
-      _ => info.exe.clone(),
-    };
-    let icon_key = icon_key_for(&info, None);
-    Ok(with_list(|list| {
-      if !list.iter().any(|p| p.app_id == info.app_id) {
-        list.push(PinnedApp { id: new_id(), name: info.app_name.clone(), target, app_id: info.app_id.clone(), icon_key, exe: info.exe.to_lowercase() });
-        save_and_emit(list);
-      }
-      list.clone()
-    }))
-  })
-  .await
-  .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn unpin(id: String) -> Vec<PinnedApp> {
-  tauri::async_runtime::spawn_blocking(move || {
-    with_list(|list| {
-      let before = list.len();
-      list.retain(|p| p.id != id);
-      if list.len() != before {
-        save_and_emit(list);
-      }
-      list.clone()
-    })
-  })
-  .await
-  .unwrap_or_default()
-}
-
-#[tauri::command]
-pub async fn reorder_pinned(ids: Vec<String>) -> Vec<PinnedApp> {
-  tauri::async_runtime::spawn_blocking(move || {
-    with_list(|list| {
-      let mut rest = std::mem::take(list);
-      let mut ordered = Vec::with_capacity(rest.len());
-      for id in &ids {
-        if let Some(i) = rest.iter().position(|p| &p.id == id) {
-          ordered.push(rest.remove(i));
-        }
-      }
-      ordered.extend(rest);
-      *list = ordered;
+/// Blocking.
+pub fn pin_window_app(hwnd: isize) -> Result<Vec<PinnedApp>, String> {
+  com_init();
+  let info = app_info(crate::hwnd(hwnd));
+  if info.exe.is_empty() && info.aumid.is_none() {
+    return Err("cannot identify the app of this window".to_string());
+  }
+  let target = match &info.aumid {
+    Some(a) if info.packaged || apps_folder_resolves(a) => format!("shell:AppsFolder\\{a}"),
+    _ => info.exe.clone(),
+  };
+  let icon_key = icon_key_for(&info, None);
+  Ok(with_list(|list| {
+    if !list.iter().any(|p| p.app_id == info.app_id) {
+      list.push(PinnedApp { id: new_id(), name: info.app_name.clone(), target, app_id: info.app_id.clone(), icon_key, exe: info.exe.to_lowercase() });
       save_and_emit(list);
-      list.clone()
-    })
+    }
+    list.clone()
+  }))
+}
+
+/// Blocking.
+pub fn unpin(id: String) -> Vec<PinnedApp> {
+  with_list(|list| {
+    let before = list.len();
+    list.retain(|p| p.id != id);
+    if list.len() != before {
+      save_and_emit(list);
+    }
+    list.clone()
   })
-  .await
-  .unwrap_or_default()
+}
+
+/// Blocking.
+pub fn reorder_pinned(ids: Vec<String>) -> Vec<PinnedApp> {
+  with_list(|list| {
+    let mut rest = std::mem::take(list);
+    let mut ordered = Vec::with_capacity(rest.len());
+    for id in &ids {
+      if let Some(i) = rest.iter().position(|p| &p.id == id) {
+        ordered.push(rest.remove(i));
+      }
+    }
+    ordered.extend(rest);
+    *list = ordered;
+    save_and_emit(list);
+    list.clone()
+  })
 }

@@ -215,7 +215,7 @@ fn just_blur_hidden(label: &'static str) -> bool {
 /// Brings a popup to the front with keyboard focus inside its webview.
 fn show_focused(win: &WebviewWindow) -> tauri::Result<()> {
   crate::lazy::normal(win);
-  crate::settings::sync_affinity(win);
+  crate::material::sync_affinity(win);
   win.show()?;
   crate::backdrop::refresh_soon();
   if let Ok(h) = win.hwnd() {

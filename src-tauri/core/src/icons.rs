@@ -30,13 +30,13 @@ const CACHE_MAX: usize = 300;
 
 static CACHE: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-#[tauri::command]
-pub async fn get_icon(icon_key: String) -> Option<String> {
+/// Blocking: resolving an icon can take a while.
+pub fn get_icon(icon_key: String) -> Option<String> {
   if let Some(hit) = CACHE.lock().unwrap().get(&icon_key) {
     return hit.clone();
   }
   let key = icon_key.clone();
-  let result = tauri::async_runtime::spawn_blocking(move || resolve(&key)).await.ok().flatten();
+  let result = resolve(&key);
   // Window icons are not cached: a window can change its icon and handles get reused.
   if !icon_key.starts_with("hwnd:") {
     let mut cache = CACHE.lock().unwrap();
@@ -59,7 +59,7 @@ fn resolve(key: &str) -> Option<String> {
       "hwnd" => value.parse::<isize>().ok().and_then(window_icon),
       "self" => Some(format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/128x128.png"))
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../icons/128x128.png"))
       )),
       _ => None,
     }

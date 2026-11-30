@@ -22,7 +22,7 @@ use windows::Win32::Media::Audio::{
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::core::{GUID, HSTRING, Interface, implement};
 
-use crate::winrt::{mta_async, mta_init, stream_data_url};
+use crate::winrt::{mta, mta_init, stream_data_url};
 
 // --- Media -----------------------------------------------------------------------------------
 
@@ -101,7 +101,7 @@ fn publish_media(info: Option<MediaInfo>) {
   if *cur != info {
     *cur = info.clone();
     drop(cur);
-    crate::emit("media-changed", info);
+    crate::events::emit(crate::Event::MediaChanged(info));
   }
 }
 
@@ -205,12 +205,10 @@ fn run_media(tx: Sender<Msg>, rx: Receiver<Msg>) {
   }
 }
 
-#[tauri::command]
 pub fn get_media() -> Option<MediaInfo> {
   MEDIA.lock().unwrap().clone()
 }
 
-#[tauri::command]
 pub fn media_control(action: String) -> Result<(), String> {
   if !matches!(action.as_str(), "playpause" | "next" | "previous") {
     return Err(format!("unknown media action: {action}"));
@@ -260,7 +258,7 @@ struct VolumeCallback;
 impl IAudioEndpointVolumeCallback_Impl for VolumeCallback_Impl {
   fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
     if let Some(d) = unsafe { pnotify.as_ref() } {
-      crate::emit("volume-changed", VolumeInfo { level: d.fMasterVolume, muted: d.bMuted.as_bool() });
+      crate::events::emit(crate::Event::VolumeChanged(VolumeInfo { level: d.fMasterVolume, muted: d.bMuted.as_bool() }));
     }
     Ok(())
   }
@@ -303,7 +301,7 @@ fn run_volume() {
           log::warn!("RegisterControlChangeNotify failed: {e}");
         }
         if let Ok(v) = read_volume(&ep) {
-          crate::emit("volume-changed", v);
+          crate::events::emit(crate::Event::VolumeChanged(v));
         }
         current = Some((ep, id));
       }
@@ -316,33 +314,30 @@ fn run_volume() {
   }
 }
 
-#[tauri::command]
-pub async fn get_volume() -> VolumeInfo {
-  mta_async(|| endpoint().and_then(|(ep, _)| read_volume(&ep)))
-    .await
+/// Blocking.
+pub fn get_volume() -> VolumeInfo {
+  mta(|| endpoint().and_then(|(ep, _)| read_volume(&ep)))
     .and_then(|r| r.map_err(|e| log::warn!("get_volume failed: {e}")).ok())
     .unwrap_or_default()
 }
 
-#[tauri::command]
-pub async fn set_volume(level: f32) -> Result<(), String> {
+/// Blocking.
+pub fn set_volume(level: f32) -> Result<(), String> {
   let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { return Err("invalid level".into()) };
-  mta_async(move || {
+  mta(move || {
     let (ep, _) = endpoint()?;
     unsafe { ep.SetMasterVolumeLevelScalar(level, &CHOC_CONTEXT) }
   })
-  .await
   .unwrap_or_else(|| Err(windows::core::Error::empty()))
   .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn set_muted(muted: bool) -> Result<(), String> {
-  mta_async(move || {
+/// Blocking.
+pub fn set_muted(muted: bool) -> Result<(), String> {
+  mta(move || {
     let (ep, _) = endpoint()?;
     unsafe { ep.SetMute(muted, &CHOC_CONTEXT) }
   })
-  .await
   .unwrap_or_else(|| Err(windows::core::Error::empty()))
   .map_err(|e| e.to_string())
 }

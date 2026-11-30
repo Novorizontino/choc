@@ -77,7 +77,7 @@ const IDLE_OUTPUT_GRACE: Duration = Duration::from_secs(3);
 static TARGETS: LazyLock<Mutex<Vec<(String, isize)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 fn collect_targets(app: &AppHandle) -> Vec<(String, isize)> {
-  crate::settings::glass_windows(app)
+  crate::material::glass_windows(app)
     .into_iter()
     .filter_map(|w| Some((w.label().to_string(), w.hwnd().ok()?.0 as isize)))
     .collect()

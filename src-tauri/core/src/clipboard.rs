@@ -19,7 +19,6 @@ use std::time::Duration;
 
 use base64::Engine;
 use serde::Serialize;
-use tauri::Emitter;
 use windows::ApplicationModel::DataTransfer::{
   Clipboard, ClipboardHistoryItem, ClipboardHistoryItemsResultStatus, SetHistoryItemAsContentStatus, StandardDataFormats,
 };
@@ -419,15 +418,9 @@ fn build(st: &mut State) -> ClipboardHistory {
   own_history(st)
 }
 
-fn emit(history: ClipboardHistory) {
-  if let Some(app) = crate::app() {
-    let _ = app.emit_to(crate::popups::CLIPBOARD, "clipboard-changed", history);
-  }
-}
-
 fn emit_if_shown(st: &mut State) {
-  if crate::popups::is_shown(crate::popups::CLIPBOARD) {
-    emit(build(st));
+  if crate::host::menu_shown(crate::host::Menu::Clipboard) {
+    crate::events::emit(crate::Event::ClipboardChanged(build(st)));
   }
 }
 
@@ -579,29 +572,27 @@ pub fn refresh() {
   send(Request::Refresh);
 }
 
-async fn call(make: impl FnOnce(Reply) -> Request) -> Result<(), String> {
+fn call(make: impl FnOnce(Reply) -> Request) -> Result<(), String> {
   let (tx, rx) = channel();
   if !send(make(tx)) {
     return Err("Histórico da área de transferência indisponível".into());
   }
-  tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)))
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|_| "A área de transferência não respondeu".to_string())?
+  rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "A área de transferência não respondeu".to_string())?
 }
 
-#[tauri::command]
-pub async fn get_clipboard_history() -> ClipboardHistory {
-  let empty = ClipboardHistory { enabled: true, items: Vec::new() };
+/// What `get_clipboard_history` gives when the clipboard worker is not available.
+pub fn empty_history() -> ClipboardHistory {
+  ClipboardHistory { enabled: true, items: Vec::new() }
+}
+
+/// Blocking.
+pub fn get_clipboard_history() -> ClipboardHistory {
+  let empty = empty_history();
   let (tx, rx) = channel();
   if !send(Request::Get(tx)) {
     return empty;
   }
-  tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(10)).ok())
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or(empty)
+  rx.recv_timeout(Duration::from_secs(10)).ok().unwrap_or(empty)
 }
 
 fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
@@ -618,27 +609,27 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
   }
 }
 
-#[tauri::command]
-pub async fn paste_clipboard_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
-  call(|tx| Request::Paste(id, tx)).await?;
-  crate::popups::hide(&app, crate::popups::CLIPBOARD)?;
-  tauri::async_runtime::spawn_blocking(|| {
-    std::thread::sleep(Duration::from_millis(60));
-    let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
-    unsafe {
-      SendInput(&inputs, size_of::<INPUT>() as i32);
-    }
-  })
-  .await
-  .map_err(|e| e.to_string())
+/// Blocking, step 1 of a paste: puts the item on the system clipboard. The host then hides the
+/// popup (so the previous window gets focus back) and calls `send_paste_keys`.
+pub fn paste_clipboard_item(id: String) -> Result<(), String> {
+  call(|tx| Request::Paste(id, tx))
 }
 
-#[tauri::command]
-pub async fn delete_clipboard_item(id: String) -> Result<(), String> {
-  call(|tx| Request::Delete(id, tx)).await
+/// Blocking, step 2 of a paste: Ctrl+V into whatever has the focus.
+pub fn send_paste_keys() {
+  std::thread::sleep(Duration::from_millis(60));
+  let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
+  unsafe {
+    SendInput(&inputs, size_of::<INPUT>() as i32);
+  }
 }
 
-#[tauri::command]
-pub async fn clear_clipboard_history() -> Result<(), String> {
-  call(Request::Clear).await
+/// Blocking.
+pub fn delete_clipboard_item(id: String) -> Result<(), String> {
+  call(|tx| Request::Delete(id, tx))
+}
+
+/// Blocking.
+pub fn clear_clipboard_history() -> Result<(), String> {
+  call(Request::Clear)
 }
