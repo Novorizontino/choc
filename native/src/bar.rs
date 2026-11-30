@@ -21,7 +21,7 @@ use slint::{
   Timer, TimerMode, VecModel,
 };
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_A, VK_D, VK_ESCAPE, VK_N, VK_S, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_A, VK_D, VK_ESCAPE, VK_N, VK_S, VK_TAB, VK_X};
 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
@@ -354,6 +354,10 @@ impl Controller {
     {
       let (c, dev) = (self.clone(), dev.clone());
       bar.on_start_clicked(move || c.start_clicked(&dev));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_start_menu(move || c.start_menu(&dev));
     }
     {
       let (c, dev) = (self.clone(), dev.clone());
@@ -803,6 +807,17 @@ impl Controller {
     }
   }
 
+  /// Right-click on Start: what Win+X opens (Choc's power menu next to this Start button, or
+  /// the Windows one).
+  fn start_menu(&self, device: &str) {
+    self.close_menu();
+    if settings::replace_power() {
+      popups::toggle(PopupKind::PowerMenu, self.anchor_on(Some(device), None), "");
+    } else {
+      keyhook::win_combo(Some(VK_X));
+    }
+  }
+
   fn search_clicked(&self, device: &str) {
     self.close_menu();
     if settings::replace_search() {
@@ -864,7 +879,15 @@ impl Controller {
 
   /// `Some(off)`: `off` logical px from the end of the primary bar; `None`: its start.
   fn hotkey_anchor_at(&self, off: Option<f32>) -> Anchor {
-    let primary = appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device);
+    self.anchor_on(None, off)
+  }
+
+  /// Like `hotkey_anchor_at`, on the bar of monitor `device` (None: the primary monitor).
+  fn anchor_on(&self, device: Option<&str>, off: Option<f32>) -> Anchor {
+    let primary = match device {
+      Some(d) => Some(d.to_string()),
+      None => appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device),
+    };
     let slot = primary.and_then(|d| self.bars.borrow().iter().find(|s| s.device == d).cloned());
     let anchor = slot.and_then(|slot| {
       let hwnd = slot.hwnd.get();

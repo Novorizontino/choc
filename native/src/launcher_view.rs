@@ -40,6 +40,10 @@ const TILE_COLS: usize = 6;
 const SCROLL_PAD: f32 = 40.0;
 const FILE_DEBOUNCE: Duration = Duration::from_millis(200);
 const ICON_CACHE_CAP: usize = 400;
+/// Rows rendered beyond each edge of the viewport (the model is virtualized).
+const RENDER_MARGIN: f32 = 360.0;
+/// The window is rebuilt once the viewport comes closer than this to its edge.
+const RENDER_SLACK: f32 = 120.0;
 /// Logical size of the biggest icon (tiles).
 const ICON_LOGICAL: f32 = 34.0;
 
@@ -126,6 +130,9 @@ struct State {
   content_h: f32,
   /// Signature of the browse list currently in the model (skips rebuilding 300+ rows on show).
   browse_sig: Option<u64>,
+  /// Every row of the list; the model holds only the slice `win.0..win.1` around the viewport.
+  all_rows: Vec<LRow>,
+  win: (usize, usize),
 }
 
 struct View {
@@ -415,11 +422,11 @@ impl View {
     };
     let browse = self.st.borrow().query.trim().is_empty();
     let sig = hash_of(laid.rows.iter().map(|r| (r.kind, r.index, r.y as i32, r.label.to_string())).collect::<Vec<_>>());
-    let unchanged = browse && self.st.borrow().browse_sig == Some(sig) && self.model.row_count() == laid.rows.len();
+    let unchanged = browse && self.st.borrow().browse_sig == Some(sig) && self.st.borrow().all_rows.len() == laid.rows.len();
     if !unchanged {
       // While searching, only the rows that were not in the list fade in (React keeps the others).
       let seen: HashSet<(i32, SharedString)> =
-        if browse { HashSet::new() } else { self.model.iter().map(|r| (r.kind, r.label)).collect() };
+        if browse { HashSet::new() } else { self.st.borrow().all_rows.iter().map(|r| (r.kind, r.label.clone())).collect() };
       let rows: Vec<LRow> = laid
         .rows
         .into_iter()
@@ -442,7 +449,9 @@ impl View {
           row
         })
         .collect();
-      self.model.set_vec(rows);
+      let mut st = self.st.borrow_mut();
+      st.all_rows = rows;
+      st.win = (usize::MAX, usize::MAX);
     }
     let cur = {
       let mut st = self.st.borrow_mut();
@@ -462,6 +471,32 @@ impl View {
     } else {
       self.scroll_to_selected(&win);
     }
+    self.sync_window(&win);
+  }
+
+  /// Keeps the model to the rows near the viewport (the list can hold hundreds of rows, and
+  /// each one is a live item tree). Rebuilt only when the viewport nears the slice's edge.
+  fn sync_window(&self, win: &LauncherWindow) {
+    let scroll = -win.get_scroll_y();
+    let mut st = self.st.borrow_mut();
+    let rows = &st.all_rows;
+    let (s, e) = st.win;
+    if s != usize::MAX && e <= rows.len() && (e > s || rows.is_empty()) {
+      let covers_top = s == 0 || rows[s].y <= scroll - RENDER_SLACK;
+      let covers_bottom = e == rows.len() || rows[e - 1].y + rows[e - 1].h >= scroll + LIST_H + RENDER_SLACK;
+      if covers_top && covers_bottom {
+        return;
+      }
+    }
+    let (s, e) = visible_range(rows, scroll - RENDER_MARGIN, scroll + LIST_H + RENDER_MARGIN);
+    let slice: Vec<LRow> = rows[s..e].to_vec();
+    // A row fades in once; scrolling back to it later must not replay the fade.
+    for r in &mut st.all_rows[s..e] {
+      r.fade = false;
+    }
+    st.win = (s, e);
+    drop(st);
+    self.model.set_vec(slice);
   }
 
   /// Like `scrollIntoView({block: 'nearest'})` with the CSS scroll padding.
@@ -484,6 +519,16 @@ impl View {
     if let Some(win) = self.win() {
       win.set_selected(i as i32);
       self.scroll_to_selected(&win);
+      self.sync_window(&win);
+    }
+  }
+
+  /// Hover highlights a row without scrolling: scrolling under a still pointer would hover the
+  /// next row and walk the list on its own.
+  fn hover(&self, i: usize) {
+    self.st.borrow_mut().sel = i;
+    if let Some(win) = self.win() {
+      win.set_selected(i as i32);
     }
   }
 
@@ -510,12 +555,18 @@ impl View {
           let st = self.st.borrow();
           st.row_keys.iter().enumerate().filter(|(_, k)| k.as_deref() == Some(key.as_str())).map(|(i, _)| i).collect()
         };
+        let (s, e) = self.st.borrow().win;
         for i in hits {
-          if let Some(mut row) = self.model.row_data(i) {
+          let row = {
+            let mut st = self.st.borrow_mut();
+            let Some(row) = st.all_rows.get_mut(i) else { continue };
             row.icon = img.clone();
             row.has_icon = true;
             row.glyph = Default::default();
-            self.model.set_row_data(i, row);
+            row.clone()
+          };
+          if i >= s && i < e {
+            self.model.set_row_data(i - s, row);
           }
         }
       }
@@ -762,6 +813,13 @@ fn run_async(action: Action, history: Option<History>) {
   });
 }
 
+/// The rows (sorted by `y`) that overlap `lo..hi`, as an index range.
+fn visible_range(rows: &[LRow], lo: f32, hi: f32) -> (usize, usize) {
+  let s = rows.partition_point(|r| r.y + r.h < lo);
+  let e = rows.partition_point(|r| r.y <= hi).max(s);
+  (s, e)
+}
+
 // --- Public API (UI thread) ------------------------------------------------------------------------
 
 /// Wires the window's callbacks and starts loading apps. Call once at startup.
@@ -803,6 +861,8 @@ pub fn install(win: &LauncherWindow) {
       row_keys: Vec::new(),
       content_h: 0.0,
       browse_sig: None,
+      all_rows: Vec::new(),
+      win: (0, 0),
     }),
     icons: RefCell::new(Lru::new(ICON_CACHE_CAP)),
     pending: RefCell::new(HashSet::new()),
@@ -820,7 +880,14 @@ pub fn install(win: &LauncherWindow) {
     with_view(|v| v.query_changed(&text));
   });
   win.on_hovered(|i| {
-    with_view(|v| v.select(i.max(0) as usize));
+    with_view(|v| v.hover(i.max(0) as usize));
+  });
+  win.on_scrolled(|| {
+    with_view(|v| {
+      if let Some(win) = v.win() {
+        v.sync_window(&win);
+      }
+    });
   });
   win.on_activated(|i, ctrl| {
     with_view(|v| v.activate(i.max(0) as usize, ctrl));
@@ -888,6 +955,18 @@ pub fn hidden() {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn visible_range_keeps_rows_overlapping_the_viewport() {
+    let row = |y: f32, h: f32| LRow { y, h, ..Default::default() };
+    // Three tiles sharing a row, then plain rows every 42 px.
+    let mut rows = vec![row(6.0, 73.0), row(6.0, 73.0), row(6.0, 73.0)];
+    rows.extend((0..20).map(|i| row(83.0 + i as f32 * 42.0, 42.0)));
+    assert_eq!(visible_range(&rows, 0.0, 50.0), (0, 3));
+    assert_eq!(visible_range(&rows, 100.0, 200.0), (3, 6));
+    assert_eq!(visible_range(&rows, 5000.0, 6000.0), (23, 23));
+    assert_eq!(visible_range(&[], 0.0, 100.0), (0, 0));
+  }
 
   #[test]
   fn power_menu_lists_the_five_actions_in_menu_order() {

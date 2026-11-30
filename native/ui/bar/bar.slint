@@ -166,6 +166,8 @@ export component Bar inherits Window {
     out property <float> slide-pos: root.slide;
 
     callback start-clicked();
+    // Right-click on Start: the Win+X menu.
+    callback start-menu();
     callback search-clicked();
     callback task-view-clicked();
     callback app-clicked(int);
@@ -228,7 +230,12 @@ export component Bar inherits Window {
             HorizontalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                StartButton { clicked => { root.start-clicked(); } }
+                StartButton {
+                    clicked => { root.start-clicked(); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
+                    }
+                }
                 if root.show-search: SearchButton { clicked => { root.search-clicked(); } }
                 if root.show-task-view: TaskViewButton { clicked => { root.task-view-clicked(); } }
             }
@@ -295,7 +302,12 @@ export component Bar inherits Window {
             VerticalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                StartButton { clicked => { root.start-clicked(); } }
+                StartButton {
+                    clicked => { root.start-clicked(); }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
+                    }
+                }
                 if root.show-search: SearchButton { clicked => { root.search-clicked(); } }
                 if root.show-task-view: TaskViewButton { clicked => { root.task-view-clicked(); } }
             }
