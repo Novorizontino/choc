@@ -317,19 +317,33 @@ fn sync(app: &AppHandle) {
     }
   }
   for m in wanted {
-    if bars().iter().any(|b| b.device == m.device) {
+    if bars().iter().any(|b| b.device == m.device)
+      || PENDING.lock().unwrap_or_else(|e| e.into_inner()).contains(&m.device)
+    {
       continue;
     }
     let label = (1..)
       .map(|n| format!("bar-{n}"))
       .find(|l| !bars().iter().any(|b| &b.label == l) && app.get_webview_window(l).is_none())
       .unwrap_or_default();
-    if let Err(e) = create_secondary(app, &label, &m) {
-      log::warn!("creating {label} on {} failed: {e}", m.device);
-    }
+    // Reserve the label/device now so a second sync doesn't create a duplicate meanwhile.
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).push(m.device.clone());
+    let app = app.clone();
+    // Building a webview window from the main thread (inside run_on_main_thread or an event
+    // handler) deadlocks on Windows: WebView2 creation waits for messages that thread should
+    // pump (wry#583). Build on a worker thread; Tauri hands the creation to the event loop.
+    std::thread::spawn(move || {
+      if let Err(e) = create_secondary(&app, &label, &m) {
+        log::warn!("creating {label} on {} failed: {e}", m.device);
+      }
+      PENDING.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d != &m.device);
+    });
   }
   crate::backdrop::update_targets(app);
 }
+
+/// Monitors whose secondary bar is being created on a worker thread.
+static PENDING: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 fn create_secondary(app: &AppHandle, label: &str, m: &Monitor) -> Result<(), String> {
   let w = WebviewWindowBuilder::new(app, label, WebviewUrl::App(SECONDARY_URL.into()))
@@ -356,19 +370,33 @@ fn create_secondary(app: &AppHandle, label: &str, m: &Monitor) -> Result<(), Str
   if let Err(e) = w.set_effects(crate::settings::material_effects(&crate::settings::current().material)) {
     log::warn!("set_effects on {label} failed: {e}");
   }
-  let h = HWND(w.hwnd().map_err(|e| e.to_string())?.0);
+  let h = hwnd_val(HWND(w.hwnd().map_err(|e| e.to_string())?.0));
+  // The subclass must be installed from the window's own (main) thread.
+  let label = label.to_string();
+  let device = m.device.clone();
+  app
+    .run_on_main_thread(move || {
+      if let Err(e) = finish_secondary(&w, &label, hwnd(h), device) {
+        log::warn!("docking {label} failed: {e}");
+      }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Main thread: subclass, register and dock a freshly built secondary bar.
+fn finish_secondary(w: &WebviewWindow, label: &str, h: HWND, device: String) -> Result<(), String> {
   attach(h)?;
   bars().push(Bar {
     label: label.into(),
     hwnd: hwnd_val(h),
-    device: m.device.clone(),
+    device,
     registered: false,
     docking: false,
     edge: NO_EDGE,
     revealed: true,
   });
   // dock() shows the window: the capture affinity must be right before that.
-  crate::settings::sync_affinity(&w);
+  crate::settings::sync_affinity(w);
   dock(h);
   crate::autohide::announce(label);
   Ok(())
