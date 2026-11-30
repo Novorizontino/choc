@@ -183,6 +183,17 @@ pub fn get_windows_taskbar_hidden() -> bool {
   PREF_HIDDEN.load(Ordering::SeqCst)
 }
 
+/// True while Choc keeps the taskbar hidden through its forced auto-hide: other apps are then
+/// told it is not auto-hide (tray.rs), as nothing can reveal it. Choc's own queries
+/// (`get_autohide`, before APPLIED is set) always get the real state.
+pub fn hides_autohide_from_apps() -> bool {
+  APPLIED.load(Ordering::SeqCst) && PREF_HIDDEN.load(Ordering::SeqCst)
+}
+
+pub(crate) fn is_own_pid(pid: u32) -> bool {
+  pid == own_pid()
+}
+
 /// Blocking.
 pub fn set_windows_taskbar_hidden(hidden: bool) -> bool {
   PREF_HIDDEN.store(hidden, Ordering::SeqCst);

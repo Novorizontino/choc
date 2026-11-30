@@ -13,7 +13,9 @@
 //! edge of their maximized windows so the bar can be revealed. That strip sat right above a
 //! bottom bar: black, and hit-tested by the app as its resize border. While Choc hides the
 //! taskbar, explorer's autohide registration is dropped (`release_taskbar_autohide`), and given
-//! back on exit (`remove`).
+//! back on exit (`remove`). Electron apps, finding no autohide AppBar, fall back to ABM_GETSTATE
+//! plus the taskbar's edge; the tray host (core/src/tray.rs) answers other apps' ABM_GETSTATE
+//! without ABS_AUTOHIDE while the taskbar is hidden.
 //!
 //! Every bar window lives on the UI thread. No lock is held across SHAppBarMessage: the shell
 //! may send ABN_POSCHANGED re-entrantly while we wait for it.

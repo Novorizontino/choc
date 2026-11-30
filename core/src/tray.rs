@@ -20,6 +20,7 @@ use serde::Serialize;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::ABS_AUTOHIDE;
 use windows::Win32::UI::WindowsAndMessaging::{
   AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon,
   DestroyWindow, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow,
@@ -335,10 +336,34 @@ fn handle_copydata(h: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
       }
     }
   }
+  let hide_autohide = !cds.is_null() && is_foreign_getstate(unsafe { &*cds });
   match forward(WM_COPYDATA, wparam, lparam) {
+    Some(r) if hide_autohide => LRESULT(r.0 & !(ABS_AUTOHIDE as isize)),
     Some(r) => r,
     None => LRESULT(is_tray as isize),
   }
+}
+
+/// An `SHAppBarMessage(ABM_GETSTATE)` from another process while Choc hides the taskbar through
+/// its forced auto-hide. shell32 sends AppBar messages to the topmost `Shell_TrayWnd` (us) as
+/// WM_COPYDATA, dwData = 0: APPBARDATA3264 (40 bytes), then the message (offset 40) and the
+/// caller's process id (offset 48, or 56 in the 64-byte layout). Electron apps, failing to find
+/// an autohide AppBar (appbar.rs drops explorer's registration), still inset maximized windows by
+/// a 1 px reveal strip when this reports ABS_AUTOHIDE and the taskbar sits on that edge; Choc
+/// keeps the taskbar hidden, so the strip is a black line above its bar. Other apps are told the
+/// taskbar is not auto-hide; Choc's own queries get the real state.
+fn is_foreign_getstate(cds: &COPYDATASTRUCT) -> bool {
+  const ABM_GETSTATE: u32 = 4;
+  let len = cds.cbData as usize;
+  if cds.dwData != 0 || cds.lpData.is_null() || len < 52 || !crate::taskbar::hides_autohide_from_apps() {
+    return false;
+  }
+  let at = |off: usize| unsafe { std::ptr::read_unaligned((cds.lpData as *const u8).add(off) as *const u32) };
+  if at(40) != ABM_GETSTATE {
+    return false;
+  }
+  let own = crate::taskbar::is_own_pid(at(48)) || (len >= 60 && crate::taskbar::is_own_pid(at(56)));
+  !own
 }
 
 fn tick(h: HWND) {
