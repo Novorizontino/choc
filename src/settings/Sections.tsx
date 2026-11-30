@@ -86,9 +86,32 @@ export function Appearance({ s, set }: P) {
           { value: 'acrylic', label: 'Acrílico' },
           { value: 'mica', label: 'Mica' },
           { value: 'blur', label: 'Desfoque' },
+          { value: 'gel', label: 'Gel' },
           { value: 'none', label: 'Nenhum' },
         ]}
       />
+      {s.material === 'gel' && (
+        <>
+          <Slider
+            label="Refração"
+            hint="Quanto o gel entorta o que está atrás da janela"
+            min={0}
+            max={100}
+            value={Math.round(s.gelRefraction * 100)}
+            display={pct(s.gelRefraction)}
+            onChange={(v) => set({ gelRefraction: v / 100 }, SLIDER_DELAY)}
+          />
+          <Slider
+            label="Desfoque do gel"
+            min={0}
+            max={100}
+            value={Math.round(s.gelBlur * 100)}
+            display={pct(s.gelBlur)}
+            onChange={(v) => set({ gelBlur: v / 100 }, SLIDER_DELAY)}
+          />
+          <p className="row__hint">Com o Gel ativo, as janelas do Choc não aparecem em prints e gravações.</p>
+        </>
+      )}
       <Segmented
         label="Tema"
         value={s.theme}

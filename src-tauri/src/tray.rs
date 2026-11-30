@@ -538,6 +538,7 @@ pub fn toggle_tray_flyout(app: AppHandle, anchor_x: f64) -> Result<(), String> {
   crate::popups::hide_others(&app, crate::popups::TRAY);
   position_flyout(&app, &tray).map_err(|e| e.to_string())?;
   tray.show().map_err(|e| e.to_string())?;
+  crate::backdrop::refresh_soon();
   let _ = tray.set_focus();
   if let Ok(h) = tray.hwnd() {
     crate::windows_list::force_foreground(HWND(h.0));
@@ -549,6 +550,7 @@ pub fn toggle_tray_flyout(app: AppHandle, anchor_x: f64) -> Result<(), String> {
 pub fn resize_tray_flyout(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
   let tray = app.get_webview_window("tray").ok_or("missing tray window")?;
   tray.set_size(LogicalSize::new(width, height)).map_err(|e| e.to_string())?;
+  crate::backdrop::refresh_soon();
   position_flyout(&app, &tray).map_err(|e| e.to_string())
 }
 

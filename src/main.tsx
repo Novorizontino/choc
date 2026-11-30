@@ -10,6 +10,7 @@ import './launcher/launcher.css'
 import './center/center.css'
 import './quick/quick.css'
 import { GlassFilters } from './GlassFilters'
+import { GelBackdrop } from './GelBackdrop'
 import { Bar } from './bar/Bar'
 import { TrayView } from './TrayView'
 import { SettingsView } from './settings/SettingsView'
@@ -37,6 +38,7 @@ const Screen = screens[view ?? ''] ?? (() => <Bar />)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <GlassFilters />
+    <GelBackdrop />
     <Screen />
   </StrictMode>,
 )

@@ -6,6 +6,8 @@ export const defaultSettings: Settings = {
   tintOpacity: 0.22,
   accentTint: 0.6,
   material: 'none',
+  gelRefraction: 0.5,
+  gelBlur: 0.4,
   theme: 'auto',
   barHeight: 40,
   appAlignment: 'center',

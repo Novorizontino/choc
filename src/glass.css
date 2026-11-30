@@ -220,15 +220,61 @@ img {
   }
 }
 
-/* No native material: the desktop shows straight through the tinted glass.
-   Keep text and icons readable over any wallpaper or window behind the bar. */
-[data-material='none'] .bar,
-[data-material='none'] .glass {
-  text-shadow: 0 1px 2px oklch(0 0 0 / 0.55);
+/* Readability shadow: --bar-ts / --panel-ts / --bar-ics come from applyTheme (contrast.ts):
+   dark shadow under light text, light shadow under dark text, faded out on solid tints. */
+.bar,
+.mini__bar {
+  --text: var(--bar-text);
+  --muted: var(--bar-muted);
+  --line: var(--bar-line);
+  color: var(--text);
+  text-shadow: var(--bar-ts, none);
+  font-weight: 500;
 }
-[data-material='none'] .bar img,
-[data-material='none'] .bar svg {
-  filter: drop-shadow(0 1px 1.5px oklch(0 0 0 / 0.45));
+.bar img,
+.bar svg,
+.mini__bar img,
+.mini__bar svg {
+  filter: drop-shadow(0 1px 1.5px var(--bar-ics, transparent));
+}
+.panel,
+.tray {
+  text-shadow: var(--panel-ts, none);
+}
+
+/* ---------- Gel material ---------- */
+
+/* Backdrop capture, refracted: behind all content. Size, border-image and filter are set
+   inline by GelBackdrop.tsx (it reaches past the window by --gel-pad). */
+.gel-backdrop {
+  position: fixed;
+  z-index: -1;
+  pointer-events: none;
+  border-style: solid;
+  border-color: transparent;
+  will-change: filter;
+}
+
+/* Liquid-glass lensing: brighter rim and inner glow along the edges, thicker at the top */
+[data-material='gel'] .glass {
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 0 0 1px oklch(1 0 0 / 0.22),
+    inset 0 0 10px oklch(1 0 0 / 0.2),
+    inset 0 0 26px oklch(1 0 0 / 0.1),
+    inset 0 -1px 0 oklch(1 0 0 / 0.14),
+    var(--glass-shadow);
+}
+[data-material='gel'] .bar {
+  box-shadow:
+    inset 0 1px 0 var(--glass-edge),
+    inset 0 0 10px oklch(1 0 0 / 0.18),
+    inset 0 -2px 6px oklch(1 0 0 / 0.14),
+    0 2px 10px oklch(0.06 0.03 255 / 0.28);
+}
+/* settings preview: the mini backdrop is plain CSS, so refract it with backdrop-filter */
+.refract[data-material='gel'] .mini__bar {
+  backdrop-filter: blur(var(--gel-a, 1px)) url(#choc-gel) blur(var(--gel-b, 5px)) saturate(190%);
 }
 
 /* Panels hold reading content: they follow the transparency slider, one step denser

@@ -3,6 +3,7 @@
 
 mod appbar;
 mod audio;
+mod backdrop;
 mod brightness;
 mod icons;
 mod keyhook;

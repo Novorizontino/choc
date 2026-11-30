@@ -120,6 +120,7 @@ fn just_blur_hidden(label: &'static str) -> bool {
 /// Brings a popup to the front with keyboard focus inside its webview.
 fn show_focused(win: &WebviewWindow) -> tauri::Result<()> {
   win.show()?;
+  crate::backdrop::refresh_soon();
   if let Ok(h) = win.hwnd() {
     crate::windows_list::force_foreground(HWND(h.0));
   }
@@ -250,6 +251,7 @@ pub fn resize_quick_settings(app: AppHandle, width: f64, height: f64) -> Result<
     return Err("invalid size".into());
   }
   win.set_size(LogicalSize::new(width.clamp(200.0, 800.0), height.clamp(100.0, 1200.0))).map_err(|e| e.to_string())?;
+  crate::backdrop::refresh_soon();
   position_quick(&app, &win).map_err(|e| e.to_string())
 }
 

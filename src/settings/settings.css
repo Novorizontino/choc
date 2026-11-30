@@ -200,3 +200,8 @@
 .mini__clock span {
   color: var(--muted);
 }
+
+.row__hint:is(p) {
+  margin: 0;
+  padding: 0 2px;
+}

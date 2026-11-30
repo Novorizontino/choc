@@ -3,6 +3,7 @@
 // only these wrappers. Rust structs use #[serde(rename_all = "camelCase")].
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 
 /** A top-level window that would appear on the Windows taskbar. */
 export interface AppWindow {
@@ -51,8 +52,15 @@ export interface Settings {
   tintOpacity: number
   /** How strongly the accent colours the glass, 0..1 (0 = neutral grey glass). */
   accentTint: number
-  /** Native window material behind the webview. 'none' = fully transparent. */
-  material: 'acrylic' | 'mica' | 'blur' | 'none'
+  /** Native window material behind the webview. 'none' = fully transparent.
+   *  'gel' = no native material; the backend streams a capture of what is behind each Choc
+   *  window (`backdrop` event) and the UI refracts and blurs it like the Novorizontino gel.
+   *  While 'gel' is on, Choc windows are excluded from screen capture (screenshots, OBS). */
+  material: 'acrylic' | 'mica' | 'blur' | 'none' | 'gel'
+  /** Gel refraction strength, 0..1 (displacement of the backdrop). */
+  gelRefraction: number
+  /** Gel blur, 0..1 (0 = sharp, 1 = heavily frosted). */
+  gelBlur: number
   theme: 'auto' | 'dark' | 'light'
   /** Bar height in logical px, 32..56. The backend re-docks the AppBar when it changes. */
   barHeight: number
@@ -174,6 +182,15 @@ export interface VolumeInfo {
 }
 
 export type PowerAction = 'shutdown' | 'restart' | 'sleep' | 'lock' | 'signout'
+
+/** What is behind one Choc window, for the gel material. */
+export interface Backdrop {
+  /** JPEG data URL of the screen area under the window (may be downscaled). */
+  image: string
+  /** Logical size of the window it covers (draw the image stretched to this). */
+  width: number
+  height: number
+}
 
 export type TrayButton = 'left' | 'right' | 'double' | 'middle'
 
@@ -297,6 +314,11 @@ export const events = {
     listen<TrayIcon[]>('tray-changed', (e) => cb(e.payload)),
   onTaskbarHiddenChanged: (cb: (hidden: boolean) => void): Promise<UnlistenFn> =>
     listen<boolean>('taskbar-hidden-changed', (e) => cb(e.payload)),
+  /** Gel material only: emitted to each visible Choc window when what is behind it changes. */
+  /** Listens on the current window only (global `listen` would also get other windows' frames).
+   *  The backend sends with `emit_to(<window label>, "backdrop", ..)`. */
+  onBackdrop: (cb: (b: Backdrop) => void): Promise<UnlistenFn> =>
+    getCurrentWebviewWindow().listen<Backdrop>('backdrop', (e) => cb(e.payload)),
   onSettingsChanged: (cb: (s: Settings) => void): Promise<UnlistenFn> =>
     listen<Settings>('settings-changed', (e) => cb(e.payload)),
   onLauncherShown: (cb: (mode: 'apps' | 'search') => void): Promise<UnlistenFn> =>

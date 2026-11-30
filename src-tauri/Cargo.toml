@@ -23,6 +23,7 @@ tauri = { version = "2.13.0", features = [] }
 tauri-plugin-single-instance = "2"
 png = "0.18"
 base64 = "0.22"
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.62"
@@ -52,7 +53,11 @@ features = [
   "Win32_System_Ole",
   "Win32_System_Power",
   "Win32_System_Shutdown",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",

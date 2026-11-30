@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { events, shell, type Settings } from '../shell'
 import { isTauri, listenSafe } from '../util'
 import { defaultSettings } from './defaults'
+import { lerp, onAccent, oklabL, surfaceInk } from './contrast'
 
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
@@ -18,7 +19,8 @@ export function applyTheme(s: Settings, dark: boolean) {
   st.setProperty('--accent-strong', `color-mix(in oklch, var(--accent), ${isDark ? 'white' : 'black'} 18%)`)
   st.setProperty('--accent-soft', 'color-mix(in oklch, var(--accent) 22%, transparent)')
   st.setProperty('--accent-ink', 'color-mix(in oklch, var(--accent), black 62%)')
-  st.setProperty('--on-accent', 'oklch(0.99 0 0)')
+  const accentL = oklabL(s.accent)
+  st.setProperty('--on-accent', onAccent(accentL))
 
   // neutral base mixed with the accent by accentTint, then made translucent by tintOpacity
   const base = isDark ? 'oklch(0.2 0.012 255)' : 'oklch(0.98 0.004 250)'
@@ -29,6 +31,29 @@ export function applyTheme(s: Settings, dark: boolean) {
   const panel = Math.min(1, clamp01(s.tintOpacity) + 0.2)
   st.setProperty('--panel-tint', `color-mix(in oklch, ${tinted} ${Math.round(panel * 100)}%, transparent)`)
   st.setProperty('--bar-h', `${s.barHeight}px`)
+
+  // Text contrast (see contrast.ts): bar and panels have different effective opacities.
+  const baseL = isDark ? 0.2 : 0.98
+  const tintL = lerp(baseL, accentL, clamp01(s.accentTint))
+  const flat = s.material === 'none' || s.material === 'gel'
+  const barInk = surfaceInk(clamp01(s.tintOpacity), tintL, flat)
+  const panelInk = surfaceInk(panel, tintL, flat)
+  st.setProperty('--text', panelInk.text)
+  st.setProperty('--muted', panelInk.muted)
+  st.setProperty('--line', panelInk.line)
+  st.setProperty('--field-bg', panelInk.fieldBg)
+  st.setProperty('--card-bg', panelInk.fieldBg)
+  st.setProperty('--panel-ts', panelInk.textShadow)
+  st.setProperty('--bar-text', barInk.text)
+  st.setProperty('--bar-muted', barInk.muted)
+  st.setProperty('--bar-line', barInk.line)
+  st.setProperty('--bar-ts', barInk.textShadow)
+  st.setProperty('--bar-ics', barInk.iconShadow)
+
+  // Gel: blur radii for the CSS filter chain (blur(a) url(#choc-gel) blur(b) saturate)
+  const gb = clamp01(s.gelBlur)
+  st.setProperty('--gel-a', `${(gb * 3).toFixed(2)}px`)
+  st.setProperty('--gel-b', `${(gb * 14).toFixed(2)}px`)
 }
 
 /**

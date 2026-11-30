@@ -102,6 +102,7 @@ pub fn dock() {
     );
   }
   DOCKING.store(false, Ordering::SeqCst);
+  crate::backdrop::refresh_soon();
 }
 
 /// True when the foreground window (not Choc, not the desktop) covers its whole monitor:

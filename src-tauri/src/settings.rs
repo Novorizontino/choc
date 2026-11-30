@@ -33,6 +33,8 @@ pub struct Settings {
   pub web_search: String,
   pub replace_quick_settings: bool,
   pub show_battery_percent: bool,
+  pub gel_refraction: f64,
+  pub gel_blur: f64,
 }
 
 impl Default for Settings {
@@ -57,6 +59,8 @@ impl Default for Settings {
       web_search: "google".into(),
       replace_quick_settings: true,
       show_battery_percent: true,
+      gel_refraction: 0.5,
+      gel_blur: 0.4,
     }
   }
 }
@@ -84,9 +88,11 @@ impl Settings {
     };
     self.tint_opacity = unit(self.tint_opacity, d.tint_opacity);
     self.accent_tint = unit(self.accent_tint, d.accent_tint);
+    self.gel_refraction = unit(self.gel_refraction, d.gel_refraction);
+    self.gel_blur = unit(self.gel_blur, d.gel_blur);
     self.bar_height =
       if self.bar_height.is_finite() { self.bar_height.round().clamp(32.0, 56.0) } else { d.bar_height };
-    self.material = one_of(&self.material, &["acrylic", "mica", "blur", "none"], &d.material);
+    self.material = one_of(&self.material, &["acrylic", "mica", "blur", "none", "gel"], &d.material);
     self.theme = one_of(&self.theme, &["auto", "dark", "light"], &d.theme);
     self.app_alignment = one_of(&self.app_alignment, &["left", "center"], &d.app_alignment);
     self.web_search = one_of(&self.web_search, &["google", "bing", "duckduckgo"], &d.web_search);
@@ -160,8 +166,12 @@ pub fn bar_height() -> f64 {
   BAR_HEIGHT.load(Ordering::SeqCst) as f64
 }
 
-/// Applies the native material to every Choc window.
+/// Applies the native material to every Choc window. 'gel' has no native material: the windows
+/// are excluded from screen capture and the backdrop service streams what is behind them.
 pub fn apply_material(app: &AppHandle, material: &str) {
+  use windows::Win32::Foundation::HWND;
+  use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
+  let gel = material == "gel";
   let effects = match material {
     "acrylic" => Some(EffectsBuilder::new().effect(Effect::Acrylic).build()),
     "mica" => Some(EffectsBuilder::new().effect(Effect::Mica).build()),
@@ -174,6 +184,20 @@ pub fn apply_material(app: &AppHandle, material: &str) {
     {
       log::warn!("set_effects({material}) on {label} failed: {e}");
     }
+    // Every Choc window is created at startup (tauri.conf.json) and keeps its affinity while
+    // hidden, so setting it here covers windows shown later.
+    if let Some(w) = app.get_webview_window(label)
+      && let Ok(h) = w.hwnd()
+      && let Err(e) = unsafe { SetWindowDisplayAffinity(HWND(h.0), if gel { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) }
+    {
+      // WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004+; without it the gel shows Choc itself.
+      log::warn!("SetWindowDisplayAffinity on {label} failed: {e}");
+    }
+  }
+  if gel {
+    crate::backdrop::start(app);
+  } else {
+    crate::backdrop::stop();
   }
 }
 
@@ -196,6 +220,7 @@ pub fn set_settings(app: AppHandle, settings: Settings) -> Result<Settings, Stri
     crate::appbar::request_redock();
   }
   let _ = app.emit("settings-changed", new.clone());
+  crate::backdrop::refresh_soon();
   Ok(new)
 }
 
@@ -206,6 +231,7 @@ pub fn open_settings(app: AppHandle) -> Result<(), String> {
     let _ = w.unminimize();
   }
   w.show().map_err(|e| e.to_string())?;
+  crate::backdrop::refresh_soon();
   let _ = w.set_focus();
   if let Ok(h) = w.hwnd() {
     crate::windows_list::force_foreground(windows::Win32::Foundation::HWND(h.0));
