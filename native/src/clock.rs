@@ -42,6 +42,24 @@ pub fn format_time(t: &LocalTime, clock24h: bool, seconds: bool) -> String {
   }
 }
 
+/// Hour digits only (vertical bar): `HH`, or `hh` in 12 h.
+pub fn format_hour(t: &LocalTime, clock24h: bool) -> String {
+  let h = if clock24h {
+    t.hour
+  } else {
+    match t.hour % 12 {
+      0 => 12,
+      h => h,
+    }
+  };
+  format!("{h:02}")
+}
+
+/// `dd/mm` (vertical bar)
+pub fn format_day_month(t: &LocalTime) -> String {
+  format!("{:02}/{:02}", t.day, t.month)
+}
+
 /// `dd/mm/yyyy`
 pub fn format_date(t: &LocalTime) -> String {
   format!("{:02}/{:02}/{:04}", t.day, t.month, t.year)

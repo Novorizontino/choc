@@ -3,25 +3,32 @@ import { AppItem } from "../types.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
 
 // One app button (.app): icon + running / active indicator. Pure view: AppStrip owns the
-// TouchArea (it has to stay put while the button is dragged).
+// TouchArea (it has to stay put while the button is dragged). On a vertical bar the button is
+// square and the indicator sits on the outer side (`edge` 0 = left, 2 = right).
 export component AppButton inherits GlassSurface {
     in property <AppItem> item;
     in property <bool> dragging;
+    in property <bool> vertical;
+    in property <int> edge: 1;
 
-    width: Theme.app-w;
+    width: vertical ? Theme.btn : Theme.app-w;
     height: Theme.btn;
     active: item.active;
     opacity: dragging ? 0.9 : 1;
 
-    // The icon lifts and grows on hover (spring), and shrinks while pressed.
+    property <length> lift: root.pressed ? 0px : root.hovered ? 2px : 0px;
+    // Length of the running indicator: none, dot, multi-window, active.
+    property <length> ind: !root.item.running ? 0px : root.item.active ? 16px : root.item.multi ? 8px : 4px;
+
+    // The icon lifts (towards the screen) and grows on hover (spring), and shrinks while pressed.
     icon-box := Rectangle {
-        x: (parent.width - Theme.ico) / 2;
-        y: (parent.height - Theme.ico) / 2 + (root.pressed ? 0px : root.hovered ? -2px : 0px);
+        x: (parent.width - Theme.ico) / 2 + (root.vertical ? (root.edge == 2 ? -root.lift : root.lift) : 0px);
+        y: (parent.height - Theme.ico) / 2 + (root.vertical ? 0px : -root.lift);
         width: Theme.ico;
         height: Theme.ico;
         transform-scale-x: root.pressed ? 0.92 : root.hovered ? 1.06 : 1;
         transform-scale-y: root.pressed ? 0.92 : root.hovered ? 1.06 : 1;
-        animate y, transform-scale-x, transform-scale-y {
+        animate x, y, transform-scale-x, transform-scale-y {
             duration: root.pressed ? 60ms : Theme.dur-2;
             easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
         }
@@ -41,13 +48,13 @@ export component AppButton inherits GlassSurface {
 
     // Running dot; wider when the group has several windows, a long accent pill when active.
     Rectangle {
-        height: 3px;
-        width: !root.item.running ? 0px : root.item.active ? 16px : root.item.multi ? 8px : 4px;
-        x: (parent.width - self.width) / 2;
-        y: parent.height - Theme.bar-h * 0.05 - self.height;
+        width: root.vertical ? 3px : root.ind;
+        height: root.vertical ? root.ind : 3px;
+        x: root.vertical ? (root.edge == 2 ? parent.width - Theme.bar-h * 0.04 - 3px : Theme.bar-h * 0.04) : (parent.width - self.width) / 2;
+        y: root.vertical ? (parent.height - self.height) / 2 : parent.height - Theme.bar-h * 0.05 - self.height;
         border-radius: 1.5px;
         background: root.item.active ? Theme.accent-strong : Theme.muted;
         opacity: root.item.running ? 1 : 0;
-        animate width, opacity, background { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+        animate width, height, opacity, background { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
     }
 }

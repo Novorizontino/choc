@@ -8,12 +8,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar;
+mod autohide;
 mod bar;
 mod clock;
 mod diag;
 mod dwm;
 mod groups;
 mod icon_cache;
+mod layout;
 mod status;
 mod theme;
 
@@ -40,9 +42,7 @@ slint::include_modules!();
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
 
 struct Ui {
-  bar: Bar,
   popup: Popup,
-  bar_hwnd: Cell<isize>,
   popup_hwnd: Cell<isize>,
   popup_open: Cell<bool>,
   /// Foreground window before the popup was shown, given back on hide.
@@ -106,6 +106,13 @@ impl CustomApplicationHandler for Handler {
     }
     EventResult::Propagate
   }
+}
+
+/// The (spike) popup is open on the monitor of the bar `device` (it opens on the primary one):
+/// that bar stays revealed while auto-hide is on.
+pub(crate) fn bar_has_open_popup(device: &str) -> bool {
+  ui().is_some_and(|u| u.popup_open.get())
+    && appbar::monitors().iter().any(|m| m.primary && m.device == device)
 }
 
 /// Primary monitor: (work area, effective DPI scale).
@@ -198,8 +205,7 @@ fn install_host() {
     settings_hwnd: || 0,
     request_reregister: appbar::request_reregister,
     request_redock: appbar::request_redock,
-    // One bar on the primary monitor for now (multi-monitor is phase 2b).
-    request_sync: || {},
+    request_sync: layout::request_sync,
     request_zorder: appbar::request_zorder,
   });
   keyhook::set_handler(on_hotkey);
@@ -217,22 +223,12 @@ fn cleanup() {
   taskbar::restore_for_exit();
 }
 
-/// Runs once the event loop is up and the bar window exists.
+/// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popup.
 fn init_windows(timers: &'static Timers) {
   let Some(ui) = ui() else { return };
-  let Some(bar) = hwnd_of(ui.bar.window()) else {
-    eprintln!("[init] bar has no HWND yet, retrying");
-    Timer::single_shot(Duration::from_millis(16), move || init_windows(timers));
-    return;
-  };
   let s = settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
-  ui.bar_hwnd.set(bar.0 as isize);
-  dwm::backdrop(bar, false, &s.material, dark);
-  appbar::set_height(s.bar_height);
-  if let Err(e) = appbar::init(bar) {
-    eprintln!("[appbar] {e}");
-  }
+  layout::apply_layout();
 
   // Create the popup now (off screen) so showing it later is only a visibility change.
   if let Err(e) = ui.popup.show() {
@@ -338,13 +334,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   install_host();
   settings::init();
 
-  let bar = Bar::new()?;
   let popup = Popup::new()?;
   popup.window().set_position(PhysicalPosition::new(-32000, -32000));
   popup.on_dismiss(|| hide_popup(false));
 
-  let (_, scale) = primary_monitor();
-  let _controller = bar::install(&bar, event_rx, scale);
+  let _controller = bar::install(event_rx);
   // The popup is a separate component with its own copy of the `Theme` global.
   {
     let s = settings::current();
@@ -354,9 +348,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   UI.with(|u| {
     *u.borrow_mut() = Some(Rc::new(Ui {
-      bar: bar.clone_strong(),
       popup: popup.clone_strong(),
-      bar_hwnd: Cell::new(0),
       popup_hwnd: Cell::new(0),
       popup_open: Cell::new(false),
       prev_fg: Cell::new(0),
@@ -365,7 +357,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   });
 
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
-  bar.show()?;
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));
 
   // Modules the bar uses. The rest (audio devices, radios, brightness, notifications, clipboard)

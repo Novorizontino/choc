@@ -3,7 +3,7 @@ import { GlassButton } from "../widgets/glass-button.slint";
 import { WifiBarsIcon, EthernetIcon, GlobeOffIcon, SpeakerIcon, BatteryIcon } from "../widgets/icons.slint";
 
 // Network / volume / battery in one button that opens the quick settings. The wheel over the
-// speaker changes the volume.
+// speaker changes the volume. On a vertical bar the icons are stacked.
 export component StatusGroup inherits GlassButton {
     // "wifi", "ethernet" or "none"
     in property <string> net-kind: "none";
@@ -15,11 +15,21 @@ export component StatusGroup inherits GlassButton {
     in property <int> battery-percent;
     in property <bool> battery-charging;
     in property <bool> show-percent;
+    in property <bool> vertical;
     callback wheel(float);
 
-    width: row.preferred-width + Theme.bar-h * 0.5;
+    // Vertical stack: 7px padding, 8px spacing; the speaker is the second icon.
+    property <int> v-icons: root.battery-present ? 3 : 2;
+    property <length> v-spk-y: 7px + Theme.ico-sm + 8px;
 
+    width: root.vertical ? Theme.btn : row.preferred-width + Theme.bar-h * 0.5;
+    height: root.vertical
+        ? 14px + root.v-icons * Theme.ico-sm + (root.v-icons - 1) * 8px + (root.battery-present && root.show-percent ? 14px : 0px)
+        : Theme.btn;
+
+    // Horizontal row. It always exists (its width sizes the button) and is hidden when vertical.
     row := HorizontalLayout {
+        visible: !root.vertical;
         x: Theme.bar-h * 0.25;
         width: parent.width - Theme.bar-h * 0.5;
         spacing: 7px;
@@ -47,8 +57,44 @@ export component StatusGroup inherits GlassButton {
             }
         }
     }
+    if root.vertical: VerticalLayout {
+        padding-top: 7px;
+        padding-bottom: 7px;
+        spacing: 8px;
+        alignment: center;
+        cross-axis-alignment: center;
+        if root.net-kind == "wifi": WifiBarsIcon { size: Theme.ico-sm; bars: root.net-bars; warn: root.net-warn; }
+        if root.net-kind == "ethernet" && !root.net-warn: EthernetIcon { size: Theme.ico-sm; }
+        if root.net-kind == "ethernet" && root.net-warn: WifiBarsIcon { size: Theme.ico-sm; bars: 0; warn: true; }
+        if root.net-kind == "none": GlobeOffIcon { size: Theme.ico-sm; }
+        SpeakerIcon { size: Theme.ico-sm; waves: root.vol-waves; muted: root.vol-silent; }
+        if root.battery-present: VerticalLayout {
+            spacing: 2px;
+            cross-axis-alignment: center;
+            BatteryIcon {
+                size: Theme.ico-sm;
+                percent: root.battery-percent;
+                charging: root.battery-charging;
+                ink: root.battery-percent < 20 && !root.battery-charging ? Theme.warn : Theme.text;
+            }
+            if root.show-percent: Text {
+                text: root.battery-percent + "%";
+                color: Theme.text;
+                font-size: 10px;
+                font-weight: 550;
+                horizontal-alignment: center;
+            }
+        }
+    }
     // Wheel over the speaker only (like the web bar).
     scrolled(e) => {
+        if (root.vertical) {
+            if (root.mouse-y >= root.v-spk-y - 4px && root.mouse-y <= root.v-spk-y + Theme.ico-sm + 4px) {
+                root.wheel(e.delta-y / 1px);
+                return accept;
+            }
+            return reject;
+        }
         if (root.mouse-x >= row.x + spk.x - 4px && root.mouse-x <= row.x + spk.x + spk.width + 4px) {
             root.wheel(e.delta-y / 1px);
             return accept;

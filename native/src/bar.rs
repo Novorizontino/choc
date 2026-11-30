@@ -15,12 +15,17 @@ use choc_core::power::{self, BatteryStatus};
 use choc_core::settings::{self, Settings};
 use choc_core::windows_list::{self, AppWindow};
 use choc_core::{Event, keyhook, network, taskbar};
-use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel, Weak};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{
+  ComponentHandle, Image, Model, ModelRc, PhysicalPosition, PhysicalSize, Rgba8Pixel, SharedPixelBuffer, SharedString,
+  Timer, TimerMode, VecModel,
+};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_D, VK_N, VK_S, VK_TAB};
 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
-use crate::{AppItem, Bar, Theme, clock, status, theme};
+use crate::{AppItem, Bar, Theme, appbar, clock, dwm, status, theme};
 
 const ICON_CACHE_CAP: usize = 160;
 const ICON_RETRY: Duration = Duration::from_secs(15);
@@ -36,6 +41,10 @@ struct State {
   groups: Vec<AppGroup>,
   cycle: HashMap<String, usize>,
   menu_key: Option<String>,
+  /// Device of the bar the action strip is open on.
+  menu_bar: Option<String>,
+  pinned_count: i32,
+  taskbar_hidden: bool,
   /// Foreground window when the action strip opened (a change closes it).
   menu_fg: isize,
   volume: Option<VolumeInfo>,
@@ -45,8 +54,18 @@ struct State {
   clock_gen: u32,
 }
 
+/// One bar window (one per monitor).
+struct Slot {
+  /// Device name of its monitor.
+  device: String,
+  bar: Bar,
+  /// 0 until the window exists.
+  hwnd: Cell<isize>,
+}
+
 pub struct Controller {
-  bar: Weak<Bar>,
+  bars: RefCell<Vec<Rc<Slot>>>,
+  /// Shared by every bar.
   model: Rc<VecModel<AppItem>>,
   st: RefCell<State>,
   icons: RefCell<Lru<Image>>,
@@ -62,7 +81,7 @@ thread_local! {
   static CTL: RefCell<Option<Rc<Controller>>> = const { RefCell::new(None) };
 }
 
-fn with_ctl(f: impl FnOnce(&Controller)) {
+pub fn with_ctl(f: impl FnOnce(&Rc<Controller>)) {
   if let Some(c) = CTL.with(|c| c.borrow().clone()) {
     f(&c);
   }
@@ -80,13 +99,14 @@ pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
   ((bar_h * 0.6 * scale as f64).round() as u32).clamp(16, 64)
 }
 
-/// Creates the controller, wires the bar's callbacks, loads the initial state in the background
-/// and starts draining the core's events. `rx` comes from `choc_core::events::subscribe()`.
-pub fn install(bar: &Bar, rx: std::sync::mpsc::Receiver<Event>, scale: f32) -> Rc<Controller> {
+/// Creates the controller (it has no bars yet: `layout::apply_layout` adds one per monitor),
+/// loads the initial state in the background and starts draining the core's events. `rx` comes
+/// from `choc_core::events::subscribe()`.
+pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
   let settings = settings::current();
   let (icon_tx, icon_rx) = channel::<(String, u32)>();
   let ctl = Rc::new(Controller {
-    bar: bar.as_weak(),
+    bars: RefCell::new(Vec::new()),
     model: Rc::new(VecModel::default()),
     st: RefCell::new(State {
       settings,
@@ -97,6 +117,9 @@ pub fn install(bar: &Bar, rx: std::sync::mpsc::Receiver<Event>, scale: f32) -> R
       groups: Vec::new(),
       cycle: HashMap::new(),
       menu_key: None,
+      menu_bar: None,
+      pinned_count: 0,
+      taskbar_hidden: false,
       menu_fg: 0,
       volume: None,
       battery: None,
@@ -107,13 +130,12 @@ pub fn install(bar: &Bar, rx: std::sync::mpsc::Receiver<Event>, scale: f32) -> R
     icons: RefCell::new(Lru::new(ICON_CACHE_CAP)),
     pending: RefCell::new(HashSet::new()),
     failed: RefCell::new(HashMap::new()),
-    icon_px: Cell::new(icon_pixels(settings::bar_height(), scale)),
+    icon_px: Cell::new(icon_pixels(settings::bar_height(), 1.0)),
     icon_tx,
     menu_timer: Timer::default(),
     clock_timer: Timer::default(),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
-  bar.set_apps(slint::ModelRc::from(ctl.model.clone()));
 
   // Icon worker: Shell icon extraction is slow, so it runs on one background thread. The decoded
   // pixels (Send) come back to the UI thread, which builds the `slint::Image`.
@@ -133,9 +155,6 @@ pub fn install(bar: &Bar, rx: std::sync::mpsc::Receiver<Event>, scale: f32) -> R
     }
   });
 
-  ctl.wire(bar);
-  ctl.apply_settings();
-
   // Initial state: the same getters the Tauri commands use. Events that arrive first win.
   spawn("initial", || {
     let pinned = pinned::get_pinned();
@@ -152,17 +171,161 @@ pub fn install(bar: &Bar, rx: std::sync::mpsc::Receiver<Event>, scale: f32) -> R
 }
 
 impl Controller {
-  fn bar(&self) -> Option<Bar> {
-    self.bar.upgrade()
+  /// Runs `f` on every bar (a snapshot: `f` may call back into the controller).
+  fn each(&self, f: impl Fn(&Bar)) {
+    let bars: Vec<Bar> = self.bars.borrow().iter().map(|s| s.bar.clone_strong()).collect();
+    for b in &bars {
+      f(b);
+    }
   }
 
-  fn wire(self: &Rc<Self>, bar: &Bar) {
+  fn slot_by_hwnd(&self, h: isize) -> Option<Rc<Slot>> {
+    self.bars.borrow().iter().find(|s| s.hwnd.get() == h).cloned()
+  }
+
+  // --- bars (one per monitor) -------------------------------------------------------------------
+
+  /// Adds and removes bars so there is exactly one per monitor in `wanted`. UI thread.
+  pub fn sync_bars(self: &Rc<Self>, wanted: &[appbar::Monitor]) {
+    let gone: Vec<String> = self
+      .bars
+      .borrow()
+      .iter()
+      .filter(|s| !wanted.iter().any(|m| m.device == s.device))
+      .map(|s| s.device.clone())
+      .collect();
+    for d in gone {
+      self.remove_bar(&d);
+    }
+    for m in wanted {
+      if !self.bars.borrow().iter().any(|s| s.device == m.device) {
+        self.add_bar(&m.device);
+      }
+    }
+  }
+
+  fn add_bar(self: &Rc<Self>, device: &str) {
+    let bar = match Bar::new() {
+      Ok(b) => b,
+      Err(e) => {
+        eprintln!("[bar] could not create a bar for {device}: {e}");
+        return;
+      }
+    };
+    // Place it on its monitor before the first show, so it opens with that monitor's scale.
+    if let Some(rc) = appbar::initial_rect(device) {
+      bar.window().set_position(PhysicalPosition::new(rc.left, rc.top));
+      bar.window().set_size(PhysicalSize::new((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32));
+    }
+    bar.set_apps(ModelRc::from(self.model.clone()));
+    self.wire(&bar, device);
+    self.bars.borrow_mut().push(Rc::new(Slot { device: device.to_string(), bar: bar.clone_strong(), hwnd: Cell::new(0) }));
+    self.apply_settings();
+    self.push_state(&bar);
+    if let Err(e) = bar.show() {
+      eprintln!("[bar] show failed on {device}: {e}");
+    }
+    let device = device.to_string();
+    Timer::single_shot(Duration::ZERO, move || with_ctl(|c| c.finish_bar(device, 0)));
+  }
+
+  /// Once the bar's window exists: material, AppBar registration and dock.
+  fn finish_bar(self: &Rc<Self>, device: String, tries: u32) {
+    let Some(slot) = self.bars.borrow().iter().find(|s| s.device == device).cloned() else { return };
+    let Some(h) = crate::hwnd_of(slot.bar.window()) else {
+      if tries < 200 {
+        Timer::single_shot(Duration::from_millis(16), move || with_ctl(|c| c.finish_bar(device, tries + 1)));
+      } else {
+        eprintln!("[bar] no window for the bar on {device}");
+      }
+      return;
+    };
+    slot.hwnd.set(h.0 as isize);
+    let s = settings::current();
+    dwm::backdrop(h, false, &s.material, theme::is_dark(&s.theme, theme::system_prefers_dark()));
+    if let Err(e) = appbar::attach(h, &device) {
+      eprintln!("[appbar] {e}");
+    }
+    self.rescale();
+  }
+
+  fn remove_bar(&self, device: &str) {
+    let slot = {
+      let mut bars = self.bars.borrow_mut();
+      let Some(i) = bars.iter().position(|s| s.device == device) else { return };
+      bars.remove(i)
+    };
+    if self.st.borrow().menu_bar.as_deref() == Some(device) {
+      self.close_menu();
+    }
+    let h = slot.hwnd.get();
+    if h != 0 {
+      crate::autohide::forget(h);
+      appbar::detach(HWND(h as *mut _));
+    }
+    let _ = slot.bar.hide();
+  }
+
+  /// Slides a bar out / in (auto-hide). The `slide-pos` read settles the closed state first:
+  /// Slint bindings are lazy, and the animation would otherwise start from the target value.
+  pub fn slide(&self, h: isize, hidden: bool) {
+    let Some(slot) = self.slot_by_hwnd(h) else { return };
+    if slot.bar.get_hidden() == hidden {
+      return;
+    }
+    let _ = slot.bar.get_slide_pos();
+    slot.bar.set_hidden(hidden);
+    // The system backdrop is a fixed rectangle behind the window: it would stay behind the
+    // empty strip, so it is off while the bar is out.
+    let s = settings::current();
+    dwm::set_material(HWND(h as *mut _), if hidden { "none" } else { &s.material });
+  }
+
+  /// Lets the mouse through a slid-out bar (auto-hide).
+  pub fn set_click_through(&self, h: isize, on: bool) {
+    if let Some(slot) = self.slot_by_hwnd(h) {
+      slot.bar.window().with_winit_window(|w| {
+        let _ = w.set_cursor_hittest(!on);
+      });
+    }
+  }
+
+  /// Sizes the icons for the sharpest bar: each icon is rendered once, at the largest scale of
+  /// any bar (a lower-DPI monitor scales it down a little, which stays sharp). Called when a
+  /// bar opens, moves between monitors or changes DPI.
+  pub fn rescale(&self) {
+    let scale = self.bars.borrow().iter().map(|s| s.bar.window().scale_factor()).fold(1.0f32, f32::max);
+    let px = icon_pixels(settings::bar_height(), scale);
+    if px != self.icon_px.get() {
+      self.icon_px.set(px);
+      self.icons.borrow_mut().clear();
+      self.pending.borrow_mut().clear();
+      self.failed.borrow_mut().clear();
+      self.refresh_apps();
+      self.refresh_menu();
+    }
+  }
+
+  /// Everything a bar shows besides the settings: the state the controller already holds.
+  fn push_state(&self, bar: &Bar) {
+    let (pc, hidden) = {
+      let st = self.st.borrow();
+      (st.pinned_count, st.taskbar_hidden)
+    };
+    bar.set_pinned_count(pc);
+    bar.set_taskbar_hidden(hidden);
+    self.refresh_menu();
+    self.refresh_status();
+  }
+
+  fn wire(self: &Rc<Self>, bar: &Bar, device: &str) {
     macro_rules! on {
       ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{
         let $c = self.clone();
         bar.$setter(move |$($a),*| $body);
       }};
     }
+    let dev = device.to_string();
     on!(on_start_clicked, |c| c.start_clicked());
     on!(on_search_clicked, |c| c.search_clicked());
     on!(on_task_view_clicked, |c| {
@@ -171,7 +334,7 @@ impl Controller {
     });
     on!(on_app_clicked, |c, i| c.app_clicked(i));
     on!(on_app_middle, |c, i| c.app_middle(i));
-    on!(on_app_menu, |c, i| c.open_menu(i));
+    on!(on_app_menu, |c, i| c.open_menu(i, &dev));
     on!(on_reorder, |c, from, to| c.reorder(from, to));
     bar.on_drag_target(|from, dx, slot, count| {
       groups::drag_target(from.max(0) as usize, dx, slot, count.max(0) as usize) as i32
@@ -203,31 +366,49 @@ impl Controller {
   /// Applies the current settings to the bar (startup; call again when settings change).
   pub fn apply_settings(&self) {
     let s = settings::current();
-    let Some(bar) = self.bar() else { return };
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
     let colors = theme::derive(&s, dark);
-    theme::apply_colors!(bar, Theme, &colors, s.bar_height as f32);
-    bar.set_show_search(s.show_search_button);
-    bar.set_show_task_view(s.show_task_view_button);
-    bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
-    bar.set_align_left(s.app_alignment == "left");
-    bar.set_show_percent(s.show_battery_percent);
+    let edge = settings::bar_edge() as i32;
+    self.each(|bar| {
+      theme::apply_colors!(bar, Theme, &colors, s.bar_height as f32);
+      bar.set_edge(edge);
+      bar.set_show_search(s.show_search_button);
+      bar.set_show_task_view(s.show_task_view_button);
+      bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
+      bar.set_align_left(s.app_alignment == "left");
+      bar.set_show_percent(s.show_battery_percent);
+    });
+    // A changed material applies to the windows that exist (hidden auto-hide bars keep none).
+    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    for slot in slots.iter().filter(|s| s.hwnd.get() != 0 && !s.bar.get_hidden()) {
+      dwm::backdrop(HWND(slot.hwnd.get() as *mut _), false, &s.material, dark);
+    }
     self.st.borrow_mut().settings = s;
     self.update_clock();
+    self.rescale();
   }
 
   // --- clock --------------------------------------------------------------------------------------
 
   fn update_clock(&self) {
-    let Some(bar) = self.bar() else { return };
     let (gen_now, s) = {
       let mut st = self.st.borrow_mut();
       st.clock_gen = st.clock_gen.wrapping_add(1);
       (st.clock_gen, st.settings.clone())
     };
     let t = clock::now();
-    bar.set_time(clock::format_time(&t, s.clock24h, s.clock_seconds).into());
-    bar.set_date(if s.show_date { clock::format_date(&t).into() } else { SharedString::new() });
+    let time: SharedString = clock::format_time(&t, s.clock24h, s.clock_seconds).into();
+    let date: SharedString = if s.show_date { clock::format_date(&t).into() } else { SharedString::new() };
+    let hours: SharedString = clock::format_hour(&t, s.clock24h).into();
+    let minutes: SharedString = format!("{:02}", t.minute).into();
+    let short: SharedString = if s.show_date { clock::format_day_month(&t).into() } else { SharedString::new() };
+    self.each(|bar| {
+      bar.set_time(time.clone());
+      bar.set_date(date.clone());
+      bar.set_hours(hours.clone());
+      bar.set_minutes(minutes.clone());
+      bar.set_date_short(short.clone());
+    });
     let wait = Duration::from_millis(clock::next_tick_ms(s.clock_seconds, &t));
     self.clock_timer.start(TimerMode::SingleShot, wait, move || {
       with_ctl(|c| {
@@ -262,9 +443,8 @@ impl Controller {
       st.battery.get_or_insert(battery);
       st.net.get_or_insert(net);
     }
-    if let Some(bar) = self.bar() {
-      bar.set_taskbar_hidden(hidden);
-    }
+    self.st.borrow_mut().taskbar_hidden = hidden;
+    self.each(|bar| bar.set_taskbar_hidden(hidden));
     self.refresh_apps();
     self.refresh_status();
   }
@@ -309,9 +489,8 @@ impl Controller {
         self.refresh_status();
       }
       Event::TaskbarHiddenChanged(h) => {
-        if let Some(bar) = self.bar() {
-          bar.set_taskbar_hidden(h);
-        }
+        self.st.borrow_mut().taskbar_hidden = h;
+        self.each(|bar| bar.set_taskbar_hidden(h));
       }
       // Quick settings, notification center, menus and the tray flyout come in later phases.
       _ => {}
@@ -337,7 +516,8 @@ impl Controller {
   fn icon_loaded(&self, key: String, px: u32, loaded: Option<IconPixels>) {
     self.pending.borrow_mut().remove(&key);
     match loaded {
-      Some(p) if p.size == px && p.rgba.len() == (px * px * 4) as usize => {
+      // A load requested before a scale change is stale: drop it.
+      Some(p) if px == self.icon_px.get() && p.size == px && p.rgba.len() == (px * px * 4) as usize => {
         let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, px, px);
         self.icons.borrow_mut().insert(key, Image::from_rgba8(buf));
         self.refresh_apps();
@@ -384,10 +564,12 @@ impl Controller {
       self.model.set_vec(items);
     }
     let pinned_count = new_groups.iter().filter(|g| g.pinned.is_some()).count();
-    self.st.borrow_mut().groups = new_groups;
-    if let Some(bar) = self.bar() {
-      bar.set_pinned_count(pinned_count as i32);
+    {
+      let mut st = self.st.borrow_mut();
+      st.groups = new_groups;
+      st.pinned_count = pinned_count as i32;
     }
+    self.each(|bar| bar.set_pinned_count(pinned_count as i32));
     // The group of an open action strip may be gone (window closed, unpinned).
     let menu_gone = {
       let st = self.st.borrow();
@@ -447,45 +629,52 @@ impl Controller {
 
   // --- action strip -----------------------------------------------------------------------------------
 
-  fn open_menu(&self, i: i32) {
+  fn open_menu(&self, i: i32, device: &str) {
     let Some(g) = self.group(i) else { return };
+    // Opening on another bar closes the strip of the first one.
+    self.each(|bar| bar.set_menu_open(false));
     let fg = {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(g.key.clone());
+      st.menu_bar = Some(device.to_string());
       st.windows.iter().find(|w| w.is_active).map_or(0, |w| w.hwnd)
     };
     self.st.borrow_mut().menu_fg = fg;
     self.refresh_menu();
-    if let Some(bar) = self.bar() {
+    let slot = self.bars.borrow().iter().find(|s| s.device == device).cloned();
+    if let Some(slot) = slot {
       // Settle the closed state first so the enter animation plays (see Bar.menu-opacity).
-      let _ = bar.get_menu_opacity();
-      bar.set_menu_open(true);
+      let _ = slot.bar.get_menu_opacity();
+      slot.bar.set_menu_open(true);
     }
     self.menu_timer.start(TimerMode::SingleShot, MENU_IDLE, || with_ctl(|c| c.close_menu()));
   }
 
   fn refresh_menu(&self) {
-    let Some(bar) = self.bar() else { return };
     let g = {
       let st = self.st.borrow();
       st.menu_key.as_ref().and_then(|k| st.groups.iter().find(|g| &g.key == k).cloned())
     };
     let Some(g) = g else { return };
     let icon = self.icon(&g.icon_key);
-    bar.set_menu_name(g.name.as_str().into());
-    bar.set_menu_has_icon(icon.is_some());
-    bar.set_menu_icon(icon.unwrap_or_default());
-    bar.set_menu_pinned(g.pinned.is_some());
-    bar.set_menu_windows(g.windows.len() as i32);
+    self.each(|bar| {
+      bar.set_menu_name(g.name.as_str().into());
+      bar.set_menu_has_icon(icon.is_some());
+      bar.set_menu_icon(icon.clone().unwrap_or_default());
+      bar.set_menu_pinned(g.pinned.is_some());
+      bar.set_menu_windows(g.windows.len() as i32);
+    });
   }
 
   fn close_menu(&self) {
-    let was_open = self.st.borrow_mut().menu_key.take().is_some();
+    let was_open = {
+      let mut st = self.st.borrow_mut();
+      st.menu_bar = None;
+      st.menu_key.take().is_some()
+    };
     if was_open {
       self.menu_timer.stop();
-      if let Some(bar) = self.bar() {
-        bar.set_menu_open(false);
-      }
+      self.each(|bar| bar.set_menu_open(false));
     }
   }
 
@@ -610,27 +799,28 @@ impl Controller {
   }
 
   fn refresh_status(&self) {
-    let Some(bar) = self.bar() else { return };
     let st = self.st.borrow();
-    if let Some(net) = &st.net {
-      let (kind, bars, warn) = status::net_icon(net);
-      bar.set_net_kind(kind.into());
-      bar.set_net_bars(bars);
-      bar.set_net_warn(warn);
-    }
-    if let Some(v) = &st.volume {
-      let pct = (v.level * 100.0).round() as u32;
-      bar.set_vol_silent(v.muted || pct == 0);
-      bar.set_vol_waves(status::volume_waves(pct));
-    }
-    if let Some(b) = &st.battery {
-      bar.set_battery_present(b.present);
-      bar.set_battery_percent(b.percent as i32);
-      bar.set_battery_charging(b.charging);
-    }
-    if let (Some(n), Some(v), Some(b)) = (&st.net, &st.volume, &st.battery) {
-      bar.set_status_tip(status::tooltip(n, v, b).into());
-    }
+    self.each(|bar| {
+      if let Some(net) = &st.net {
+        let (kind, bars, warn) = status::net_icon(net);
+        bar.set_net_kind(kind.into());
+        bar.set_net_bars(bars);
+        bar.set_net_warn(warn);
+      }
+      if let Some(v) = &st.volume {
+        let pct = (v.level * 100.0).round() as u32;
+        bar.set_vol_silent(v.muted || pct == 0);
+        bar.set_vol_waves(status::volume_waves(pct));
+      }
+      if let Some(b) = &st.battery {
+        bar.set_battery_present(b.present);
+        bar.set_battery_percent(b.percent as i32);
+        bar.set_battery_charging(b.charging);
+      }
+      if let (Some(n), Some(v), Some(b)) = (&st.net, &st.volume, &st.battery) {
+        bar.set_status_tip(status::tooltip(n, v, b).into());
+      }
+    });
   }
 }
 

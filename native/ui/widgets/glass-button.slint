@@ -46,6 +46,7 @@ export component GlassButton inherits GlassSurface {
     callback scrolled(event: PointerScrollEvent) -> EventResult;
     out property <bool> has-hover: ta.has-hover;
     out property <length> mouse-x: ta.mouse-x;
+    out property <length> mouse-y: ta.mouse-y;
 
     height: Theme.btn;
     min-width: self.height;

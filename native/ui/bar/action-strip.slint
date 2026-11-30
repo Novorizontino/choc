@@ -3,19 +3,21 @@ import { Chip } from "../widgets/chip.slint";
 import { PinIcon, PlusIcon, CloseIcon } from "../widgets/icons.slint";
 
 // Inline "context menu" (ActionStrip.tsx): the bar is too thin for a drop-down, so the app strip
-// is replaced by a row of chips for the right-clicked group.
+// is replaced by a row of chips for the right-clicked group. On a vertical bar it is a column of
+// icon-only chips (the web version hides the labels there too).
 export component ActionStrip inherits Rectangle {
     in property <string> name;
     in property <image> icon;
     in property <bool> has-icon;
     in property <bool> pinned;
     in property <int> windows;
+    in property <bool> vertical;
     callback pin();
     callback new-window();
     callback close-windows();
     callback cancel();
 
-    HorizontalLayout {
+    if !root.vertical: HorizontalLayout {
         alignment: center;
         cross-axis-alignment: center;
         spacing: 6px;
@@ -53,6 +55,39 @@ export component ActionStrip inherits Rectangle {
         }
         if root.windows > 0: Chip {
             label: root.windows > 1 ? "Fechar todas" : "Fechar janela";
+            danger: true;
+            clicked => { root.close-windows(); }
+            CloseIcon { size: 15px; }
+        }
+        Chip {
+            icon-only: true;
+            clicked => { root.cancel(); }
+            CloseIcon { size: 15px; }
+        }
+    }
+
+    if root.vertical: VerticalLayout {
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: 6px;
+
+        if root.has-icon: Image {
+            width: 20px;
+            height: 20px;
+            source: root.icon;
+        }
+        Chip {
+            icon-only: true;
+            clicked => { root.pin(); }
+            PinIcon { size: 15px; }
+        }
+        Chip {
+            icon-only: true;
+            clicked => { root.new-window(); }
+            PlusIcon { size: 15px; }
+        }
+        if root.windows > 0: Chip {
+            icon-only: true;
             danger: true;
             clicked => { root.close-windows(); }
             CloseIcon { size: 15px; }

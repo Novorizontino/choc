@@ -1,21 +1,31 @@
 import { Theme } from "../theme.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
 
-// Time over date (Clock.tsx); the strings are formatted in Rust (src/clock.rs).
+// Time over date (Clock.tsx); the strings are formatted in Rust (src/clock.rs). On a vertical
+// bar it is hours over minutes over day/month.
 export component Clock inherits GlassButton {
     in property <string> time;
     in property <string> date;
+    in property <bool> vertical;
+    in property <string> hours;
+    in property <string> minutes;
+    in property <string> date-short;
 
-    width: max(time-text.preferred-width, date-text.preferred-width) + Theme.bar-h * 0.5;
+    property <length> v-font: clamp(Theme.bar-h * 0.3, 11px, 14px);
 
+    width: root.vertical ? Theme.btn : max(time-text.preferred-width, date-text.preferred-width) + Theme.bar-h * 0.5;
+    height: root.vertical ? 12px + 2 * root.v-font * 1.25 + (root.date-short != "" ? 14px : 0px) : Theme.btn;
+
+    // The horizontal texts are always laid out (their widths size the button); hidden when vertical.
     VerticalLayout {
+        visible: !root.vertical;
         alignment: center;
         padding-right: Theme.bar-h * 0.25;
         padding-left: Theme.bar-h * 0.25;
         time-text := Text {
             text: root.time;
             color: Theme.text;
-            font-size: clamp(Theme.bar-h * 0.3, 11px, 14px);
+            font-size: root.v-font;
             font-weight: 600;
             horizontal-alignment: right;
         }
@@ -27,6 +37,30 @@ export component Clock inherits GlassButton {
             font-size: 11px;
             font-weight: 500;
             horizontal-alignment: right;
+        }
+    }
+    if root.vertical: VerticalLayout {
+        alignment: center;
+        Text {
+            text: root.hours;
+            color: Theme.text;
+            font-size: root.v-font;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.minutes;
+            color: Theme.text;
+            font-size: root.v-font;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        if root.date-short != "": Text {
+            text: root.date-short;
+            color: Theme.muted;
+            font-size: 9.5px;
+            font-weight: 500;
+            horizontal-alignment: center;
         }
     }
 }

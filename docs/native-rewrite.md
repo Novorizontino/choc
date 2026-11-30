@@ -81,7 +81,9 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
      hotkey actions. `settings-changed` is still emitted by the app after applying the material.
    - The Tauri `#[tauri::command]` wrappers live in `src-tauri/src/commands.rs`.
    The Tauri app still builds and works unchanged.
-2. **Bar.**
+2. **Bar. Done** (2a elements, 2b edges/monitors/autohide/DPI). `layout::apply_layout()` re-applies
+   edge, monitors, autohide and height: the settings window (phase 6) calls it after a change.
+   Not yet verified: DPI change between monitors of different DPI, monitor hot-plug.
    - Every element of src/bar: AppStrip with drag reorder, ActionStrip, TrayButton,
      StatusGroup (wheel sets volume), Clock, gear, TaskbarToggle.
    - The 4 edges, one bar per monitor, autohide slide, DPI changes.

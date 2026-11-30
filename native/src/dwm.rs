@@ -35,13 +35,18 @@ pub fn backdrop(h: HWND, rounded: bool, material: &str, dark: bool) {
       eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
     }
   }
+  set_material(h, material);
+  set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
+}
+
+/// Changes only the system backdrop (auto-hide turns it off while a bar is slid out).
+pub fn set_material(h: HWND, material: &str) {
   let kind = match material {
     "mica" => DWMSBT_MAINWINDOW,
     "none" => DWMSBT_NONE,
     _ => DWMSBT_TRANSIENTWINDOW,
   };
   set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);
-  set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
 }
 
 const FRAME_SUBCLASS_ID: usize = 0xC40D;

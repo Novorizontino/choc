@@ -1,0 +1,155 @@
+//! Auto-hide for the bars (`barAutoHide`), ported from src-tauri/src/autohide.rs. A Slint timer
+//! polls the pointer every 40 ms on the UI thread (GetCursorPos only: no hooks, no raw input,
+//! see the Fixed rules) and slides each bar in or out (`Bar.hidden`, a Slint animation of the
+//! content). The window itself never moves; while slid out it is made click-through once the
+//! animation had time to finish.
+//!
+//! Auto-hide bars are not registered as AppBars (see appbar.rs), so they reserve no space.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use choc_core::{hwnd, settings};
+use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+
+use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
+
+use crate::appbar::{self, BarGeom};
+use crate::bar;
+
+const TICK: Duration = Duration::from_millis(40);
+/// How long the pointer may be away from a revealed bar before it slides out.
+const HIDE_DELAY: Duration = Duration::from_millis(400);
+/// Time given to the slide-out before the window becomes click-through.
+const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(250);
+/// Width of the screen-edge strip that reveals the bar (physical px).
+const EDGE_STRIP: i32 = 2;
+/// Extra room around the bar the pointer may wander into without hiding it (logical px).
+const SLACK: f64 = 16.0;
+
+struct State {
+  revealed: bool,
+  /// When the pointer left the bar (while revealed).
+  away_since: Option<Instant>,
+  /// When to make the window click-through (while slid out).
+  click_through_at: Option<Instant>,
+  click_through: bool,
+}
+
+impl State {
+  fn new() -> Self {
+    State { revealed: true, away_since: None, click_through_at: None, click_through: false }
+  }
+}
+
+thread_local! {
+  static STATES: RefCell<HashMap<isize, State>> = RefCell::new(HashMap::new());
+  static TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Starts or stops the polling to match `barAutoHide`; with it off every bar is brought back.
+/// UI thread.
+pub fn update() {
+  if settings::bar_auto_hide() {
+    TIMER.with(|t| {
+      if !t.running() {
+        t.start(slint::TimerMode::Repeated, TICK, tick);
+      }
+    });
+  } else {
+    TIMER.with(|t| t.stop());
+    STATES.with(|s| s.borrow_mut().clear());
+    for (h, _) in appbar::list() {
+      bar::with_ctl(|c| {
+        c.set_click_through(h, false);
+        c.slide(h, false);
+      });
+      appbar::set_revealed(hwnd(h), true);
+    }
+  }
+}
+
+/// A bar is going away.
+pub fn forget(h: isize) {
+  STATES.with(|s| {
+    s.borrow_mut().remove(&h);
+  });
+}
+
+fn contains(r: &RECT, p: POINT) -> bool {
+  p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+/// The pointer is in the strip along the bar's screen edge (and within the bar's extent).
+fn touches_edge(g: &BarGeom, p: POINT) -> bool {
+  let (m, b) = (g.monitor, g.bar);
+  match g.edge {
+    EDGE_BOTTOM => p.y >= m.bottom - EDGE_STRIP && p.y < m.bottom && p.x >= b.left && p.x < b.right,
+    EDGE_LEFT => p.x >= m.left && p.x < m.left + EDGE_STRIP && p.y >= b.top && p.y < b.bottom,
+    EDGE_RIGHT => p.x >= m.right - EDGE_STRIP && p.x < m.right && p.y >= b.top && p.y < b.bottom,
+    _ => p.y >= m.top && p.y < m.top + EDGE_STRIP && p.x >= b.left && p.x < b.right,
+  }
+}
+
+fn tick() {
+  if !settings::bar_auto_hide() {
+    return;
+  }
+  let mut cursor = POINT::default();
+  if unsafe { GetCursorPos(&mut cursor) }.is_err() {
+    // Secure desktop or similar: keep the current states.
+    return;
+  }
+  let bars = appbar::list();
+  // Taken out so the callbacks below can't hit a borrowed map.
+  let mut states = STATES.with(|s| std::mem::take(&mut *s.borrow_mut()));
+  states.retain(|h, _| bars.iter().any(|(b, _)| b == h));
+  let now = Instant::now();
+  for (h, device) in &bars {
+    let hw = hwnd(*h);
+    let Some(g) = appbar::geom(hw) else { continue };
+    // A bar seen for the first time starts revealed and slides out once the pointer is away.
+    let st = states.entry(*h).or_insert_with(State::new);
+    let slack = (SLACK * g.scale).round() as i32;
+    let zone = RECT {
+      left: g.bar.left - slack,
+      top: g.bar.top - slack,
+      right: g.bar.right + slack,
+      bottom: g.bar.bottom + slack,
+    };
+    let edge = touches_edge(&g, cursor);
+    let inside = contains(&zone, cursor);
+    // A popup of this bar is open. It is the foreground window then, so this never reveals over
+    // a fullscreen app by itself.
+    let popup = crate::bar_has_open_popup(device);
+    if inside || popup || edge {
+      st.away_since = None;
+    } else if st.revealed && st.away_since.is_none() {
+      st.away_since = Some(now);
+    }
+    let want = edge || popup || (st.revealed && st.away_since.is_none_or(|t| now - t < HIDE_DELAY));
+    if want && !st.revealed {
+      bar::with_ctl(|c| {
+        c.set_click_through(*h, false);
+        c.slide(*h, false);
+      });
+      st.revealed = true;
+      st.click_through = false;
+      st.click_through_at = None;
+      appbar::set_revealed(hw, true);
+    } else if !want && st.revealed {
+      st.revealed = false;
+      st.away_since = None;
+      st.click_through_at = Some(now + CLICK_THROUGH_DELAY);
+      appbar::set_revealed(hw, false);
+      bar::with_ctl(|c| c.slide(*h, true));
+    }
+    if !st.revealed && !st.click_through && st.click_through_at.is_some_and(|t| now >= t) {
+      bar::with_ctl(|c| c.set_click_through(*h, true));
+      st.click_through = true;
+    }
+  }
+  STATES.with(|s| *s.borrow_mut() = states);
+}

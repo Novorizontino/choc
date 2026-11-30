@@ -7,15 +7,103 @@ import { ActionStrip } from "action-strip.slint";
 import { StatusGroup } from "status-group.slint";
 import { Clock } from "clock.slint";
 
-// The bar (src/bar/Bar.tsx), docked at the top edge for now. Every size derives from
-// Theme.bar-h so a vertical variant only has to swap the layouts.
+// --- Buttons shared by the horizontal and the vertical layout -----------------------------------
+
+component StartButton inherits GlassButton {
+    width: Theme.btn;
+    StartIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+}
+
+component SearchButton inherits GlassButton {
+    width: Theme.btn;
+    SearchIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+}
+
+component TaskViewButton inherits GlassButton {
+    width: Theme.btn;
+    TaskViewIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+}
+
+// The chevron points towards where the flyout opens (down on a top bar) and turns half a
+// revolution while it is open.
+component TrayButton inherits GlassButton {
+    in property <int> edge: 1;
+    in property <bool> open;
+    property <angle> base: edge == 0 ? 90deg : edge == 2 ? 270deg : edge == 3 ? 0deg : 180deg;
+    width: Theme.btn;
+    ChevronUpIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        transform-rotation: root.base + (root.open ? 180deg : 0deg);
+        animate transform-rotation { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+    }
+}
+
+component GearButton inherits GlassButton {
+    width: Theme.btn;
+    GearIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+}
+
+component TaskbarToggleButton inherits GlassButton {
+    in property <bool> taskbar-hidden;
+    width: Theme.btn;
+    TaskbarIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        hidden: root.taskbar-hidden;
+        ink: root.taskbar-hidden ? Theme.accent-strong : Theme.text;
+    }
+}
+
+// Show-desktop sliver: a cell with a hairline on the side facing the buttons.
+component Sliver inherits Rectangle {
+    in property <bool> vertical;
+    callback clicked();
+    if !root.vertical: Rectangle {
+        x: 4px;
+        width: 8px;
+        background: ta.has-hover ? Theme.active : transparent;
+        animate background { duration: Theme.dur-2; }
+        Rectangle {
+            width: 1px;
+            background: Theme.line;
+        }
+    }
+    if root.vertical: Rectangle {
+        y: 4px;
+        height: 8px;
+        background: ta.has-hover ? Theme.active : transparent;
+        animate background { duration: Theme.dur-2; }
+        Rectangle {
+            height: 1px;
+            background: Theme.line;
+        }
+    }
+    ta := TouchArea {
+        x: root.vertical ? 0px : 4px;
+        y: root.vertical ? 4px : 0px;
+        width: root.vertical ? parent.width : 8px;
+        height: root.vertical ? 8px : parent.height;
+        clicked => { root.clicked(); }
+    }
+}
+
+// The bar (src/bar/Bar.tsx), docked at any edge: `edge` is the shell's ABE_* value (0 left,
+// 1 top, 2 right, 3 bottom). The window is the docked strip; the content slides inside it for
+// auto-hide (the window itself never moves). Every size derives from Theme.bar-h.
 export component Bar inherits Window {
     title: "Choc";
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    height: Theme.bar-h;
-    preferred-width: 1280px;
+    // The real size comes from the dock (SetWindowPos); these are only the first guess.
+    preferred-width: root.vertical ? Theme.bar-h : 1280px;
+    preferred-height: root.vertical ? 800px : Theme.bar-h;
+
+    in property <int> edge: 1;
+    out property <bool> vertical: root.edge == 0 || root.edge == 2;
+    // Auto-hide: slid out towards the edge.
+    in property <bool> hidden;
 
     // Settings.
     in property <bool> show-search;
@@ -34,9 +122,6 @@ export component Bar inherits Window {
     in property <bool> menu-has-icon;
     in property <bool> menu-pinned;
     in property <int> menu-windows;
-    // Read from Rust before `menu-open` is set to true: forces the closed state to be evaluated
-    // first, so the enter animation plays (closing has no animation).
-    out property <float> menu-opacity: actions.opacity;
 
     // Status / clock / toggles.
     in property <string> net-kind: "none";
@@ -49,10 +134,29 @@ export component Bar inherits Window {
     in property <bool> battery-charging;
     in property <string> time;
     in property <string> date;
+    in property <string> hours;
+    in property <string> minutes;
+    in property <string> date-short;
     in property <bool> taskbar-hidden;
     in property <bool> tray-open;
     // Multi-line tooltip text of the status group (shown by the tooltip popup, a later phase).
     in property <string> status-tip;
+
+    // Animated 0..1 values. They are read from Rust (out properties below) before the state
+    // that drives them changes: Slint bindings are lazy, so an unevaluated closed state would
+    // make the enter animation start from the open values (see docs/native-rewrite.md).
+    property <float> menu-t: root.menu-open ? 1 : 0;
+    animate menu-t {
+        duration: root.menu-open ? Theme.dur-3 : 0ms;
+        easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
+    }
+    out property <float> menu-opacity: root.menu-t;
+    property <float> slide: root.hidden ? 1 : 0;
+    animate slide {
+        duration: root.hidden ? 280ms : 240ms;
+        easing: root.hidden ? cubic-bezier(0.3, 0.7, 0.2, 1) : cubic-bezier(0.2, 0.9, 0.25, 1);
+    }
+    out property <float> slide-pos: root.slide;
 
     callback start-clicked();
     callback search-clicked();
@@ -74,156 +178,207 @@ export component Bar inherits Window {
     callback taskbar-toggle-clicked();
     callback sliver-clicked();
 
-    // Glass: the DWM backdrop shows through; Slint draws the tint, the top highlight and the
-    // hairline on the screen-facing edge.
-    Rectangle {
-        background: Theme.tint;
+    content := Rectangle {
+        width: root.width;
+        height: root.height;
+        x: root.edge == 0 ? -root.slide * (self.width + 2px) : root.edge == 2 ? root.slide * (self.width + 2px) : 0px;
+        y: root.edge == 1 ? -root.slide * (self.height + 2px) : root.edge == 3 ? root.slide * (self.height + 2px) : 0px;
+        opacity: 1 - 0.7 * root.slide;
+
+        // Glass: the DWM backdrop shows through; Slint draws the tint, the highlight on the
+        // outer edge and the hairline on the edge facing the screen.
         Rectangle {
-            height: 1px;
-            background: Theme.edge;
-            opacity: 0.6;
-        }
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: Theme.line;
-        }
-    }
-
-    // A click on empty bar space dismisses the action strip.
-    TouchArea {
-        enabled: root.menu-open;
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) {
-                root.menu-cancel();
-            }
-        }
-    }
-
-    HorizontalLayout {
-        padding-left: Theme.pad;
-        spacing: 3px;
-        cross-axis-alignment: center;
-
-        HorizontalLayout {
-            spacing: 3px;
-            cross-axis-alignment: center;
-            GlassButton {
-                width: Theme.btn;
-                clicked => { root.start-clicked(); }
-                StartIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
-            }
-            if root.show-search: GlassButton {
-                width: Theme.btn;
-                clicked => { root.search-clicked(); }
-                SearchIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
-            }
-            if root.show-task-view: GlassButton {
-                width: Theme.btn;
-                clicked => { root.task-view-clicked(); }
-                TaskViewIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
-            }
-        }
-
-        Rectangle {
-            horizontal-stretch: 1;
-            clip: true;
-            AppStrip {
-                visible: !root.menu-open;
-                apps: root.apps;
-                pinned-count: root.pinned-count;
-                align-left: root.align-left;
-                app-clicked(i) => { root.app-clicked(i); }
-                app-middle(i) => { root.app-middle(i); }
-                app-menu(i) => { root.app-menu(i); }
-                reorder(from, to) => { root.reorder(from, to); }
-                drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
-            }
-            actions := ActionStrip {
-                visible: root.menu-open || self.opacity > 0;
-                opacity: root.menu-open ? 1 : 0;
-                y: root.menu-open ? 0px : -6px;
-                animate opacity, y {
-                    duration: root.menu-open ? Theme.dur-3 : 0ms;
-                    easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
-                }
-                name: root.menu-name;
-                icon: root.menu-icon;
-                has-icon: root.menu-has-icon;
-                pinned: root.menu-pinned;
-                windows: root.menu-windows;
-                pin => { root.menu-pin(); }
-                new-window => { root.menu-new-window(); }
-                close-windows => { root.menu-close-windows(); }
-                cancel => { root.menu-cancel(); }
-            }
-        }
-
-        HorizontalLayout {
-            spacing: 3px;
-            cross-axis-alignment: center;
-            GlassButton {
-                width: Theme.btn;
-                clicked => { root.tray-clicked(); }
-                ChevronUpIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    // Points down (towards where the flyout opens on a top bar); turns while open.
-                    transform-rotation: root.tray-open ? 360deg : 180deg;
-                    animate transform-rotation { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
-                }
-            }
-            StatusGroup {
-                net-kind: root.net-kind;
-                net-bars: root.net-bars;
-                net-warn: root.net-warn;
-                vol-waves: root.vol-waves;
-                vol-silent: root.vol-silent;
-                battery-present: root.battery-present;
-                battery-percent: root.battery-percent;
-                battery-charging: root.battery-charging;
-                show-percent: root.show-percent;
-                clicked => { root.status-clicked(); }
-                wheel(d) => { root.status-wheel(d); }
-            }
-            Clock {
-                time: root.time;
-                date: root.date;
-                clicked => { root.clock-clicked(); }
-            }
-            GlassButton {
-                width: Theme.btn;
-                clicked => { root.gear-clicked(); }
-                GearIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
-            }
-            if root.show-taskbar-toggle: GlassButton {
-                width: Theme.btn;
-                clicked => { root.taskbar-toggle-clicked(); }
-                TaskbarIcon {
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    hidden: root.taskbar-hidden;
-                    ink: root.taskbar-hidden ? Theme.accent-strong : Theme.text;
-                }
-            }
-            // Show-desktop sliver: a full-height cell with a hairline on its left edge.
+            background: Theme.tint;
             Rectangle {
-                width: 12px;
-                horizontal-stretch: 0;
-                cross-axis-self-alignment: stretch;
-                Rectangle {
-                    x: 4px;
-                    width: 8px;
-                    background: sliver-ta.has-hover ? Theme.active : transparent;
-                    animate background { duration: Theme.dur-2; }
-                    Rectangle {
-                        width: 1px;
-                        background: Theme.line;
-                    }
+                x: root.edge == 2 ? parent.width - 1px : 0px;
+                y: root.edge == 3 ? parent.height - 1px : 0px;
+                width: root.vertical ? 1px : parent.width;
+                height: root.vertical ? parent.height : 1px;
+                background: Theme.edge;
+                opacity: 0.6;
+            }
+            Rectangle {
+                x: root.edge == 0 ? parent.width - 1px : 0px;
+                y: root.edge == 1 ? parent.height - 1px : 0px;
+                width: root.vertical ? 1px : parent.width;
+                height: root.vertical ? parent.height : 1px;
+                background: Theme.line;
+            }
+        }
+
+        // A click on empty bar space dismisses the action strip.
+        TouchArea {
+            enabled: root.menu-open;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    root.menu-cancel();
                 }
-                sliver-ta := TouchArea {
-                    x: 4px;
-                    width: 8px;
+            }
+        }
+
+        if !root.vertical: HorizontalLayout {
+            padding-left: Theme.pad;
+            spacing: 3px;
+            cross-axis-alignment: center;
+
+            HorizontalLayout {
+                spacing: 3px;
+                cross-axis-alignment: center;
+                StartButton { clicked => { root.start-clicked(); } }
+                if root.show-search: SearchButton { clicked => { root.search-clicked(); } }
+                if root.show-task-view: TaskViewButton { clicked => { root.task-view-clicked(); } }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+                cross-axis-self-alignment: stretch;
+                clip: true;
+                AppStrip {
+                    visible: !root.menu-open;
+                    apps: root.apps;
+                    pinned-count: root.pinned-count;
+                    align-left: root.align-left;
+                    edge: root.edge;
+                    app-clicked(i) => { root.app-clicked(i); }
+                    app-middle(i) => { root.app-middle(i); }
+                    app-menu(i) => { root.app-menu(i); }
+                    reorder(from, to) => { root.reorder(from, to); }
+                    drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
+                }
+                ActionStrip {
+                    visible: root.menu-open || root.menu-t > 0.001;
+                    opacity: root.menu-t;
+                    y: (root.menu-t - 1) * 6px;
+                    name: root.menu-name;
+                    icon: root.menu-icon;
+                    has-icon: root.menu-has-icon;
+                    pinned: root.menu-pinned;
+                    windows: root.menu-windows;
+                    pin => { root.menu-pin(); }
+                    new-window => { root.menu-new-window(); }
+                    close-windows => { root.menu-close-windows(); }
+                    cancel => { root.menu-cancel(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 3px;
+                cross-axis-alignment: center;
+                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(); } }
+                StatusGroup {
+                    net-kind: root.net-kind;
+                    net-bars: root.net-bars;
+                    net-warn: root.net-warn;
+                    vol-waves: root.vol-waves;
+                    vol-silent: root.vol-silent;
+                    battery-present: root.battery-present;
+                    battery-percent: root.battery-percent;
+                    battery-charging: root.battery-charging;
+                    show-percent: root.show-percent;
+                    clicked => { root.status-clicked(); }
+                    wheel(d) => { root.status-wheel(d); }
+                }
+                Clock {
+                    time: root.time;
+                    date: root.date;
+                    clicked => { root.clock-clicked(); }
+                }
+                GearButton { clicked => { root.gear-clicked(); } }
+                if root.show-taskbar-toggle: TaskbarToggleButton {
+                    taskbar-hidden: root.taskbar-hidden;
+                    clicked => { root.taskbar-toggle-clicked(); }
+                }
+                Sliver {
+                    width: 12px;
+                    horizontal-stretch: 0;
+                    cross-axis-self-alignment: stretch;
+                    clicked => { root.sliver-clicked(); }
+                }
+            }
+        }
+
+        if root.vertical: VerticalLayout {
+            padding-top: Theme.pad;
+            spacing: 3px;
+            cross-axis-alignment: center;
+
+            VerticalLayout {
+                spacing: 3px;
+                cross-axis-alignment: center;
+                StartButton { clicked => { root.start-clicked(); } }
+                if root.show-search: SearchButton { clicked => { root.search-clicked(); } }
+                if root.show-task-view: TaskViewButton { clicked => { root.task-view-clicked(); } }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                cross-axis-self-alignment: stretch;
+                clip: true;
+                AppStrip {
+                    visible: !root.menu-open;
+                    apps: root.apps;
+                    pinned-count: root.pinned-count;
+                    align-left: root.align-left;
+                    vertical: true;
+                    edge: root.edge;
+                    app-clicked(i) => { root.app-clicked(i); }
+                    app-middle(i) => { root.app-middle(i); }
+                    app-menu(i) => { root.app-menu(i); }
+                    reorder(from, to) => { root.reorder(from, to); }
+                    drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
+                }
+                ActionStrip {
+                    visible: root.menu-open || root.menu-t > 0.001;
+                    opacity: root.menu-t;
+                    x: (root.menu-t - 1) * 6px;
+                    vertical: true;
+                    name: root.menu-name;
+                    icon: root.menu-icon;
+                    has-icon: root.menu-has-icon;
+                    pinned: root.menu-pinned;
+                    windows: root.menu-windows;
+                    pin => { root.menu-pin(); }
+                    new-window => { root.menu-new-window(); }
+                    close-windows => { root.menu-close-windows(); }
+                    cancel => { root.menu-cancel(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 3px;
+                cross-axis-alignment: center;
+                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(); } }
+                StatusGroup {
+                    vertical: true;
+                    net-kind: root.net-kind;
+                    net-bars: root.net-bars;
+                    net-warn: root.net-warn;
+                    vol-waves: root.vol-waves;
+                    vol-silent: root.vol-silent;
+                    battery-present: root.battery-present;
+                    battery-percent: root.battery-percent;
+                    battery-charging: root.battery-charging;
+                    show-percent: root.show-percent;
+                    clicked => { root.status-clicked(); }
+                    wheel(d) => { root.status-wheel(d); }
+                }
+                Clock {
+                    vertical: true;
+                    hours: root.hours;
+                    minutes: root.minutes;
+                    date-short: root.date-short;
+                    clicked => { root.clock-clicked(); }
+                }
+                GearButton { clicked => { root.gear-clicked(); } }
+                if root.show-taskbar-toggle: TaskbarToggleButton {
+                    taskbar-hidden: root.taskbar-hidden;
+                    clicked => { root.taskbar-toggle-clicked(); }
+                }
+                Sliver {
+                    vertical: true;
+                    height: 12px;
+                    vertical-stretch: 0;
+                    cross-axis-self-alignment: stretch;
                     clicked => { root.sliver-clicked(); }
                 }
             }

@@ -2,23 +2,26 @@ import { Theme } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { AppButton } from "app-button.slint";
 
-// The pinned + running apps, centred or left aligned (setting `appAlignment`). Buttons sit on a
-// fixed grid (`slot` wide) so a drag can be turned into a target index by plain arithmetic
-// (`drag-target`, implemented in Rust and unit tested). The TouchArea of each slot never
-// moves; only the button view follows the pointer.
+// The pinned + running apps, centred or left aligned (setting `appAlignment`), in a row or, on
+// a left / right bar, in a column. Buttons sit on a fixed grid (`slot` long) so a drag can be
+// turned into a target index by plain arithmetic (`drag-target`, implemented in Rust and unit
+// tested). The TouchArea of each slot never moves; only the button view follows the pointer.
 export component AppStrip inherits Rectangle {
     in property <[AppItem]> apps;
     in property <int> pinned-count;
     in property <bool> align-left;
+    in property <bool> vertical;
+    in property <int> edge: 1;
     callback app-clicked(int);
     callback app-middle(int);
     callback app-menu(int);
     callback reorder(int, int);
     callback drag-target(int, length, length, int) -> int;
 
-    out property <length> slot: Theme.app-w + 4px;
-    property <length> content-w: root.apps.length * root.slot - 4px;
-    property <length> origin-x: root.align-left ? 10px : max(0px, (root.width - root.content-w) / 2);
+    out property <length> slot: (root.vertical ? Theme.btn : Theme.app-w) + 4px;
+    property <length> content-len: root.apps.length * root.slot - 4px;
+    property <length> extent: root.vertical ? root.height : root.width;
+    property <length> origin: root.align-left ? 10px : max(0px, (root.extent - root.content-len) / 2);
     property <int> drag-index: -1;
     property <int> drag-to: -1;
     property <length> drag-dx: 0px;
@@ -26,27 +29,30 @@ export component AppStrip inherits Rectangle {
     clip: true;
 
     for app[i] in root.apps: Rectangle {
-        // Visual offset while a drag is in progress.
+        // Visual offset along the strip while a drag is in progress.
         property <length> shift: root.drag-index < 0 ? 0px
             : root.drag-index == i ? root.drag-dx
             : (root.drag-index < i && i <= root.drag-to) ? -root.slot
             : (root.drag-to <= i && i < root.drag-index) ? root.slot : 0px;
 
         AppButton {
-            x: root.origin-x + i * root.slot + parent.shift;
-            y: (root.height - self.height) / 2;
+            x: root.vertical ? (root.width - self.width) / 2 : root.origin + i * root.slot + parent.shift;
+            y: root.vertical ? root.origin + i * root.slot + parent.shift : (root.height - self.height) / 2;
             z: root.drag-index == i ? 10 : 0;
             item: app;
+            vertical: root.vertical;
+            edge: root.edge;
             hovered: ta.has-hover && (root.drag-index < 0 || root.drag-index == i);
             pressed: ta.pressed && root.drag-index != i;
             dragging: root.drag-index == i;
-            animate x { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
+            animate x, y { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
         }
         ta := TouchArea {
-            x: root.origin-x + i * root.slot;
-            y: (root.height - Theme.btn) / 2;
-            width: Theme.app-w;
+            x: root.vertical ? (root.width - Theme.btn) / 2 : root.origin + i * root.slot;
+            y: root.vertical ? root.origin + i * root.slot : (root.height - Theme.btn) / 2;
+            width: root.vertical ? Theme.btn : Theme.app-w;
             height: Theme.btn;
+            property <length> delta: root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x;
             pointer-event(e) => {
                 if (e.kind == PointerEventKind.up) {
                     if (e.button == PointerEventButton.left) {
@@ -69,9 +75,9 @@ export component AppStrip inherits Rectangle {
             }
             moved => {
                 if (self.pressed && i < root.pinned-count && root.pinned-count > 1
-                    && (root.drag-index == i || abs(self.mouse-x - self.pressed-x) > 5px)) {
+                    && (root.drag-index == i || abs(self.delta) > 5px)) {
                     root.drag-index = i;
-                    root.drag-dx = self.mouse-x - self.pressed-x;
+                    root.drag-dx = self.delta;
                     root.drag-to = root.drag-target(i, root.drag-dx, root.slot, root.pinned-count);
                 }
             }

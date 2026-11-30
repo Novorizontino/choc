@@ -33,6 +33,10 @@ impl<V> Lru<V> {
     self.map.contains_key(key)
   }
 
+  pub fn clear(&mut self) {
+    self.map.clear();
+  }
+
   pub fn insert(&mut self, key: String, value: V) {
     self.tick += 1;
     if !self.map.contains_key(&key)
