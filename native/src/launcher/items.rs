@@ -118,7 +118,6 @@ pub fn system_items() -> &'static [SystemItem] {
   ITEMS.get_or_init(build)
 }
 
-#[allow(dead_code)]
 pub fn system_item_by_id(id: &str) -> Option<&'static SystemItem> {
   system_items().iter().find(|i| i.id == id)
 }

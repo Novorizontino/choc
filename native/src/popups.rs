@@ -113,6 +113,10 @@ pub enum PopupKind {
   Tray,
   Quick,
   Center,
+  Project,
+  Cast,
+  Clipboard,
+  PowerMenu,
 }
 
 /// Where a popup goes.
@@ -218,6 +222,10 @@ popup_window!(crate::LauncherWindow, |w| {
 popup_window!(crate::TrayWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::QuickWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::CenterWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::ProjectWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::CastWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::ClipboardWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::PowerWindow, |w| (w.get_content_w(), w.get_content_h()));
 
 // --- Registry -----------------------------------------------------------------------------------------
 

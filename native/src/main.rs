@@ -19,6 +19,7 @@ mod icon_cache;
 mod launcher;
 mod launcher_view;
 mod layout;
+mod menus;
 mod popups;
 mod quick_view;
 mod status;
@@ -30,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use choc_core::host::{self, Host};
 use choc_core::{
-  audio, brightness, events, keyhook, media, network, notifications, power, radios, settings, taskbar, tray, windows_list,
+  audio, brightness, clipboard, events, keyhook, media, network, notifications, power, radios, settings, taskbar, tray, windows_list,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::event::WindowEvent;
@@ -103,7 +104,7 @@ pub(crate) fn toggle_popup(mode: &str) {
 }
 
 /// A hotkey from the core's keyboard hook (its worker thread): only posts to the UI thread.
-/// The launcher, quick settings and the notification center toggle; the other popups come later.
+/// The launcher, quick settings, the notification center and the four menus toggle.
 fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
   match action {
     keyhook::Action::Launcher(mode) => {
@@ -115,6 +116,15 @@ fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
     keyhook::Action::Center => {
       let _ = slint::invoke_from_event_loop(|| bar::with_ctl(|c| c.toggle_center_hotkey()));
     }
+    keyhook::Action::Menu(menu) => {
+      let kind = match menu {
+        host::Menu::Project => popups::PopupKind::Project,
+        host::Menu::Cast => popups::PopupKind::Cast,
+        host::Menu::Clipboard => popups::PopupKind::Clipboard,
+        host::Menu::PowerMenu => popups::PopupKind::PowerMenu,
+      };
+      let _ = slint::invoke_from_event_loop(move || bar::with_ctl(|c| c.toggle_menu_hotkey(kind)));
+    }
     other => eprintln!("[hotkey] {other:?}: not implemented yet"),
   }
   Ok(())
@@ -122,7 +132,7 @@ fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
 
 fn install_host() {
   host::install(Host {
-    menu_shown: |_| false,
+    menu_shown: menus::shown,
     settings_hwnd: || 0,
     request_reregister: appbar::request_reregister,
     request_redock: appbar::request_redock,
@@ -301,6 +311,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     },
   );
 
+  let project_win = ProjectWindow::new()?;
+  menus::project_menu::install(&project_win);
+  popups::register(
+    &project_win,
+    popups::PopupKind::Project,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: menus::project_menu::prepare,
+      after_show: menus::project_menu::after_show,
+      hidden: menus::project_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
+  let cast_win = CastWindow::new()?;
+  menus::cast_menu::install(&cast_win);
+  popups::register(
+    &cast_win,
+    popups::PopupKind::Cast,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: menus::cast_menu::prepare,
+      after_show: menus::cast_menu::after_show,
+      hidden: menus::cast_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
+  // Clipboard history: centered, in the upper third of the free area (like the web).
+  let clipboard_win = ClipboardWindow::new()?;
+  menus::clipboard_menu::install(&clipboard_win);
+  popups::register(
+    &clipboard_win,
+    popups::PopupKind::Clipboard,
+    popups::Placement::Centered { y_frac: 1.0 / 3.0 },
+    popups::Hooks {
+      prepare: menus::clipboard_menu::prepare,
+      after_show: menus::clipboard_menu::after_show,
+      hidden: menus::clipboard_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
+  let power_win = PowerWindow::new()?;
+  menus::power_menu::install(&power_win);
+  popups::register(
+    &power_win,
+    popups::PopupKind::PowerMenu,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: menus::power_menu::prepare,
+      after_show: menus::power_menu::after_show,
+      hidden: menus::power_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
   let _controller = bar::install(event_rx);
   {
     let s = settings::current();
@@ -311,7 +378,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));
 
-  // Modules the bar and the popups use. The rest (clipboard) start with the popups that show them.
+  // Modules the bar and the popups use. The clipboard thread records the history from now on;
+  // cast discovery starts when its popup opens.
+  clipboard::start();
   audio::start();
   brightness::start();
   radios::start();

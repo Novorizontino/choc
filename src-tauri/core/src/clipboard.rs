@@ -55,18 +55,20 @@ const TIMER_CHANGED: usize = 1;
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardItem {
-  id: String,
-  kind: &'static str,
-  text: Option<String>,
-  image: Option<String>,
-  time: String,
+  pub id: String,
+  pub kind: &'static str,
+  pub text: Option<String>,
+  /// JPEG or PNG data URL of the thumbnail.
+  pub image: Option<String>,
+  /// ISO 8601, UTC.
+  pub time: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ClipboardHistory {
-  enabled: bool,
-  items: Vec<ClipboardItem>,
+  pub enabled: bool,
+  pub items: Vec<ClipboardItem>,
 }
 
 type Reply = Sender<Result<(), String>>;

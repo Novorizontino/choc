@@ -1,0 +1,142 @@
+import { Theme } from "../theme.slint";
+import { Card } from "../quick/parts.slint";
+import { MenuKeys, MenuPanel, MenuRow, MenuTitle } from "parts.slint";
+
+// One tile of the display projection menu (ProjectView.tsx). `kind`: 0 internal, 1 clone,
+// 2 extend, 3 external.
+export struct PTile {
+    label: string,
+    kind: int,
+    current: bool,
+    disabled: bool,
+}
+
+// One stroke of a monitor glyph (46 x 34 grid).
+component MonPath inherits Rectangle {
+    in property <string> commands;
+    in property <color> ink;
+    in property <float> faint: 1;
+    in property <bool> filled;
+    Path {
+        width: 100%; height: 100%; viewbox-width: 46; viewbox-height: 34;
+        commands: root.commands;
+        stroke: root.ink; stroke-width: 1.8px;
+        stroke-line-cap: round; stroke-line-join: round;
+        fill: root.filled ? root.ink.with-alpha(0.3) : transparent;
+        opacity: root.faint;
+    }
+}
+
+component Mon inherits Rectangle {
+    in property <int> kind;
+    in property <color> ink;
+    width: 46px;
+    height: 34px;
+    if root.kind == 0: Rectangle {
+        MonPath { ink: root.ink; commands: "M11.5 4H34.5A2.5 2.5 0 0 1 37 6.5V20.5A2.5 2.5 0 0 1 34.5 23H11.5A2.5 2.5 0 0 1 9 20.5V6.5A2.5 2.5 0 0 1 11.5 4ZM16 29h14M23 23v6"; }
+    }
+    if root.kind == 1: Rectangle {
+        MonPath { ink: root.ink; commands: "M5.5 7H23.5A2.5 2.5 0 0 1 26 9.5V20.5A2.5 2.5 0 0 1 23.5 23H5.5A2.5 2.5 0 0 1 3 20.5V9.5A2.5 2.5 0 0 1 5.5 7ZM9 29h11"; }
+        MonPath { ink: root.ink; faint: 0.7; commands: "M22.5 3H40.5A2.5 2.5 0 0 1 43 5.5V16.5A2.5 2.5 0 0 1 40.5 19H22.5A2.5 2.5 0 0 1 20 16.5V5.5A2.5 2.5 0 0 1 22.5 3Z"; }
+    }
+    if root.kind == 2: Rectangle {
+        MonPath { ink: root.ink; commands: "M4.5 6H18.5A2.5 2.5 0 0 1 21 8.5V19.5A2.5 2.5 0 0 1 18.5 22H4.5A2.5 2.5 0 0 1 2 19.5V8.5A2.5 2.5 0 0 1 4.5 6ZM27.5 6H41.5A2.5 2.5 0 0 1 44 8.5V19.5A2.5 2.5 0 0 1 41.5 22H27.5A2.5 2.5 0 0 1 25 19.5V8.5A2.5 2.5 0 0 1 27.5 6ZM6 28h11M29 28h11"; }
+    }
+    if root.kind == 3: Rectangle {
+        // The web draws the outer screen dashed; Slint paths have no dash, so it is just fainter.
+        MonPath { ink: root.ink; faint: 0.55; commands: "M11.5 4H34.5A2.5 2.5 0 0 1 37 6.5V20.5A2.5 2.5 0 0 1 34.5 23H11.5A2.5 2.5 0 0 1 9 20.5V6.5A2.5 2.5 0 0 1 11.5 4Z"; }
+        MonPath { ink: root.ink; filled: true; commands: "M16 9H30A2 2 0 0 1 32 11V19A2 2 0 0 1 30 21H16A2 2 0 0 1 14 19V11A2 2 0 0 1 16 9Z"; }
+        MonPath { ink: root.ink; commands: "M16 29h14M23 23v6"; }
+    }
+}
+
+// Win+P: the four display modes as a 2 x 2 grid.
+export component ProjectWindow inherits Window {
+    title: "Choc project";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 360px;
+    in property <length> content-h: 300px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    in property <bool> open: false;
+    out property <float> content-opacity: panel.opacity;
+
+    in property <[PTile]> tiles;
+    in property <int> sel;
+    // Only one screen is connected: the tiles that need two are dimmed.
+    in property <bool> single;
+    callback key(int);
+    callback hovered(int);
+    callback choose(int);
+
+    public function focus-panel() {
+        fs.focus();
+    }
+
+    fs := MenuKeys {
+        key(c) => { root.key(c); }
+
+        panel := MenuPanel {
+            open: root.open;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                MenuTitle {
+                    text: "Projetar";
+                    height: 22px;
+                }
+                area := Rectangle {
+                    vertical-stretch: 1;
+                    for t[i] in root.tiles: MenuRow {
+                        property <length> tw: (area.width - 8px) / 2;
+                        property <length> th: (area.height - 8px) / 2;
+                        x: Math.mod(i, 2) * (self.tw + 8px);
+                        y: Math.floor(i / 2) * (self.th + 8px);
+                        width: self.tw;
+                        height: self.th;
+                        radius: 12px;
+                        opacity: t.disabled ? 0.4 : 1;
+                        base: t.current ? Theme.accent : Card.bg;
+                        selected-fill: t.current ? Theme.accent-strong : Theme.hover;
+                        selected: root.sel == i;
+                        hovered => {
+                            if !t.disabled {
+                                root.hovered(i);
+                            }
+                        }
+                        clicked => { root.choose(i); }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            padding: 8px;
+                            HorizontalLayout {
+                                alignment: center;
+                                Mon {
+                                    kind: t.kind;
+                                    ink: t.current ? Theme.on-accent : Theme.text;
+                                }
+                            }
+                            Text {
+                                text: t.label;
+                                color: t.current ? Theme.on-accent : Theme.text;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+                if root.single: Text {
+                    text: "Só uma tela conectada";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

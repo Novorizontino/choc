@@ -468,6 +468,7 @@ impl Controller {
   fn on_event(&self, ev: Event) {
     crate::quick_view::on_event(&ev);
     crate::center_view::on_event(&ev);
+    crate::menus::on_event(&ev);
     match ev {
       Event::WindowsChanged(ws) => {
         let changed = {
@@ -804,20 +805,41 @@ impl Controller {
     popups::toggle(PopupKind::Center, self.hotkey_anchor(0.0), "");
   }
 
+  /// Win+P / Win+K / Win+V / Win+X. Project and cast open at the end of the primary bar (like
+  /// quick settings), the power menu at its start (next to Start), the clipboard is centered and
+  /// needs no bar.
+  pub fn toggle_menu_hotkey(&self, kind: PopupKind) {
+    self.close_menu();
+    let anchor = match kind {
+      PopupKind::PowerMenu => self.hotkey_anchor_at(None),
+      PopupKind::Clipboard => Anchor::Primary,
+      _ => self.hotkey_anchor_at(Some(0.0)),
+    };
+    popups::toggle(kind, anchor, "");
+  }
+
   /// `off` logical px from the end of the primary monitor's bar, or the primary monitor's corner
   /// when it has no bar.
   fn hotkey_anchor(&self, off: f32) -> Anchor {
+    self.hotkey_anchor_at(Some(off))
+  }
+
+  /// `Some(off)`: `off` logical px from the end of the primary bar; `None`: its start.
+  fn hotkey_anchor_at(&self, off: Option<f32>) -> Anchor {
     let primary = appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device);
     let slot = primary.and_then(|d| self.bars.borrow().iter().find(|s| s.device == d).cloned());
     let anchor = slot.and_then(|slot| {
       let hwnd = slot.hwnd.get();
       let g = appbar::geom(HWND(hwnd as *mut _))?;
-      let off = (off * slot.bar.window().scale_factor()).round() as i32;
       let (cx, cy) = ((g.bar.left + g.bar.right) / 2, (g.bar.top + g.bar.bottom) / 2);
-      let point = if g.edge == settings::EDGE_LEFT || g.edge == settings::EDGE_RIGHT {
-        (cx, (g.bar.bottom - off).max(g.bar.top))
-      } else {
-        ((g.bar.right - off).max(g.bar.left), cy)
+      let vertical = g.edge == settings::EDGE_LEFT || g.edge == settings::EDGE_RIGHT;
+      let point = match off {
+        Some(off) => {
+          let off = (off * slot.bar.window().scale_factor()).round() as i32;
+          if vertical { (cx, (g.bar.bottom - off).max(g.bar.top)) } else { ((g.bar.right - off).max(g.bar.left), cy) }
+        }
+        None if vertical => (cx, g.bar.top),
+        None => (g.bar.left, cy),
       };
       Some(Anchor::Bar { device: slot.device.clone(), hwnd, point })
     });

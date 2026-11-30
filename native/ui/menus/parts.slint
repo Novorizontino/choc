@@ -1,0 +1,172 @@
+import { Theme } from "../theme.slint";
+import { Card } from "../quick/parts.slint";
+
+// Shared pieces of the four small menus (src/menus/menus.css).
+
+// The keyboard of every menu: key presses become the codes of src/menus/mod.rs (KEY_*), the
+// shared navigation lives in Rust. Put the menu content inside; give it the focus on show.
+export component MenuKeys inherits FocusScope {
+    callback key(int);
+
+    key-pressed(e) => {
+        if e.text == Key.UpArrow {
+            root.key(1);
+        } else if e.text == Key.DownArrow {
+            root.key(2);
+        } else if e.text == Key.LeftArrow {
+            root.key(3);
+        } else if e.text == Key.RightArrow {
+            root.key(4);
+        } else if e.text == Key.Home {
+            root.key(5);
+        } else if e.text == Key.End {
+            root.key(6);
+        } else if e.text == Key.Return || e.text == " " {
+            root.key(7);
+        } else if e.text == Key.Escape {
+            root.key(8);
+        } else if e.text == Key.Delete {
+            root.key(9);
+        } else {
+            return reject;
+        }
+        return accept;
+    }
+}
+
+// The glass panel with the enter animation (same as the other popups: scale .96 -> 1, fade in,
+// 8 px slide up; closing jumps so the next enter starts from the closed state). The window
+// reads `opacity` as `content-opacity`.
+export component MenuPanel inherits Rectangle {
+    in property <bool> open;
+    opacity: root.open ? 1 : 0;
+    y: root.open ? 0px : 8px;
+    transform-scale-x: root.open ? 100% : 96%;
+    transform-scale-y: root.open ? 100% : 96%;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    animate opacity, y, transform-scale-x, transform-scale-y {
+        duration: root.open ? Theme.enter-time : 0ms;
+        easing: ease-out;
+    }
+    background: Theme.panel-tint;
+    @children
+}
+
+// A selectable surface (.mrow / .crow / .prow / .ptile): `base` when idle, the hover fill and an
+// accent rim when selected. The touch area is under the children so buttons inside keep working.
+export component MenuRow inherits Rectangle {
+    in property <bool> selected;
+    in property <color> base: transparent;
+    in property <color> selected-fill: Theme.hover;
+    in property <length> radius: 10px;
+    in property <bool> disabled;
+    callback clicked();
+    callback hovered();
+    border-radius: root.radius;
+    background: root.selected ? root.selected-fill : root.base;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.4) : transparent;
+    animate background { duration: Theme.dur-1; easing: ease-out; }
+
+    TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        moved => { root.hovered(); }
+        clicked => { root.clicked(); }
+    }
+    @children
+}
+
+export component MenuTitle inherits Text {
+    color: Theme.text;
+    font-size: 15px;
+    font-weight: 650;
+    vertical-alignment: center;
+}
+
+// A scrolling list: `reveal` scrolls so a row (its y and height in the list's layout) shows,
+// `reset` goes back to the top.
+export component ScrollList inherits Flickable {
+    public function reveal(y: length, h: length) {
+        if y < -self.content-y {
+            self.content-y = Math.min(0px, Math.max(self.height - self.content-height, -y));
+        } else if y + h > -self.content-y + self.height {
+            self.content-y = Math.min(0px, Math.max(self.height - self.content-height, self.height - y - h));
+        }
+    }
+    public function reset() {
+        self.content-y = 0;
+    }
+}
+
+// A message in the middle of a list (.menu__empty).
+export component Empty inherits Text {
+    color: Theme.muted;
+    font-size: 13px;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    wrap: word-wrap;
+}
+
+// A small pill label (.mbadge / .lbadge).
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.text;
+    in property <color> fill: Card.bg;
+    in property <length> font: 10.5px;
+    height: t.preferred-height + 4px;
+    width: t.preferred-width + 14px;
+    border-radius: self.height / 2;
+    background: root.fill;
+    border-width: 1px;
+    border-color: Theme.line;
+    t := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: root.font;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// The "searching" spinner (.spin): a faint ring with an accent arc turning.
+export component Spinner inherits Rectangle {
+    width: 12px;
+    height: 12px;
+    Path {
+        width: 100%; height: 100%; viewbox-width: 12; viewbox-height: 12;
+        commands: "M6 1A5 5 0 1 0 6 11A5 5 0 1 0 6 1Z";
+        stroke: Theme.accent.with-alpha(0.3); stroke-width: 2px;
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        transform-rotation: Math.mod(animation-tick() / 800ms, 1) * 360deg;
+        Path {
+            width: 100%; height: 100%; viewbox-width: 12; viewbox-height: 12;
+            commands: "M6 1A5 5 0 0 1 11 6";
+            stroke: Theme.accent-strong; stroke-width: 2px; stroke-line-cap: round;
+        }
+    }
+}
+
+// A neutral text button (.mlink).
+export component Link inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    height: 28px;
+    width: t.preferred-width + 16px;
+    border-radius: 8px;
+    background: ta.has-hover ? Card.bg : transparent;
+    t := Text {
+        text: root.label;
+        color: ta.has-hover ? Theme.text : Theme.muted;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

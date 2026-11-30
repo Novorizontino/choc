@@ -1,0 +1,143 @@
+import { Theme } from "../theme.slint";
+import { Glyph } from "../launcher/glyph.slint";
+import { ChevronRightIcon } from "../widgets/icons-quick.slint";
+import { MenuKeys, MenuPanel, MenuRow, ScrollList, Pill } from "parts.slint";
+
+// One entry of the power menu (PowerMenuView.tsx). `sep`: a separator line above, `expand`: the
+// "Desligar ou sair" row that unfolds the power actions (`open`), `indent`: one of them.
+export struct PRow {
+    label: string,
+    glyph: string,
+    sep: bool,
+    admin: bool,
+    expand: bool,
+    indent: bool,
+    open: bool,
+}
+
+component PItem inherits VerticalLayout {
+    in property <PRow> item;
+    in property <bool> selected;
+    callback hovered();
+    callback clicked();
+    callback reveal(length, length);
+    spacing: 0;
+    changed selected => {
+        if root.selected {
+            root.reveal(root.y + row.y, row.height);
+        }
+    }
+
+    if root.item.sep: Rectangle {
+        height: 9px;
+        Rectangle {
+            x: 8px;
+            width: parent.width - 16px;
+            y: 4px;
+            height: 1px;
+            background: Theme.line;
+        }
+    }
+    row := MenuRow {
+        height: 28px;
+        radius: 8px;
+        selected: root.selected;
+        hovered => { root.hovered(); }
+        clicked => { root.clicked(); }
+        HorizontalLayout {
+            padding-left: root.item.indent ? 28px : 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            alignment: stretch;
+            Rectangle {
+                width: 18px;
+                Glyph {
+                    id: root.item.glyph;
+                    size: 18px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            Text {
+                text: root.item.label;
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.item.admin: VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: "Admin";
+                    ink: Theme.warn;
+                    fill: transparent;
+                    font: 10px;
+                }
+            }
+            if root.item.expand: VerticalLayout {
+                alignment: center;
+                ChevronRightIcon {
+                    size: 18px;
+                    ink: Theme.muted;
+                    transform-rotation: root.item.open ? 90deg : 0deg;
+                    animate transform-rotation { duration: Theme.dur-2; easing: ease-out; }
+                }
+            }
+        }
+    }
+}
+
+// Win+X: the quick menu of Windows tools, with the power actions unfolding at the end.
+export component PowerWindow inherits Window {
+    title: "Choc power menu";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 280px;
+    in property <length> content-h: 560px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    in property <bool> open: false;
+    out property <float> content-opacity: panel.opacity;
+
+    in property <[PRow]> rows;
+    in property <int> sel;
+    callback key(int);
+    callback hovered(int);
+    callback choose(int);
+
+    public function focus-panel() {
+        fs.focus();
+    }
+    public function reset-scroll() {
+        list.reset();
+    }
+
+    fs := MenuKeys {
+        key(c) => { root.key(c); }
+
+        panel := MenuPanel {
+            open: root.open;
+            VerticalLayout {
+                padding: 6px;
+                list := ScrollList {
+                    content-width: self.width;
+                    content-height: items.preferred-height;
+                    items := VerticalLayout {
+                        width: parent.width;
+                        spacing: 0;
+                        for r[i] in root.rows: PItem {
+                            item: r;
+                            selected: root.sel == i;
+                            hovered => { root.hovered(i); }
+                            clicked => { root.choose(i); }
+                            reveal(y, h) => { list.reveal(y, h); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

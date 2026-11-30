@@ -1,0 +1,225 @@
+import { Theme } from "../theme.slint";
+import { Card } from "../quick/parts.slint";
+import { Glyph } from "../launcher/glyph.slint";
+import { MenuKeys, MenuPanel, MenuRow, MenuTitle, ScrollList, Empty, Spinner, Link } from "parts.slint";
+
+// A device of the cast list (CastView.tsx). `section` is the group title when the row starts a
+// group, empty otherwise; `glyph` is "display" or "sound".
+export struct CastRow {
+    section: string,
+    name: string,
+    glyph: string,
+    connected: bool,
+    action: string,
+}
+
+// "Conectado" with a check (.mbadge).
+component ConnBadge inherits Rectangle {
+    height: 17px;
+    width: t.preferred-width + 31px;
+    border-radius: 9px;
+    background: Card.bg;
+    border-width: 1px;
+    border-color: Theme.line;
+    Path {
+        x: 5px;
+        y: 3px;
+        width: 11px;
+        height: 11px;
+        viewbox-width: 20; viewbox-height: 20;
+        commands: "m4.5 10.5 3.5 3.5 7.5-8";
+        stroke: Theme.text; stroke-width: 2px;
+        stroke-line-cap: round; stroke-line-join: round;
+    }
+    t := Text {
+        x: 19px;
+        y: (parent.height - self.height) / 2;
+        text: "Conectado";
+        color: Theme.text;
+        font-size: 10.5px;
+        font-weight: 600;
+    }
+}
+
+component CastItem inherits VerticalLayout {
+    in property <CastRow> item;
+    in property <bool> selected;
+    callback hovered();
+    callback clicked();
+    // y and height of the row inside the list (Rust-free scrolling).
+    callback reveal(length, length);
+    spacing: 0;
+    changed selected => {
+        if root.selected {
+            root.reveal(root.y + row.y, row.height);
+        }
+    }
+
+    // .menu__sec: 8px 6px 4px margins.
+    if root.item.section != "": HorizontalLayout {
+        padding-left: 6px;
+        height: 26px;
+        Text {
+            text: root.item.section;
+            color: Theme.muted;
+            font-size: 11px;
+            font-weight: 600;
+            vertical-alignment: bottom;
+        }
+    }
+    row := MenuRow {
+        height: 46px;
+        selected: root.selected;
+        hovered => { root.hovered(); }
+        clicked => { root.clicked(); }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 12px;
+            alignment: stretch;
+            Rectangle {
+                width: 22px;
+                Glyph {
+                    id: root.item.glyph;
+                    size: 22px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.item.name;
+                    color: Theme.text;
+                    font-size: 13.5px;
+                    overflow: elide;
+                }
+                if root.item.connected: HorizontalLayout {
+                    alignment: start;
+                    ConnBadge { }
+                }
+            }
+            Rectangle {
+                width: act.preferred-width + 20px;
+                Rectangle {
+                    height: act.preferred-height + 6px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.height / 2;
+                    background: root.selected ? #ffffff24 : Card.bg;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    act := Text {
+                        text: root.item.action;
+                        color: root.selected ? Theme.text : Theme.muted;
+                        font-size: 11.5px;
+                        font-weight: 550;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Win+K: wireless displays and Bluetooth audio devices around.
+export component CastWindow inherits Window {
+    title: "Choc cast";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 380px;
+    in property <length> content-h: 460px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    in property <bool> open: false;
+    out property <float> content-opacity: panel.opacity;
+
+    in property <[CastRow]> rows;
+    in property <int> sel;
+    in property <bool> searching;
+    callback key(int);
+    callback hovered(int);
+    callback choose(int);
+    callback open-bluetooth();
+
+    public function focus-panel() {
+        fs.focus();
+    }
+    public function reset-scroll() {
+        list.reset();
+    }
+
+    fs := MenuKeys {
+        key(c) => { root.key(c); }
+
+        panel := MenuPanel {
+            open: root.open;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 22px;
+                    MenuTitle {
+                        text: "Transmitir";
+                        horizontal-stretch: 1;
+                    }
+                    if root.searching: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            Spinner { }
+                        }
+                        Text {
+                            text: "Procurando dispositivos…";
+                            color: Theme.muted;
+                            font-size: 11.5px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    list := ScrollList {
+                        width: parent.width;
+                        height: parent.height;
+                        content-width: self.width;
+                        content-height: items.preferred-height;
+                        items := VerticalLayout {
+                            width: parent.width;
+                            spacing: 4px;
+                            for r[i] in root.rows: CastItem {
+                                item: r;
+                                selected: root.sel == i;
+                                hovered => { root.hovered(i); }
+                                clicked => { root.choose(i); }
+                                reveal(y, h) => { list.reveal(y, h); }
+                            }
+                        }
+                    }
+                    if root.rows.length == 0 && !root.searching: Empty {
+                        width: parent.width;
+                        height: parent.height;
+                        text: "Nenhum dispositivo encontrado";
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.line;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Link {
+                        label: "Configurações de Bluetooth e dispositivos";
+                        clicked => { root.open-bluetooth(); }
+                    }
+                }
+            }
+        }
+    }
+}

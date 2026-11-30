@@ -33,11 +33,11 @@ const MAJOR_AUDIO_VIDEO: u32 = 4;
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CastDevice {
-  id: String,
-  name: String,
-  kind: &'static str,
-  connected: bool,
-  can_connect: bool,
+  pub id: String,
+  pub name: String,
+  pub kind: &'static str,
+  pub connected: bool,
+  pub can_connect: bool,
 }
 
 struct Dev {

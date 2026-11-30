@@ -98,7 +98,9 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    `quick_view.rs`, 4c `center_view.rs`). New popups register with `popups::register` (see
    the doc comment in popups.rs). Not yet: page slide and dismiss animations, scrollbars,
    tray tooltips, theme follow on settings change.
-5. **Menus.** Project, cast, clipboard, power menu (shared keyboard navigation).
+5. **Menus. Done** (`native/src/menus/`, shared `Nav`). Project, cast, clipboard, power menu
+   (shared keyboard navigation). Open by hotkey only (Win+P/K/V/X): the web bar has no
+   buttons for them. The clipboard history now records in the native app.
 6. **Settings window, updater, single instance, quit.**
 7. **Gel material** in Rust, tuned against the web version's look.
 8. **Switch.**

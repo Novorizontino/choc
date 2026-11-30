@@ -41,7 +41,7 @@ pub mod rank;
 pub mod usage;
 
 #[allow(unused_imports)]
-pub use items::{ActionId, POWER_ACTIONS, SysAction, SystemAction, SystemItem, system_actions, system_items};
+pub use items::{ActionId, POWER_ACTIONS, SysAction, SystemAction, SystemItem, system_actions, system_item_by_id, system_items};
 #[allow(unused_imports)]
 pub use rank::{Candidate, Scored, Source, match_quality, most_used, norm, rank_all};
 #[allow(unused_imports)]
