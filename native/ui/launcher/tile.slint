@@ -1,0 +1,48 @@
+import { Theme } from "../theme.slint";
+import { LRow } from "types.slint";
+import { RowIcon } from "row-icon.slint";
+
+// A tile of "Mais usados" / "Fixados" (.tile): big icon over a centred label.
+export component Tile inherits Rectangle {
+    in property <LRow> item;
+    in property <bool> selected;
+    callback hovered();
+    callback activated(bool);
+
+    border-radius: 10px;
+    background: root.selected ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.4) : transparent;
+    animate background { duration: Theme.dur-1; easing: ease-out; }
+
+    VerticalLayout {
+        padding-top: 10px;
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 6px;
+        alignment: start;
+        Rectangle {
+            height: 34px;
+            RowIcon {
+                item: root.item;
+                size: 34px;
+                x: (parent.width - self.width) / 2;
+            }
+        }
+        Text {
+            text: root.item.label;
+            color: Theme.text;
+            font-size: 12px;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    TouchArea {
+        moved => { root.hovered(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.activated(e.modifiers.control);
+            }
+        }
+    }
+}

@@ -1,0 +1,267 @@
+import { Theme } from "../theme.slint";
+import { LRow } from "types.slint";
+import { ResultRow } from "result-row.slint";
+import { Tile } from "tile.slint";
+import { Glyph } from "glyph.slint";
+import { SearchIcon, GearIcon } from "../widgets/icons.slint";
+import { Chip } from "../widgets/chip.slint";
+import { GlassButton } from "../widgets/glass-button.slint";
+
+export { LRow }
+
+// A key hint of the footer: a small key cap and its meaning.
+component Hint inherits Rectangle {
+    in property <string> key;
+    in property <string> label;
+    width: cap.width + 4px + meaning.preferred-width;
+    cap := Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: cap-text.preferred-width + 14px;
+        height: 18px;
+        border-radius: 6px;
+        background: Theme.line;
+        cap-text := Text {
+            text: root.key;
+            color: Theme.text;
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    meaning := Text {
+        x: cap.width + 4px;
+        text: root.label;
+        color: Theme.muted;
+        font-size: 11.5px;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+}
+
+component PowerChip inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    width: chip.min-width;
+    chip := Chip {
+        width: parent.width;
+        height: 28px;
+        y: (parent.height - self.height) / 2;
+        label: root.label;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LauncherWindow inherits Window {
+    title: "Choc launcher";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 680px;
+    height: 460px;
+    forward-focus: input;
+
+    // Drives the enter animation: false -> true plays scale .96 -> 1, fade in, 8 px slide up.
+    in property <bool> open: false;
+    in property <string> placeholder;
+    in property <[LRow]> rows;
+    in property <length> content-h;
+    // Index (among the selectable entries) of the highlighted row.
+    in property <int> selected;
+    in property <bool> power-open;
+    in-out property <string> query;
+    // The Flickable's viewport-y (zero or negative).
+    in-out property <length> scroll-y;
+    // Read from Rust before setting `open`, to force the closed state to be evaluated first
+    // (Slint evaluates lazily; an unevaluated close would make the enter animate from 1 to 1).
+    out property <float> content-opacity: content.opacity;
+
+    // Key codes: 1 up, 2 down, 3 left, 4 right, 5 enter, 6 escape. Returns whether it was handled.
+    callback key(int, bool) -> bool;
+    callback query-changed(string);
+    callback hovered(int);
+    callback activated(int, bool);
+    callback power-clicked();
+    callback power-chosen(int);
+    callback settings-clicked();
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    FocusScope {
+        capture-key-pressed(e) => {
+            if (root.key(
+                e.text == Key.UpArrow ? 1 : e.text == Key.DownArrow ? 2 : e.text == Key.LeftArrow ? 3 :
+                e.text == Key.RightArrow ? 4 : e.text == Key.Return ? 5 : e.text == Key.Escape ? 6 : 0,
+                e.modifiers.control)) {
+                return accept;
+            }
+            reject
+        }
+
+        content := Rectangle {
+            opacity: root.open ? 1 : 0;
+            y: root.open ? 0px : 8px;
+            transform-scale-x: root.open ? 100% : 96%;
+            transform-scale-y: root.open ? 100% : 96%;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
+            animate opacity, y, transform-scale-x, transform-scale-y {
+                duration: root.open ? Theme.enter-time : 0ms;
+                easing: ease-out;
+            }
+            background: Theme.panel-tint;
+
+            VerticalLayout {
+                // Search field
+                Rectangle {
+                    height: 58px;
+                    SearchIcon {
+                        x: 20px;
+                        y: (parent.height - self.height) / 2;
+                        size: 20px;
+                        ink: Theme.accent-strong;
+                    }
+                    if root.query == "": Text {
+                        x: 52px;
+                        width: parent.width - 72px;
+                        height: parent.height;
+                        text: root.placeholder;
+                        color: Theme.muted;
+                        font-size: 18px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    input := TextInput {
+                        x: 52px;
+                        width: parent.width - 72px;
+                        height: parent.height;
+                        text <=> root.query;
+                        font-size: 18px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.accent.with-alpha(0.45);
+                        selection-foreground-color: Theme.text;
+                        edited => { root.query-changed(self.text); }
+                    }
+                    Rectangle {
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
+
+                // Results
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+                    flick := Flickable {
+                        interactive: false;
+                        viewport-y <=> root.scroll-y;
+                        viewport-width: self.width;
+                        viewport-height: root.content-h;
+                        for r in root.rows: Rectangle {
+                            x: r.kind == 4 ? 4px + r.col * ((flick.width - 28px) / 6 + 4px) : 4px;
+                            width: r.kind == 4 ? (flick.width - 28px) / 6 : flick.width - 8px;
+                            y: r.y;
+                            height: r.h;
+                            if r.kind == 0: Text {
+                                text: r.label;
+                                x: 8px;
+                                y: 11px;
+                                color: Theme.muted;
+                                font-size: 11px;
+                                font-weight: 600;
+                                letter-spacing: 0.5px;
+                            }
+                            if r.kind == 1: Text {
+                                text: r.label;
+                                x: 10px;
+                                y: 9px;
+                                color: Theme.accent-strong;
+                                font-size: 12px;
+                                font-weight: 650;
+                            }
+                            if r.kind == 2 || r.kind == 3: ResultRow {
+                                item: r;
+                                selected: r.index == root.selected;
+                                hovered => { if (r.index != root.selected) { root.hovered(r.index); } }
+                                activated(ctrl) => { root.activated(r.index, ctrl); }
+                            }
+                            if r.kind == 4: Tile {
+                                item: r;
+                                selected: r.index == root.selected;
+                                hovered => { if (r.index != root.selected) { root.hovered(r.index); } }
+                                activated(ctrl) => { root.activated(r.index, ctrl); }
+                            }
+                        }
+                    }
+                }
+
+                // Footer
+                Rectangle {
+                    height: 44px;
+                    Rectangle { height: 1px; background: Theme.line; }
+                    if !root.power-open: HorizontalLayout {
+                        x: 20px;
+                        width: parent.width - 120px;
+                        spacing: 16px;
+                        alignment: start;
+                        Hint { key: "↵"; label: "abrir"; }
+                        Hint { key: "Ctrl ↵"; label: "mostrar na pasta"; }
+                        Hint { key: "Esc"; label: "fechar"; }
+                    }
+                    if root.power-open: HorizontalLayout {
+                        x: 20px;
+                        width: parent.width - 120px;
+                        spacing: 6px;
+                        alignment: start;
+                        PowerChip { label: "Desligar"; clicked => { root.power-chosen(0); } }
+                        PowerChip { label: "Reiniciar"; clicked => { root.power-chosen(1); } }
+                        PowerChip { label: "Suspender"; clicked => { root.power-chosen(2); } }
+                        PowerChip { label: "Bloquear"; clicked => { root.power-chosen(3); } }
+                    }
+                    HorizontalLayout {
+                        x: parent.width - 10px - 66px;
+                        width: 66px;
+                        spacing: 2px;
+                        Rectangle {
+                            width: 32px;
+                            GlassButton {
+                                width: parent.width;
+                                height: 32px;
+                                y: (parent.height - self.height) / 2;
+                                active: root.power-open;
+                                clicked => { root.power-clicked(); }
+                                Glyph {
+                                    id: "power";
+                                    size: 17px;
+                                    ink: Theme.text;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            width: 32px;
+                            GlassButton {
+                                width: parent.width;
+                                height: 32px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.settings-clicked(); }
+                                GearIcon {
+                                    size: 17px;
+                                    ink: Theme.text;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

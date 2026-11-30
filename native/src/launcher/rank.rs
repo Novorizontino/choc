@@ -78,6 +78,7 @@ pub struct Scored {
   /// Index into the candidate slice given to `rank_all`.
   pub index: usize,
   pub score: f64,
+  #[allow(dead_code)]
   pub match_quality: u32,
 }
 

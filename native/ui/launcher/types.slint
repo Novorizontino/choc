@@ -1,0 +1,19 @@
+// One line of the launcher list. Rust computes the geometry (`y`, `h`) so the selected row can be
+// scrolled into view without asking the layout.
+export struct LRow {
+    // 0 section title, 1 letter header, 2 row, 3 best-result row, 4 tile
+    kind: int,
+    // Position among the selectable entries (-1 for titles and letters).
+    index: int,
+    // Tile column, 0..5.
+    col: int,
+    y: length,
+    h: length,
+    label: string,
+    sub: string,
+    badge: string,
+    // Vector glyph id (see glyph.slint); empty when `icon` is used.
+    glyph: string,
+    icon: image,
+    has-icon: bool,
+}

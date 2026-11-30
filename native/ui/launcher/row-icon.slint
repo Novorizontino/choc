@@ -1,0 +1,33 @@
+import { Theme } from "../theme.slint";
+import { Glyph } from "glyph.slint";
+import { LRow } from "types.slint";
+
+// The icon of a row or tile: a vector glyph, the app or file image, or a faint placeholder while
+// the image is still loading (the web version's .app__ph).
+export component RowIcon inherits Rectangle {
+    in property <LRow> item;
+    in property <length> size: 26px;
+    width: self.size;
+    height: self.size;
+    if root.item.glyph != "": Glyph {
+        id: root.item.glyph;
+        size: root.item.kind == 2 ? 22px : root.size;
+        ink: Theme.accent-strong;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.item.glyph == "" && root.item.has-icon: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    if root.item.glyph == "" && !root.item.has-icon: Rectangle {
+        width: parent.width * 0.8;
+        height: parent.height * 0.8;
+        x: parent.width * 0.1;
+        y: parent.height * 0.1;
+        border-radius: 6px;
+        background: Theme.line;
+    }
+}

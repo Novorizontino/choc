@@ -1,4 +1,4 @@
-//! Choc native: the Slint bar registered as an AppBar, plus the spike launcher popup, on top of
+//! Choc native: the Slint bar registered as an AppBar, plus the launcher popup, on top of
 //! choc-core (the same system modules as the Tauri app).
 //!
 //! Flags: `--restore-taskbar` (gives the Windows taskbar back after a crash), `--quit` (asks a
@@ -16,6 +16,7 @@ mod dwm;
 mod groups;
 mod icon_cache;
 mod launcher;
+mod launcher_view;
 mod layout;
 mod status;
 mod theme;
@@ -43,7 +44,7 @@ slint::include_modules!();
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
 
 struct Ui {
-  popup: Popup,
+  popup: LauncherWindow,
   popup_hwnd: Cell<isize>,
   popup_open: Cell<bool>,
   /// Foreground window before the popup was shown, given back on hide.
@@ -109,7 +110,7 @@ impl CustomApplicationHandler for Handler {
   }
 }
 
-/// The (spike) popup is open on the monitor of the bar `device` (it opens on the primary one):
+/// The launcher is open on the monitor of the bar `device` (it opens on the primary one):
 /// that bar stays revealed while auto-hide is on.
 pub(crate) fn bar_has_open_popup(device: &str) -> bool {
   ui().is_some_and(|u| u.popup_open.get())
@@ -130,7 +131,7 @@ fn primary_monitor() -> (windows::Win32::Foundation::RECT, f32) {
   }
 }
 
-fn show_popup() {
+fn show_popup(mode: &str) {
   let Some(ui) = ui() else { return };
   if ui.popup_open.get() {
     return;
@@ -140,10 +141,13 @@ fn show_popup() {
   }
   let h = HWND(ui.popup_hwnd.get() as *mut _);
   ui.prev_fg.set(unsafe { GetForegroundWindow() }.0 as isize);
+  // Fresh state and model first, so the first painted frame is already the right one.
+  launcher_view::prepare(mode);
   let size = ui.popup.window().size();
   let (wa, _) = primary_monitor();
   let x = wa.left + (wa.right - wa.left - size.width as i32) / 2;
-  let y = wa.top + (wa.bottom - wa.top - size.height as i32) / 2;
+  // Slightly above the middle, like Start.
+  let y = wa.top + ((wa.bottom - wa.top - size.height as i32) as f64 * 0.4).round() as i32;
   ui.popup.window().set_position(PhysicalPosition::new(x, y));
   ui.popup_open.set(true);
   if let Err(e) = ui.popup.show() {
@@ -155,6 +159,7 @@ fn show_popup() {
   // settles the closed state first (closing has no animation).
   let _ = ui.popup.get_content_opacity();
   ui.popup.set_open(true);
+  launcher_view::after_show();
 }
 
 fn hide_popup(blur: bool) {
@@ -176,24 +181,25 @@ fn hide_popup(blur: bool) {
   }
   ui.popup.set_open(false);
   let _ = ui.popup.hide();
+  launcher_view::hidden();
 }
 
-/// Toggles the (spike) launcher popup. UI thread.
-pub(crate) fn toggle_popup() {
+/// Toggles the launcher (`mode` is "apps" or "search"). UI thread.
+pub(crate) fn toggle_popup(mode: &str) {
   let Some(ui) = ui() else { return };
   if ui.popup_open.get() {
     hide_popup(false);
   } else {
-    show_popup();
+    show_popup(mode);
   }
 }
 
 /// A hotkey from the core's keyboard hook (its worker thread): only posts to the UI thread.
-/// The launcher toggles the spike popup; the other popups come in later phases.
+/// The launcher toggles; the other popups come in later phases.
 fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
   match action {
-    keyhook::Action::Launcher(_) => {
-      let _ = slint::invoke_from_event_loop(toggle_popup);
+    keyhook::Action::Launcher(mode) => {
+      let _ = slint::invoke_from_event_loop(move || toggle_popup(mode));
     }
     other => eprintln!("[hotkey] {other:?}: not implemented yet"),
   }
@@ -231,7 +237,7 @@ fn init_windows(timers: &'static Timers) {
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   layout::apply_layout();
 
-  // Create the popup now (off screen) so showing it later is only a visibility change.
+  // Create the launcher now (off screen) so showing it later is only a visibility change.
   if let Err(e) = ui.popup.show() {
     eprintln!("[popup] create failed: {e}");
   }
@@ -335,9 +341,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   install_host();
   settings::init();
 
-  let popup = Popup::new()?;
+  let popup = LauncherWindow::new()?;
   popup.window().set_position(PhysicalPosition::new(-32000, -32000));
-  popup.on_dismiss(|| hide_popup(false));
+  launcher_view::install(&popup);
 
   let _controller = bar::install(event_rx);
   // The popup is a separate component with its own copy of the `Theme` global.

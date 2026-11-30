@@ -51,6 +51,7 @@ impl History {
   }
 
   /// Records that `id` was launched after typing `query` (empty for the browse view), prunes and saves.
+  #[allow(dead_code)]
   pub fn record_launch(&mut self, id: &str, query: &str) {
     self.record_at(id, query, now_ms());
     self.save();
@@ -81,6 +82,7 @@ impl History {
     }
   }
 
+  #[allow(dead_code)]
   pub fn len(&self) -> usize {
     self.items.len()
   }

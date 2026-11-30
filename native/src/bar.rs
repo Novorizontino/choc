@@ -739,7 +739,7 @@ impl Controller {
   fn start_clicked(&self) {
     self.close_menu();
     if settings::replace_start() {
-      crate::toggle_popup();
+      crate::toggle_popup("apps");
     } else {
       keyhook::win_combo(None);
     }
@@ -748,7 +748,7 @@ impl Controller {
   fn search_clicked(&self) {
     self.close_menu();
     if settings::replace_search() {
-      crate::toggle_popup(); // the launcher in search mode comes in phase 3
+      crate::toggle_popup("search");
     } else {
       keyhook::win_combo(Some(VK_S));
     }

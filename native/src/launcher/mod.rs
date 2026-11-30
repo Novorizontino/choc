@@ -1,5 +1,3 @@
-// Wired in phase 3b: nothing here is used by the bar yet.
-#![allow(dead_code)]
 //! Launcher logic (no UI). Port of src/launcher/{rank,search,systemItems}.ts and the data side of
 //! LauncherView.tsx. Behaviors the 3b view must reproduce:
 //!

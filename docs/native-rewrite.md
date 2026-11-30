@@ -87,8 +87,12 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    - Every element of src/bar: AppStrip with drag reorder, ActionStrip, TrayButton,
      StatusGroup (wheel sets volume), Clock, gear, TaskbarToggle.
    - The 4 edges, one bar per monitor, autohide slide, DPI changes.
-3. **Launcher.** Apps and search modes, ranking, file search, keyboard navigation, web
-   search, usage history.
+3. **Launcher. Done** (3a engine in `native/src/launcher/`, 3b view in `launcher_view.rs` +
+   `ui/launcher/`). Apps and search modes, ranking, file search, keyboard navigation, web
+   search, usage history (`usage.json`).
+   Not yet: scrollbar, search row fade-in, theme follow on `settings-changed`, opening on the
+   clicked bar's monitor (uses the primary), browse rows not virtualized. The gear and
+   "Configurações do Choc" only log until phase 6.
 4. **Tray flyout, quick settings (with the Wi-Fi and audio pages), notification center**
    (cards, media, volume, calendar).
 5. **Menus.** Project, cast, clipboard, power menu (shared keyboard navigation).

@@ -1,0 +1,77 @@
+import { Theme } from "../theme.slint";
+import { LRow } from "types.slint";
+import { RowIcon } from "row-icon.slint";
+
+// A list row (.lrow): icon, label with an optional second line, optional badge. The best-result
+// row (kind 3) is taller with a bigger icon and label.
+export component ResultRow inherits Rectangle {
+    in property <LRow> item;
+    in property <bool> selected;
+    callback hovered();
+    callback activated(bool);
+    property <bool> best: root.item.kind == 3;
+
+    border-radius: 8px;
+    background: root.selected ? Theme.hover : transparent;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent.with-alpha(0.4) : transparent;
+    animate background { duration: Theme.dur-1; easing: ease-out; }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        alignment: stretch;
+        Rectangle {
+            width: root.best ? 32px : 26px;
+            RowIcon {
+                item: root.item;
+                size: parent.width;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.label;
+                color: Theme.text;
+                font-size: root.best ? 14.5px : 13.5px;
+                font-weight: root.best ? 550 : 400;
+                overflow: elide;
+            }
+            if root.item.sub != "": Text {
+                text: root.item.sub;
+                color: Theme.muted;
+                font-size: 11.5px;
+                overflow: elide;
+            }
+        }
+        if root.item.badge != "": Rectangle {
+            width: badge-text.preferred-width + 14px;
+            Rectangle {
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: Theme.warn.with-alpha(0.55);
+                badge-text := Text {
+                    text: root.item.badge;
+                    color: Theme.warn;
+                    font-size: 10.5px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    TouchArea {
+        moved => { root.hovered(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.activated(e.modifiers.control);
+            }
+        }
+    }
+}
