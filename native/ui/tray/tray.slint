@@ -1,0 +1,112 @@
+import { Theme } from "../theme.slint";
+import { GlassSurface } from "../widgets/glass-button.slint";
+import { TrayItem } from "types.slint";
+
+export { TrayItem }
+
+// One icon cell (.tray__cell): 36 px glass square with a 20 px icon. Every mouse button reports
+// on release (the web flyout forwards mouseup), a double click reports separately.
+component TrayCell inherits Rectangle {
+    in property <TrayItem> item;
+    // 0 left, 1 right, 2 middle
+    callback released(int);
+    callback double-clicked();
+    width: 36px;
+    height: 36px;
+
+    GlassSurface {
+        width: parent.width;
+        height: parent.height;
+        border-radius: 10px;
+        hovered: ta.has-hover;
+        pressed: ta.pressed;
+    }
+    if root.item.has-icon: Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        source: root.item.icon;
+        image-fit: contain;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                if e.button == PointerEventButton.left {
+                    root.released(0);
+                } else if e.button == PointerEventButton.right {
+                    root.released(1);
+                } else if e.button == PointerEventButton.middle {
+                    root.released(2);
+                }
+            }
+        }
+        double-clicked => { root.double-clicked(); }
+    }
+}
+
+export component TrayWindow inherits Window {
+    title: "Choc tray";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    // Rust sizes the flyout to its icons (5 columns).
+    in property <length> content-w: 224px;
+    in property <length> content-h: 64px;
+    width: root.content-w;
+    height: root.content-h;
+    forward-focus: fs;
+
+    // Drives the enter animation, like the launcher: scale .96 -> 1, fade in, 8 px slide up.
+    in property <bool> open: false;
+    in property <[TrayItem]> items;
+    out property <float> content-opacity: content.opacity;
+
+    // The row index and the button (0 left, 1 right, 2 middle).
+    callback icon-click(int, int);
+    callback icon-double(int);
+    callback escape();
+
+    public function focus-panel() {
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+
+        content := Rectangle {
+            opacity: root.open ? 1 : 0;
+            y: root.open ? 0px : 8px;
+            transform-scale-x: root.open ? 100% : 96%;
+            transform-scale-y: root.open ? 100% : 96%;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
+            animate opacity, y, transform-scale-x, transform-scale-y {
+                duration: root.open ? Theme.enter-time : 0ms;
+                easing: ease-out;
+            }
+            background: Theme.panel-tint;
+
+            if root.items.length == 0: Text {
+                text: "Nenhum ícone na bandeja";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            for item[i] in root.items: TrayCell {
+                x: 10px + Math.mod(i, 5) * 42px;
+                y: 10px + Math.floor(i / 5) * 42px;
+                item: item;
+                released(b) => { root.icon-click(i, b); }
+                double-clicked => { root.icon-double(i); }
+            }
+        }
+    }
+}

@@ -630,7 +630,7 @@ impl View {
       }
       self.apply(true);
     } else {
-      crate::hide_popup(false);
+      crate::popups::hide_all(false);
     }
   }
 
@@ -653,7 +653,7 @@ impl View {
       (action, history)
     };
     run_async(action, history);
-    crate::hide_popup(false);
+    crate::popups::hide_all(false);
   }
 
   fn toggle_power(&self) {
@@ -750,12 +750,12 @@ pub fn install(win: &LauncherWindow) {
   win.on_power_chosen(|i| {
     if let Some(a) = POWER_ACTIONS.get(i.max(0) as usize) {
       run_async(Action::Act(a.id), None);
-      crate::hide_popup(false);
+      crate::popups::hide_all(false);
     }
   });
   win.on_settings_clicked(|| {
     run_async(Action::Act(ActionId::Settings), None);
-    crate::hide_popup(false);
+    crate::popups::hide_all(false);
   });
 
   refresh_data();

@@ -170,7 +170,8 @@ export component Bar inherits Window {
     callback menu-new-window();
     callback menu-close-windows();
     callback menu-cancel();
-    callback tray-clicked();
+    // The button's center, logical px in the bar window.
+    callback tray-clicked(length, length);
     callback status-clicked();
     callback status-wheel(float);
     callback clock-clicked();
@@ -264,7 +265,7 @@ export component Bar inherits Window {
             HorizontalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(); } }
+                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 StatusGroup {
                     net-kind: root.net-kind;
                     net-bars: root.net-bars;
@@ -347,7 +348,7 @@ export component Bar inherits Window {
             VerticalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(); } }
+                TrayButton { edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 StatusGroup {
                     vertical: true;
                     net-kind: root.net-kind;

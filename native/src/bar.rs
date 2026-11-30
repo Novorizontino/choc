@@ -25,6 +25,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_A, VK_D, VK_N, VK_S, VK_TAB
 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
+use crate::popups::{self, Anchor, PopupKind};
 use crate::{AppItem, Bar, Theme, appbar, clock, dwm, status, theme};
 
 const ICON_CACHE_CAP: usize = 160;
@@ -326,15 +327,24 @@ impl Controller {
       }};
     }
     let dev = device.to_string();
-    on!(on_start_clicked, |c| c.start_clicked());
-    on!(on_search_clicked, |c| c.search_clicked());
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_start_clicked(move || c.start_clicked(&dev));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_search_clicked(move || c.search_clicked(&dev));
+    }
     on!(on_task_view_clicked, |c| {
       c.close_menu();
       keyhook::win_combo(Some(VK_TAB));
     });
     on!(on_app_clicked, |c, i| c.app_clicked(i));
     on!(on_app_middle, |c, i| c.app_middle(i));
-    on!(on_app_menu, |c, i| c.open_menu(i, &dev));
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_app_menu(move |i| c.open_menu(i, &dev));
+    }
     on!(on_reorder, |c, from, to| c.reorder(from, to));
     bar.on_drag_target(|from, dx, slot, count| {
       groups::drag_target(from.max(0) as usize, dx, slot, count.max(0) as usize) as i32
@@ -343,10 +353,10 @@ impl Controller {
     on!(on_menu_new_window, |c| c.menu_new_window());
     on!(on_menu_close_windows, |c| c.menu_close_windows());
     on!(on_menu_cancel, |c| c.close_menu());
-    on!(on_tray_clicked, |c| {
-      c.close_menu();
-      eprintln!("[bar] tray flyout clicked (phase 4)");
-    });
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_tray_clicked(move |x, y| c.tray_clicked(&dev, x, y));
+    }
     on!(on_status_clicked, |c| c.status_clicked());
     on!(on_status_wheel, |c, d| c.status_wheel(d));
     on!(on_clock_clicked, |c| c.clock_clicked());
@@ -492,7 +502,8 @@ impl Controller {
         self.st.borrow_mut().taskbar_hidden = h;
         self.each(|bar| bar.set_taskbar_hidden(h));
       }
-      // Quick settings, notification center, menus and the tray flyout come in later phases.
+      Event::TrayChanged(icons) => crate::tray_view::on_changed(icons),
+      // Quick settings, notification center and the menus come in later phases.
       _ => {}
     }
   }
@@ -736,21 +747,40 @@ impl Controller {
 
   // --- start / search / status / clock -----------------------------------------------------------------
 
-  fn start_clicked(&self) {
+  fn start_clicked(&self, device: &str) {
     self.close_menu();
     if settings::replace_start() {
-      crate::toggle_popup("apps");
+      popups::toggle(PopupKind::Launcher, Anchor::Monitor(device.to_string()), "apps");
     } else {
       keyhook::win_combo(None);
     }
   }
 
-  fn search_clicked(&self) {
+  fn search_clicked(&self, device: &str) {
     self.close_menu();
     if settings::replace_search() {
-      crate::toggle_popup("search");
+      popups::toggle(PopupKind::Launcher, Anchor::Monitor(device.to_string()), "search");
     } else {
       keyhook::win_combo(Some(VK_S));
+    }
+  }
+
+  /// The tray button's center is `(x, y)` logical px in the bar window of `device`.
+  fn tray_clicked(&self, device: &str, x: f32, y: f32) {
+    self.close_menu();
+    let Some(slot) = self.bars.borrow().iter().find(|s| s.device == device).cloned() else { return };
+    let hwnd = slot.hwnd.get();
+    let Some(g) = appbar::geom(HWND(hwnd as *mut _)) else { return };
+    let scale = slot.bar.window().scale_factor();
+    let point = (g.bar.left + (x * scale).round() as i32, g.bar.top + (y * scale).round() as i32);
+    popups::toggle(PopupKind::Tray, Anchor::Bar { device: device.to_string(), hwnd, point }, "");
+  }
+
+  /// The tray flyout is open on the monitor `device` (None: closed): that bar's button turns.
+  pub fn set_tray_open(&self, device: Option<&str>) {
+    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    for s in slots {
+      s.bar.set_tray_open(device == Some(s.device.as_str()));
     }
   }
 

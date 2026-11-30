@@ -1,4 +1,4 @@
-//! Choc native: the Slint bar registered as an AppBar, plus the launcher popup, on top of
+//! Choc native: the Slint bar registered as an AppBar, plus the popups (launcher, tray flyout), on top of
 //! choc-core (the same system modules as the Tauri app).
 //!
 //! Flags: `--restore-taskbar` (gives the Windows taskbar back after a crash), `--quit` (asks a
@@ -18,11 +18,11 @@ mod icon_cache;
 mod launcher;
 mod launcher_view;
 mod layout;
+mod popups;
 mod status;
 mod theme;
+mod tray_view;
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -32,34 +32,13 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
 use slint::winit_030::{CustomApplicationHandler, EventResult, winit};
-use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
-use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
+use slint::{Timer, TimerMode};
+use windows::Win32::Foundation::HWND;
 use windows::core::w;
 
 slint::include_modules!();
 
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
-
-struct Ui {
-  popup: LauncherWindow,
-  popup_hwnd: Cell<isize>,
-  popup_open: Cell<bool>,
-  /// Foreground window before the popup was shown, given back on hide.
-  prev_fg: Cell<isize>,
-  /// When the popup last hid on focus loss (a click on the bar's start button would reopen it).
-  blur_hidden: Cell<Option<Instant>>,
-}
-
-thread_local! {
-  static UI: RefCell<Option<Rc<Ui>>> = const { RefCell::new(None) };
-}
-
-fn ui() -> Option<Rc<Ui>> {
-  UI.with(|u| u.borrow().clone())
-}
 
 fn hwnd_of(w: &slint::Window) -> Option<HWND> {
   match w.window_handle().window_handle().ok()?.as_raw() {
@@ -101,97 +80,22 @@ impl CustomApplicationHandler for Handler {
     _slint_window: Option<&slint::Window>,
     event: &WindowEvent,
   ) -> EventResult {
-    let Some(ui) = ui() else { return EventResult::Propagate };
-    let h = winit_window.map(winit_hwnd).unwrap_or(0);
-    if matches!(event, WindowEvent::Focused(false)) && h != 0 && h == ui.popup_hwnd.get() {
-      Timer::single_shot(Duration::ZERO, || hide_popup(true));
+    if matches!(event, WindowEvent::Focused(false)) {
+      popups::focus_lost(winit_window.map(winit_hwnd).unwrap_or(0));
     }
     EventResult::Propagate
   }
 }
 
-/// The launcher is open on the monitor of the bar `device` (it opens on the primary one):
-/// that bar stays revealed while auto-hide is on.
+/// A popup is open on the monitor of the bar `device`: that bar stays revealed while auto-hide
+/// is on.
 pub(crate) fn bar_has_open_popup(device: &str) -> bool {
-  ui().is_some_and(|u| u.popup_open.get())
-    && appbar::monitors().iter().any(|m| m.primary && m.device == device)
+  popups::has_open_on(device)
 }
 
-/// Primary monitor: (work area, effective DPI scale).
-fn primary_monitor() -> (windows::Win32::Foundation::RECT, f32) {
-  unsafe {
-    let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = GetMonitorInfoW(mon, &mut mi);
-    let (mut dx, mut dy) = (96u32, 96u32);
-    if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_err() {
-      dy = 96;
-    }
-    (mi.rcWork, dy as f32 / 96.0)
-  }
-}
-
-fn show_popup(mode: &str) {
-  let Some(ui) = ui() else { return };
-  if ui.popup_open.get() {
-    return;
-  }
-  if ui.blur_hidden.take().is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
-    return;
-  }
-  let h = HWND(ui.popup_hwnd.get() as *mut _);
-  ui.prev_fg.set(unsafe { GetForegroundWindow() }.0 as isize);
-  // Fresh state and model first, so the first painted frame is already the right one.
-  launcher_view::prepare(mode);
-  let size = ui.popup.window().size();
-  let (wa, _) = primary_monitor();
-  let x = wa.left + (wa.right - wa.left - size.width as i32) / 2;
-  // Slightly above the middle, like Start.
-  let y = wa.top + ((wa.bottom - wa.top - size.height as i32) as f64 * 0.4).round() as i32;
-  ui.popup.window().set_position(PhysicalPosition::new(x, y));
-  ui.popup_open.set(true);
-  if let Err(e) = ui.popup.show() {
-    eprintln!("[popup] show failed: {e}");
-  }
-  dwm::force_foreground(h);
-  // Slint evaluates bindings lazily: the close (set while hiding) may never have been evaluated,
-  // and the enter would then animate from the open values to themselves. Reading the opacity
-  // settles the closed state first (closing has no animation).
-  let _ = ui.popup.get_content_opacity();
-  ui.popup.set_open(true);
-  launcher_view::after_show();
-}
-
-fn hide_popup(blur: bool) {
-  let Some(ui) = ui() else { return };
-  if !ui.popup_open.replace(false) {
-    return;
-  }
-  if blur {
-    ui.blur_hidden.set(Some(Instant::now()));
-  }
-  unsafe {
-    // Hand the foreground back first: if Windows picks the next window itself, it can pick the
-    // cloaked Start menu host, which then opens.
-    let me = HWND(ui.popup_hwnd.get() as *mut _);
-    let prev = HWND(ui.prev_fg.get() as *mut _);
-    if GetForegroundWindow() == me && !prev.is_invalid() && prev != me && IsWindow(Some(prev)).as_bool() {
-      let _ = SetForegroundWindow(prev);
-    }
-  }
-  ui.popup.set_open(false);
-  let _ = ui.popup.hide();
-  launcher_view::hidden();
-}
-
-/// Toggles the launcher (`mode` is "apps" or "search"). UI thread.
+/// Toggles the launcher on the primary monitor (`mode` is "apps" or "search"). UI thread.
 pub(crate) fn toggle_popup(mode: &str) {
-  let Some(ui) = ui() else { return };
-  if ui.popup_open.get() {
-    hide_popup(false);
-  } else {
-    show_popup(mode);
-  }
+  popups::toggle(popups::PopupKind::Launcher, popups::Anchor::Primary, mode);
 }
 
 /// A hotkey from the core's keyboard hook (its worker thread): only posts to the UI thread.
@@ -230,23 +134,14 @@ fn cleanup() {
   taskbar::restore_for_exit();
 }
 
-/// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popup.
+/// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popups.
 fn init_windows(timers: &'static Timers) {
-  let Some(ui) = ui() else { return };
   let s = settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   layout::apply_layout();
 
-  // Create the launcher now (off screen) so showing it later is only a visibility change.
-  if let Err(e) = ui.popup.show() {
-    eprintln!("[popup] create failed: {e}");
-  }
-  if let Some(p) = hwnd_of(ui.popup.window()) {
-    ui.popup_hwnd.set(p.0 as isize);
-    dwm::backdrop(p, true, &s.material, dark);
-    appbar::make_tool_window(p, false);
-  }
-  let _ = ui.popup.hide();
+  // Create the popups now (off screen, rounded corners) so showing one later is only a visibility change.
+  popups::init_windows(&s.material, dark);
 
   if diag::enabled() {
     diag::log_raw_input("windows created");
@@ -341,34 +236,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   install_host();
   settings::init();
 
-  let popup = LauncherWindow::new()?;
-  popup.window().set_position(PhysicalPosition::new(-32000, -32000));
-  launcher_view::install(&popup);
+  let launcher = LauncherWindow::new()?;
+  launcher_view::install(&launcher);
+  popups::register(
+    &launcher,
+    popups::PopupKind::Launcher,
+    popups::Placement::Centered { y_frac: 0.4 },
+    popups::Hooks {
+      prepare: |ctx| launcher_view::prepare(ctx.arg),
+      after_show: launcher_view::after_show,
+      hidden: launcher_view::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+  let tray_win = TrayWindow::new()?;
+  tray_view::install(&tray_win);
+  popups::register(
+    &tray_win,
+    popups::PopupKind::Tray,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: tray_view::prepare,
+      after_show: tray_view::after_show,
+      hidden: tray_view::hidden,
+      keep_on_blur: tray_view::keep_on_blur,
+    },
+  );
 
   let _controller = bar::install(event_rx);
-  // The popup is a separate component with its own copy of the `Theme` global.
   {
     let s = settings::current();
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
-    theme::apply_colors!(popup, Theme, &theme::derive(&s, dark), s.bar_height as f32);
+    popups::apply_theme(&theme::derive(&s, dark), s.bar_height as f32);
   }
-
-  UI.with(|u| {
-    *u.borrow_mut() = Some(Rc::new(Ui {
-      popup: popup.clone_strong(),
-      popup_hwnd: Cell::new(0),
-      popup_open: Cell::new(false),
-      prev_fg: Cell::new(0),
-      blur_hidden: Cell::new(None),
-    }))
-  });
 
   let timers: &'static Timers = Box::leak(Box::new(Timers { health: Timer::default() }));
   Timer::single_shot(Duration::ZERO, move || init_windows(timers));
 
-  // Modules the bar uses. The rest (audio devices, radios, brightness, notifications, clipboard)
-  // start with the popups that show them; the tray host starts with the tray flyout (phase 4):
-  // it takes the notification-area icons over from Explorer, which is pointless without UI.
+  // Modules the bar and the popups use. The rest (audio devices, radios, brightness,
+  // notifications, clipboard) start with the popups that show them.
+  tray::start();
   windows_list::start();
   taskbar::init();
   keyhook::start();
@@ -379,7 +286,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   slint::run_event_loop_until_quit()?;
   cleanup();
-  UI.with(|u| u.borrow_mut().take());
   eprintln!("[exit] clean");
   Ok(())
 }
