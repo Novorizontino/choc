@@ -15,6 +15,7 @@ interface P {
 
 const SLIDER_DELAY = 150
 const SWATCHES: { name: string; color: string }[] = [
+  { name: 'Cinza', color: '#8e8e93' },
   { name: 'Azul', color: '#3b82f6' },
   { name: 'Azul elétrico', color: '#2f6bff' },
   { name: 'Violeta', color: '#8b5cf6' },

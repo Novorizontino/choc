@@ -11,7 +11,7 @@
 :root {
   color-scheme: dark;
 
-  --accent: #3b82f6;
+  --accent: #8e8e93;
   --accent-strong: color-mix(in oklch, var(--accent), white 18%);
   --accent-soft: color-mix(in oklch, var(--accent) 22%, transparent);
   --accent-ink: color-mix(in oklch, var(--accent), black 62%);
