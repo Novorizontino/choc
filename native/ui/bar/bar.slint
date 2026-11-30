@@ -1,3 +1,4 @@
+import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
@@ -104,6 +105,8 @@ export component Bar inherits Window {
     out property <bool> vertical: root.edge == 0 || root.edge == 2;
     // Auto-hide: slid out towards the edge.
     in property <bool> hidden;
+    // Gel material: the filtered capture of what is behind the bar (gel/ in Rust).
+    in property <image> gel-backdrop;
 
     // Settings.
     in property <bool> show-search;
@@ -186,6 +189,12 @@ export component Bar inherits Window {
         y: root.edge == 1 ? -root.slide * (self.height + 2px) : root.edge == 3 ? root.slide * (self.height + 2px) : 0px;
         opacity: 1 - 0.7 * root.slide;
 
+        // Gel material: the filtered backdrop (empty with the other materials).
+        GelLayer {
+            width: parent.width;
+            height: parent.height;
+            source: root.gel-backdrop;
+        }
         // Glass: the DWM backdrop shows through; Slint draws the tint, the highlight on the
         // outer edge and the hairline on the edge facing the screen.
         Rectangle {

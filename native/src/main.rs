@@ -17,6 +17,7 @@ mod center_view;
 mod clock;
 mod diag;
 mod dwm;
+mod gel;
 mod groups;
 mod icon_cache;
 mod launcher;
@@ -174,6 +175,7 @@ pub(crate) fn shutdown() {
   }
   popups::hide_all(false);
   settings_view::hide();
+  gel::stop();
   cleanup();
 }
 
@@ -193,12 +195,15 @@ pub(crate) fn quit() {
 pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Settings, windows_ready: bool) {
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   let colors = theme::derive(s, dark);
+  // First: applying the material to a window reads it for the capture affinity.
+  gel::set_material(&s.material, s.gel_refraction, s.gel_blur);
   popups::apply_theme(&colors, s.bar_height as f32);
   settings_view::apply_theme(&colors, &s.material, dark);
   if !windows_ready {
     return;
   }
   popups::apply_material(&s.material, dark);
+  gel::apply();
   let relayout = prev.is_none_or(|p| {
     p.bar_height != s.bar_height
       || p.bar_position != s.bar_position
@@ -219,6 +224,7 @@ fn init_windows(timers: &'static Timers) {
   layout::apply_layout();
   // Create the popups now (off screen, rounded corners) so showing one later is only a visibility change.
   popups::init_windows(&s.material, dark);
+  gel::apply();
 
   if diag::enabled() {
     diag::log_raw_input("windows created");

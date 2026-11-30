@@ -104,7 +104,10 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
 6. **Settings window, updater, single instance, quit. Done** (6a `settings_view.rs`, 6b
    `updater.rs` (WinHTTP, minisign-verify), instance mutex `Local\ChocNativeInstance` and the
    one quit path `quit()` in main.rs).
-7. **Gel material** in Rust, tuned against the web version's look.
+7. **Gel material** in Rust, tuned against the web version's look. **Built** (`native/src/gel/`),
+   not yet tuned on screen. Filter 0.5-2.7 ms/frame in release. With gel the idle private
+   memory is ~86 MB (vs ~16 MB with acrylic), almost all D3D11 device / driver cost: over the
+   60 MB target. Tuning constants in gel/filter.rs and gel/capture.rs.
 8. **Switch.**
    - Delete src/ (React), Tauri, tauri.conf.json and webview2-com.
    - The installer and release script build the native binary, keeping the sparse-package

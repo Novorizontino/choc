@@ -17,8 +17,8 @@ fn set<T>(h: HWND, attr: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, valu
 }
 
 /// System backdrop behind the (transparent) client area: `material` is the `material` setting
-/// (acrylic and blur: acrylic; mica: mica; none: nothing). Gel is a phase 7 material and uses
-/// acrylic until then.
+/// (acrylic and blur: acrylic; mica: mica; gel and none: nothing, the gel image is drawn by
+/// Slint, see gel/). Also sets the capture affinity of a visible window for the material.
 pub fn backdrop(h: HWND, rounded: bool, material: &str, dark: bool) {
   backdrop_as(h, rounded, material, dark, false);
 }
@@ -46,6 +46,9 @@ fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool)
     }
   }
   set_material(h, material);
+  if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) }.as_bool() {
+    crate::gel::sync_affinity(h);
+  }
   set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
 }
 
@@ -53,7 +56,7 @@ fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool)
 pub fn set_material(h: HWND, material: &str) {
   let kind = match material {
     "mica" => DWMSBT_MAINWINDOW,
-    "none" => DWMSBT_NONE,
+    "none" | "gel" => DWMSBT_NONE,
     _ => DWMSBT_TRANSIENTWINDOW,
   };
   set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);

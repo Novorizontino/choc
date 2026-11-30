@@ -1,3 +1,4 @@
+import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { CloseIcon } from "../widgets/icons.slint";
 import { Ctl, SView } from "state.slint";
@@ -72,6 +73,14 @@ export component SettingsWindow inherits Window {
     callback close();
 
     property <[string]> nav: ["Aparência", "Barra", "Relógio", "Atalhos", "Notificações", "Sobre"];
+
+    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    in property <image> gel-backdrop;
+    GelLayer {
+        width: root.width;
+        height: root.height;
+        source: root.gel-backdrop;
+    }
 
     Rectangle {
         background: Theme.panel-tint;

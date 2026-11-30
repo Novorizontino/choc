@@ -1,3 +1,4 @@
+import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { Glyph } from "../launcher/glyph.slint";
 import { ChevronRightIcon } from "../widgets/icons-quick.slint";
@@ -113,6 +114,14 @@ export component PowerWindow inherits Window {
     }
     public function reset-scroll() {
         list.reset();
+    }
+
+    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    in property <image> gel-backdrop;
+    GelLayer {
+        width: root.width;
+        height: root.height;
+        source: root.gel-backdrop;
     }
 
     fs := MenuKeys {

@@ -187,6 +187,8 @@ pub trait PopupWindow {
   /// Current size in logical px (read from properties: a window's own size lags behind).
   fn logical_size(&self) -> (f32, f32);
   fn apply_theme(&self, colors: &theme::Colors, bar_h: f32);
+  /// The gel material's backdrop image (empty when the material is not gel).
+  fn set_gel(&self, img: slint::Image);
 }
 
 /// Implements `PopupWindow` for a Slint window with `open` and `content-opacity`. The closure
@@ -209,6 +211,9 @@ macro_rules! popup_window {
       }
       fn apply_theme(&self, colors: &theme::Colors, bar_h: f32) {
         theme::apply_colors!(self, crate::Theme, colors, bar_h);
+      }
+      fn set_gel(&self, img: slint::Image) {
+        self.set_gel_backdrop(img);
       }
     }
   };
@@ -310,6 +315,25 @@ pub fn apply_material(material: &str, dark: bool) {
   }
 }
 
+/// The popups' window handles (for the gel capture).
+pub fn hwnds() -> Vec<isize> {
+  all().iter().map(|p| p.hwnd.get()).filter(|&h| h != 0).collect()
+}
+
+/// Puts a gel frame on the popup whose window is `hwnd`; false when none is.
+pub fn set_gel(hwnd: isize, img: &slint::Image) -> bool {
+  let Some(p) = all().into_iter().find(|p| p.hwnd.get() == hwnd) else { return false };
+  p.win.set_gel(img.clone());
+  true
+}
+
+/// Sets every popup's gel image to `img` (empty: material switched away).
+pub fn clear_gel(img: &slint::Image) {
+  for p in all() {
+    p.win.set_gel(img.clone());
+  }
+}
+
 /// Writes the theme tokens to every popup window (each has its own `Theme` global).
 pub fn apply_theme(colors: &theme::Colors, bar_h: f32) {
   for p in all() {
@@ -397,6 +421,8 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   *p.anchor.borrow_mut() = Some(anchor);
   p.win.window().set_position(PhysicalPosition::new(x, y));
   p.open.set(true);
+  // A hidden window's capture affinity is only changed right before it shows (gel/mod.rs).
+  crate::gel::sync_affinity(HWND(p.hwnd.get() as *mut _));
   if let Err(e) = p.win.window().show() {
     eprintln!("[popup] show {kind:?} failed: {e}");
   }

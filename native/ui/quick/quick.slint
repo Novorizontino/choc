@@ -1,3 +1,4 @@
+import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { WifiBarsIcon, EthernetIcon, GlobeOffIcon, SpeakerIcon, BatteryIcon, GearIcon } from "../widgets/icons.slint";
@@ -164,6 +165,14 @@ export component QuickWindow inherits Window {
     function go(p: int) {
         root.page = p;
         root.navigate(p);
+    }
+
+    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    in property <image> gel-backdrop;
+    GelLayer {
+        width: root.width;
+        height: root.height;
+        source: root.gel-backdrop;
     }
 
     fs := FocusScope {

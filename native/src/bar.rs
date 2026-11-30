@@ -247,6 +247,7 @@ impl Controller {
     if let Err(e) = appbar::attach(h, &device) {
       eprintln!("[appbar] {e}");
     }
+    crate::gel::update_targets();
     self.rescale();
   }
 
@@ -265,6 +266,25 @@ impl Controller {
       appbar::detach(HWND(h as *mut _));
     }
     let _ = slot.bar.hide();
+    crate::gel::update_targets();
+  }
+
+  /// The bars' window handles (for the gel capture).
+  pub fn hwnds(&self) -> Vec<isize> {
+    self.bars.borrow().iter().map(|s| s.hwnd.get()).filter(|&h| h != 0).collect()
+  }
+
+  /// Puts a gel frame on the bar whose window is `hwnd`; false when none is.
+  pub fn set_gel(&self, hwnd: isize, img: &slint::Image) -> bool {
+    let bar = self.bars.borrow().iter().find(|s| s.hwnd.get() == hwnd).map(|s| s.bar.clone_strong());
+    let Some(bar) = bar else { return false };
+    bar.set_gel_backdrop(img.clone());
+    true
+  }
+
+  /// Sets every bar's gel image to `img` (empty: material switched away).
+  pub fn clear_gel(&self, img: &slint::Image) {
+    self.each(|b| b.set_gel_backdrop(img.clone()));
   }
 
   /// Slides a bar out / in (auto-hide). The `slide-pos` read settles the closed state first:

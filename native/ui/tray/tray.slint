@@ -1,3 +1,4 @@
+import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
 import { TrayItem } from "types.slint";
@@ -69,6 +70,14 @@ export component TrayWindow inherits Window {
 
     public function focus-panel() {
         fs.focus();
+    }
+
+    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    in property <image> gel-backdrop;
+    GelLayer {
+        width: root.width;
+        height: root.height;
+        source: root.gel-backdrop;
     }
 
     fs := FocusScope {

@@ -278,6 +278,23 @@ pub fn apply_theme(colors: &theme::Colors, material: &str, dark: bool) {
   });
 }
 
+/// Puts a gel frame on the settings window if `hwnd` is it; false otherwise.
+pub fn set_gel(hwnd: isize, img: &slint::Image) -> bool {
+  let mut done = false;
+  if hwnd != 0 && hwnd == self::hwnd() {
+    with_view(|v| {
+      v.win.set_gel_backdrop(img.clone());
+      done = true;
+    });
+  }
+  done
+}
+
+/// Sets the settings window's gel image to `img` (empty: material switched away).
+pub fn clear_gel(img: &slint::Image) {
+  with_view(|v| v.win.set_gel_backdrop(img.clone()));
+}
+
 fn create() -> Option<Rc<View>> {
   let win = match SettingsWindow::new() {
     Ok(w) => w,
@@ -378,6 +395,11 @@ impl View {
     // Only this window keeps its taskbar button: the winit attributes hook reads the flag when
     // the OS window is created, which can be a few turns of the event loop after `show`.
     NORMAL_NEXT.store(true, Ordering::SeqCst);
+    let h = hwnd();
+    if h != 0 {
+      // Hidden until now: sync the capture affinity before it shows (gel/mod.rs).
+      crate::gel::sync_affinity(windows::Win32::Foundation::HWND(h as *mut _));
+    }
     if let Err(e) = self.win.show() {
       NORMAL_NEXT.store(false, Ordering::SeqCst);
       eprintln!("[settings] show failed: {e}");
@@ -405,6 +427,7 @@ impl View {
     let s = settings::current();
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
     dwm::backdrop_window(h, &s.material, dark);
+    crate::gel::update_targets();
     window.with_winit_window(|w| {
       if w.is_minimized() == Some(true) {
         w.set_minimized(false);
