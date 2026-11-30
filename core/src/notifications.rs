@@ -1,7 +1,7 @@
 //! Real Windows notifications through `UserNotificationListener`.
 //!
 //! The listener needs package identity: Choc gets it from a sparse package (see
-//! `src-tauri/packaging`) whose identity is also embedded in choc.exe's manifest. Without it,
+//! `packaging/`) whose identity is also embedded in choc.exe's manifest. Without it,
 //! every call reports 'unavailable' and returns empty lists.
 
 use std::collections::HashMap;

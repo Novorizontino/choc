@@ -1,5 +1,5 @@
-//! Self-update, a port of src-tauri/src/updater.rs without Tauri: the same latest.json on the
-//! releases of the public repo, the same minisign key (tauri.conf.json > plugins.updater.pubkey) and the
+//! Self-update, a port of the Tauri app's updater (removed in phase 8): the same latest.json on the
+//! releases of the public repo, the same minisign key as the web versions ([`PUBKEY`]) and the
 //! same NSIS launch (`/P /UPDATE /R /ARGS`, like tauri-plugin-updater in passive mode).
 //!
 //! The native build reads only its own platform key, [`PLATFORM`] (`windows-x86_64-native`): the
@@ -21,7 +21,8 @@ use minisign_verify::{PublicKey, Signature};
 pub const ENDPOINT: &str = "https://github.com/Novorizontino/choc/releases/latest/download/latest.json";
 /// The platform key the native build reads in latest.json (the web reads `windows-x86_64`).
 pub const PLATFORM: &str = "windows-x86_64-native";
-/// tauri.conf.json > plugins.updater.pubkey (base64 of the minisign public key file).
+/// Base64 of the minisign public key file: the key of the Tauri days (its tauri.conf.json >
+/// plugins.updater.pubkey, the one web v0.1.x checks); scripts/release.ps1 signs with its pair.
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEzMzZCOTlEQTE1OTAyMTcKUldRWEFsbWhuYmsybzZhLzZwNWIvK0I5ZVRpaGQwMlV1NEhxU25wZ05zSEFGdEtwaWNaekNVQkgK";
 /// The silent check runs this long after start (the web: 15 s).
 const START_DELAY: Duration = Duration::from_secs(15);
@@ -464,7 +465,7 @@ mod tests {
 
   #[test]
   fn web_only_releases_are_skipped() {
-    // What scripts/release.ps1 publishes today: only the web installer.
+    // What the web releases (v0.1.x) published: only the web installer.
     let web = r#"{"version":"0.1.0","notes":"","pub_date":"2026-11-01T00:00:00Z",
       "platforms":{"windows-x86_64":{"signature":"c2ln","url":"https://github.com/Novorizontino/choc/releases/download/v0.1.0/Choc_0.1.0_x64-setup.exe"}}}"#;
     assert_eq!(parse_manifest(web).unwrap(), None);
@@ -494,6 +495,22 @@ mod tests {
     assert!(verify(b"test", &b64(TEST_SIG), PUBKEY).is_err());
     assert!(verify(b"test", "not base64!", &b64(TEST_PUBKEY)).is_err());
     assert!(verify(b"test", &b64("garbage"), &b64(TEST_PUBKEY)).is_err());
+  }
+
+  /// scripts/release.ps1 runs this on the installer it just signed (CHOC_VERIFY_FILE and
+  /// CHOC_VERIFY_SIG, the `.sig` file): the updater's own check, with the real key.
+  #[test]
+  #[ignore = "run by scripts/release.ps1 on a built installer"]
+  fn release_artifact_verifies() {
+    let file = std::env::var("CHOC_VERIFY_FILE").expect("CHOC_VERIFY_FILE");
+    let sig = std::env::var("CHOC_VERIFY_SIG").expect("CHOC_VERIFY_SIG");
+    let data = std::fs::read(&file).unwrap();
+    let sig = std::fs::read_to_string(&sig).unwrap();
+    verify(&data, &sig, PUBKEY).unwrap();
+    let mut tampered = data;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 1;
+    assert!(verify(&tampered, &sig, PUBKEY).is_err());
   }
 
   #[test]

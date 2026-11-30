@@ -12,15 +12,15 @@
   4. Add-AppxPackage -ExternalLocation <folder of choc.exe>.
 
   Run it from a normal (non-elevated) PowerShell:
-    powershell -ExecutionPolicy Bypass -File src-tauri\packaging\register.ps1
-    powershell -ExecutionPolicy Bypass -File src-tauri\packaging\register.ps1 -ExeDir src-tauri\target\release
+    powershell -ExecutionPolicy Bypass -File packaging\register.ps1
+    powershell -ExecutionPolicy Bypass -File packaging\register.ps1 -ExeDir C:\some\folder\with\choc.exe
 
   Restart Choc afterwards. Re-run after changing AppxManifest.xml; rebuilding choc.exe does not
   require re-registering.
 #>
 param(
-  # Folder that contains choc.exe (the package's external location).
-  [string]$ExeDir = (Join-Path $PSScriptRoot '..\target\debug')
+  # Folder that contains choc.exe (the package's external location): the installed Choc by default.
+  [string]$ExeDir = (Join-Path $env:LOCALAPPDATA 'Choc')
 )
 
 $ErrorActionPreference = 'Stop'

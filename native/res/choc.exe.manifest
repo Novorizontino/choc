@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Embedded in choc-native.exe (installed as choc.exe). Only the identity of the sparse package in
+  packaging/ (needed by UserNotificationListener): it must match the <Identity> and <Application>
+  in packaging/AppxManifest.xml. Without the package registered, Windows ignores the <msix>
+  element and Choc runs unpackaged. DPI awareness stays with winit (set at runtime).
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=ChocDev"
+        packageName="Choc.Bar"
+        applicationId="Choc" />
+</assembly>

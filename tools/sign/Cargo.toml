@@ -1,0 +1,12 @@
+[package]
+name = "choc-sign"
+version = "0.1.0"
+description = "Signs a Choc installer for the updater, exactly like the Tauri CLI did (minisign, same key file)"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Pinned like the Tauri CLI: 0.7.4+ no longer decrypts a key encrypted with an empty password
+# (Choc's key, ~/.tauri/choc.key).
+minisign = "=0.7.3"
+base64 = "0.22"

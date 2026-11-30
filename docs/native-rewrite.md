@@ -14,7 +14,7 @@ Targets:
 
 ## Architecture
 
-Cargo workspace in `src-tauri/` (renamed to `native/` in the last phase):
+Two crates (after phase 8): `core/` (`choc-core`) and `native/` (`choc-native`, path dependency on core):
 
 - `choc-core` (lib): every UI-independent system module, moved as-is.
   - audio, brightness, power, radios, media, network, notifications, clipboard, display, cast;
@@ -133,7 +133,22 @@ Each phase is its own session: run `/clear` between phases, commit at the end of
    (acrylic 0.3 %). **Decision: GDI** (gel/capture.rs). It has no dirty rects, so each window
    is polled at its frame interval (bar 33 ms, panels 66 ms) with the pixel-hash skip, and at
    a third of that rate after 15 unchanged polls; a popup gets its first frame within ~25 ms.
-8. **Switch.**
+8. **Switch. Done** (2026-11-30, native 0.2.0). Notes:
+   - `src-tauri/core` moved to `core/` (own Cargo.lock; the D3D11/DXGI features and windows-future,
+     used only by the Tauri app, dropped). src/, src-tauri/, Vite, npm and webview2-com deleted.
+   - `packaging/`: installer.nsi, the sparse package (AppxManifest.xml, register.ps1) and icons. The
+     exe embeds the icon and the `<msix>` identity (native/res, embed-resource in build.rs). The
+     installer does not register the sparse package (admin + SDK), like the web installer.
+   - Installer: per user in `$LOCALAPPDATA\Choc` as `choc.exe`, same uninstall key and
+     `HKCU\Software\choc\Choc` as Tauri's NSIS, so it replaces the web install in place. Closes
+     Choc (quit event, then taskkill, then /F), handles `/P /UPDATE /R /ARGS`, deletes the WebView2
+     profile (`%LOCALAPPDATA%\dev.choc.bar`). The uninstaller runs `--restore-taskbar` first.
+   - scripts/release.ps1: version from native/Cargo.toml, `-TargetDir`, `-DryRun`. Signs with
+     tools/sign (minisign =0.7.3 like the Tauri CLI, same `.sig` format), checks the result with
+     the updater test `release_artifact_verifies`, writes both platform keys.
+   - Not verified on screen: running the installer over the installed web 0.1.0 / 0.1.1 and the
+     update from the web app.
+   Original plan:
    - Delete src/ (React), Tauri, tauri.conf.json and webview2-com.
    - The installer and release script build the native binary, keeping the sparse-package
      identity for notifications.

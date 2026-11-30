@@ -1,16 +1,6 @@
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
-
-node_modules
-dist
-dist-ssr
-*.local
 
 # Editor directories and files
 .vscode/*
@@ -18,15 +8,16 @@ dist-ssr
 .idea
 .DS_Store
 *.suo
-*.ntvs*
-*.njsproj
-*.sln
 *.sw?
 
-# Signing material and packages (created by src-tauri/packaging/register.ps1)
+# Signing material and packages (created by packaging/register.ps1)
 *.pfx
 *.cer
 *.msix
+packaging/out
 
-# Native (Slint) app build output
+# Build output
 native/target
+native/target-*
+core/target
+tools/*/target

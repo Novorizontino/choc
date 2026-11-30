@@ -59,7 +59,7 @@ fn resolve(key: &str) -> Option<String> {
       "hwnd" => value.parse::<isize>().ok().and_then(window_icon),
       "self" => Some(format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../icons/128x128.png"))
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../../packaging/icons/128x128.png"))
       )),
       _ => None,
     }

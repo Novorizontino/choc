@@ -3,7 +3,7 @@
   Sparse package ("packaging with external location") that gives choc.exe package identity,
   which UserNotificationListener requires. The binaries stay where they are: register.ps1 passes
   the folder of choc.exe as -ExternalLocation. The identity below must match the <msix> element
-  in src-tauri/choc.exe.manifest.
+  in native/res/choc.exe.manifest.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"

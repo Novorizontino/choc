@@ -6,7 +6,7 @@
   Also deletes the CN=ChocDev certificate from CurrentUser\My and LocalMachine\TrustedPeople
   (the second one asks for elevation).
 
-  powershell -ExecutionPolicy Bypass -File src-tauri\packaging\unregister.ps1 [-RemoveCertificate]
+  powershell -ExecutionPolicy Bypass -File packaging\unregister.ps1 [-RemoveCertificate]
 #>
 param([switch]$RemoveCertificate)
 

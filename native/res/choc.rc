@@ -1,0 +1,3 @@
+// The exe's icon and manifest (compiled by build.rs with embed-resource).
+1 ICON "../../packaging/icons/icon.ico"
+1 24 "choc.exe.manifest"

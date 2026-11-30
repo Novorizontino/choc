@@ -151,7 +151,7 @@ fn access_text(status: &str) -> &'static str {
     "allowed" => "Acesso permitido. As notificações do Windows aparecem na central do Choc.",
     "denied" => "O acesso às notificações foi negado. Permita para ver as notificações na central do Choc.",
     "unspecified" => "O Choc ainda não tem permissão para ler suas notificações.",
-    _ => "O pacote do Choc ainda não está registrado no Windows (veja o script de registro em src-tauri/packaging), então o acesso às notificações não está disponível.",
+    _ => "O pacote do Choc ainda não está registrado no Windows (veja o script de registro em packaging), então o acesso às notificações não está disponível.",
   }
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "choc-native"
-version = "0.0.1"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -17,7 +17,7 @@ renderer-software = ["slint/renderer-software"]
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "raw-window-handle-06"] }
 raw-window-handle = "0.6"
-choc-core = { path = "../src-tauri/core" }
+choc-core = { path = "../core" }
 png = "0.18"
 zune-jpeg = "0.5"
 base64 = "0.22"
@@ -53,6 +53,7 @@ windows = { version = "0.62", features = [
 
 [build-dependencies]
 slint-build = "1.19"
+embed-resource = "3"
 
 [profile.release]
 opt-level = 3
