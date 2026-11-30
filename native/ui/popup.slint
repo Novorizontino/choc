@@ -1,0 +1,110 @@
+import { Theme } from "theme.slint";
+
+component Tile inherits Rectangle {
+    height: 64px;
+    in property <string> label;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.hover : #ffffff0a;
+    animate background { duration: Theme.hover-time; easing: ease-out; }
+    ta := TouchArea { }
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component Popup inherits Window {
+    title: "Choc launcher";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 680px;
+    height: 460px;
+    forward-focus: keys;
+
+    // Drives the enter animation: false -> true plays scale .96 -> 1, fade in, 8 px slide up.
+    in property <bool> open: false;
+    // Debug: keeps a spinner animating so the frame rate can be measured continuously.
+    in property <bool> spin: false;
+    callback dismiss();
+    // Read from Rust before setting `open`, to force the closed state to be evaluated first
+    // (Slint evaluates lazily; an unevaluated close would make the enter animate from 1 to 1).
+    out property <float> content-opacity: content.opacity;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+
+        content := Rectangle {
+            opacity: root.open ? 1 : 0;
+            y: root.open ? 0px : 8px;
+            transform-scale-x: root.open ? 100% : 96%;
+            transform-scale-y: root.open ? 100% : 96%;
+            transform-origin: { x: self.width / 2, y: self.height / 2 };
+            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
+            animate opacity, y, transform-scale-x, transform-scale-y {
+                duration: root.open ? Theme.enter-time : 0ms;
+                easing: ease-out;
+            }
+            background: Theme.popup-tint;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 14px;
+                Text {
+                    text: "Choc native spike";
+                    color: Theme.text;
+                    font-size: 20px;
+                }
+                Text {
+                    text: "Win toggles this popup. Esc or a click elsewhere hides it.";
+                    color: Theme.text-dim;
+                    font-size: 13px;
+                }
+                Rectangle { vertical-stretch: 0; height: 4px; }
+                GridLayout {
+                    spacing: 10px;
+                    Row {
+                        Tile { label: "Files"; }
+                        Tile { label: "Browser"; }
+                        Tile { label: "Terminal"; }
+                        Tile { label: "Settings"; }
+                    }
+                    Row {
+                        Tile { label: "Music"; }
+                        Tile { label: "Mail"; }
+                        Tile { label: "Calendar"; }
+                        Tile { label: "Notes"; }
+                    }
+                    Row {
+                        Tile { label: "Photos"; }
+                        Tile { label: "Code"; }
+                        Tile { label: "Store"; }
+                        spinner := Rectangle {
+                            height: 64px;
+                            border-radius: 8px;
+                            background: #ffffff0a;
+                            visible: root.spin;
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                background: Theme.text;
+                                border-radius: 4px;
+                                transform-rotation: root.spin ? (animation-tick() / 2ms) * 1deg : 0deg;
+                            }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}

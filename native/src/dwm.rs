@@ -1,0 +1,117 @@
+//! DWM helpers: system backdrop (acrylic) on a transparent window, rounded corners, cloaking,
+//! and bringing a window to the foreground.
+
+use windows::Win32::Foundation::{HWND, TRUE};
+use windows::Win32::Graphics::Dwm::{
+  DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+  DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+};
+use windows::Win32::UI::Controls::MARGINS;
+
+fn set<T>(h: HWND, attr: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, value: &T) {
+  unsafe {
+    if let Err(e) = DwmSetWindowAttribute(h, attr, value as *const T as *const _, size_of::<T>() as u32) {
+      eprintln!("[dwm] DwmSetWindowAttribute({}) failed: {e}", attr.0);
+    }
+  }
+}
+
+/// Acrylic system backdrop behind the (transparent) client area, dark variant.
+pub fn acrylic(h: HWND, rounded: bool) {
+  set(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &TRUE);
+  unsafe {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW};
+    if !SetWindowSubclass(h, Some(frame_subclass), FRAME_SUBCLASS_ID, 0).as_bool() {
+      eprintln!("[dwm] SetWindowSubclass failed");
+    }
+    let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+    SetWindowLongPtrW(h, GWL_STYLE, (style & !CAPTION_STYLES) as isize);
+    let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+    if let Err(e) = DwmExtendFrameIntoClientArea(h, &m) {
+      eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
+    }
+  }
+  set(h, DWMWA_SYSTEMBACKDROP_TYPE, &DWMSBT_TRANSIENTWINDOW);
+  set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
+}
+
+const FRAME_SUBCLASS_ID: usize = 0xC40D;
+/// Styles that make DWM draw caption buttons in the extended frame (winit re-applies them on
+/// every show / decoration update, so they are filtered in WM_STYLECHANGING).
+const CAPTION_STYLES: u32 = windows::Win32::UI::WindowsAndMessaging::WS_CAPTION.0
+  | windows::Win32::UI::WindowsAndMessaging::WS_SYSMENU.0
+  | windows::Win32::UI::WindowsAndMessaging::WS_MINIMIZEBOX.0
+  | windows::Win32::UI::WindowsAndMessaging::WS_MAXIMIZEBOX.0;
+
+/// Keeps the "sheet of glass" frame clean. With the frame extended over the whole client area,
+/// DefWindowProc paints the caption (title text, white frame) into the window on activation
+/// changes and on WM_NCPAINT. Slint's software renderer only repaints damaged rects, so those
+/// pixels would stay. Also keeps the caption styles off.
+unsafe extern "system" fn frame_subclass(
+  h: HWND,
+  msg: u32,
+  wparam: windows::Win32::Foundation::WPARAM,
+  lparam: windows::Win32::Foundation::LPARAM,
+  _id: usize,
+  _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+  use windows::Win32::Foundation::{LPARAM, LRESULT};
+  use windows::Win32::UI::Shell::DefSubclassProc;
+  use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GWL_STYLE, STYLESTRUCT, WM_NCACTIVATE, WM_NCPAINT, WM_STYLECHANGING, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW,
+  };
+  unsafe {
+    match msg {
+      WM_NCPAINT => return LRESULT(0),
+      // lParam -1: DefWindowProc updates the activation state without repainting the frame.
+      WM_NCACTIVATE => return DefSubclassProc(h, msg, wparam, LPARAM(-1)),
+      WM_STYLECHANGING if wparam.0 as i32 == GWL_STYLE.0 => {
+        let ss = &mut *(lparam.0 as *mut STYLESTRUCT);
+        ss.styleNew &= !CAPTION_STYLES;
+      }
+      // winit rewrites the extended style on show (adding WS_EX_APPWINDOW): keep Choc's windows
+      // tool windows (no taskbar button, not in Alt+Tab) and keep WS_EX_NOACTIVATE if set.
+      WM_STYLECHANGING if wparam.0 as i32 == GWL_EXSTYLE.0 => {
+        let ss = &mut *(lparam.0 as *mut STYLESTRUCT);
+        ss.styleNew = (ss.styleNew | WS_EX_TOOLWINDOW.0 | (ss.styleOld & WS_EX_NOACTIVATE.0)) & !WS_EX_APPWINDOW.0;
+      }
+      _ => {}
+    }
+    DefSubclassProc(h, msg, wparam, lparam)
+  }
+}
+
+/// Brings `h` to the foreground even when the process didn't receive the last input
+/// (ported from src-tauri/src/windows_list.rs).
+pub fn force_foreground(h: HWND) {
+  use windows::Win32::System::Threading::GetCurrentThreadId;
+  use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
+  use windows::Win32::UI::WindowsAndMessaging::{
+    BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+  };
+  use windows::Win32::System::Threading::AttachThreadInput;
+  unsafe {
+    if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h {
+      return;
+    }
+    // A synthetic (empty) mouse input makes us the process that received the last input,
+    // which lets SetForegroundWindow succeed (the trick PowerToys uses).
+    let input = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+    SendInput(&[input], size_of::<INPUT>() as i32);
+    if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h {
+      return;
+    }
+    // Last resort: share input state with the current foreground thread.
+    let fg = GetForegroundWindow();
+    let fg_thread = GetWindowThreadProcessId(fg, None);
+    let me = GetCurrentThreadId();
+    let attached = fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+    let _ = BringWindowToTop(h);
+    let _ = SetForegroundWindow(h);
+    if attached {
+      let _ = AttachThreadInput(me, fg_thread, false);
+    }
+  }
+}

@@ -1,0 +1,50 @@
+import { Theme } from "theme.slint";
+import { BarButton, GearIcon, StartIcon } from "widgets.slint";
+
+export component Bar inherits Window {
+    title: "Choc";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    height: 36px;
+    preferred-width: 1280px;
+
+    in property <string> clock: "--:--";
+    callback start-clicked();
+    callback gear-clicked();
+
+    Rectangle {
+        background: Theme.tint;
+    }
+
+    HorizontalLayout {
+        padding: 3px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+
+        BarButton {
+            width: 40px;
+            clicked => { root.start-clicked(); }
+            StartIcon { }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        BarButton {
+            width: clock-text.preferred-width + 20px;
+            clock-text := Text {
+                text: root.clock;
+                color: Theme.text;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+        }
+
+        BarButton {
+            width: 34px;
+            clicked => { root.gear-clicked(); }
+            GearIcon { }
+        }
+    }
+}

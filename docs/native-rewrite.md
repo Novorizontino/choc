@@ -31,10 +31,24 @@ Cargo workspace in `src-tauri/` (renamed to `native/` in the last phase):
 
 ## Fixed rules
 
-- **Keyboard hook:** no raw input registration in the Choc process (see memory: raw input
-  kills the LL hook). winit registers raw input for device events, so the event loop must run
-  with `DeviceEvents::Never`. If Slint can't guarantee that, the hook moves to a tiny helper
-  process (`choc-hook.exe`) that talks over a pipe. Phase 0 decides.
+- **Keyboard hook:** no raw input in the Choc process: raw input kills the LL hook. winit
+  registers mouse and keyboard raw input when its event loop is created.
+  - Fix, verified in phase 0: call `event_loop.listen_device_events(DeviceEvents::Never)` in
+    a `CustomApplicationHandler::new_events`, installed with
+    `BackendSelector::with_winit_custom_application_handler` (feature `unstable-winit-030`).
+  - `GetRegisteredRawInputDevices` then returns 0, and the hook survives the windows and popup
+    toggles.
+- **Renderer: software** (phase 0 numbers, Task Manager memory):
+  - software: 4 MB, about 240 fps, popup shown in 7-13 ms;
+  - femtovg: 102 MB; skia: 100-140 MB (both mostly GPU driver memory).
+- **winit window quirks** (handled in native/src/dwm.rs):
+  - winit re-adds the caption styles and `WS_EX_APPWINDOW` on every show: filter them in
+    `WM_STYLECHANGING`;
+  - with the frame extended, DWM repaints its caption over our pixels: swallow `WM_NCPAINT`
+    and `WM_NCACTIVATE(lParam=-1)`.
+- **Slint animations:** bindings are lazy, so an enter animation replays only if the closed
+  state is evaluated before reopening. Closing uses `duration: 0ms` and Rust reads an out
+  property before setting `open = true`.
 - Taskbar restore on panic, exit and update stays exactly as it is (taskbar.rs, panic hook,
   `--restore-taskbar`).
 - Popups are created once at startup and only hidden. The bar and popups are tool windows: no
@@ -54,7 +68,7 @@ Cargo workspace in `src-tauri/` (renamed to `native/` in the last phase):
 
 Each phase is its own session: run `/clear` between phases, commit at the end of each.
 
-0. **Spike (go/no-go).** A minimal Slint bar (transparent, acrylic, tool window, registered as
+0. **Spike (go/no-go). Done: GO** (crate `native/`). A minimal Slint bar (transparent, acrylic, tool window, registered as
    an AppBar on one monitor) running alongside keyhook.rs, with one animated popup.
    - Measure Task Manager memory and fps.
    - Check whether the hook survives with `DeviceEvents::Never`.

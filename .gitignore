@@ -27,3 +27,6 @@ dist-ssr
 *.pfx
 *.cer
 *.msix
+
+# Native (Slint) app build output
+native/target
