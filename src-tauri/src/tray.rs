@@ -537,6 +537,7 @@ pub fn toggle_tray_flyout(app: AppHandle, anchor_x: f64) -> Result<(), String> {
   }
   crate::popups::hide_others(&app, crate::popups::TRAY);
   position_flyout(&app, &tray).map_err(|e| e.to_string())?;
+  crate::settings::sync_affinity(&tray);
   tray.show().map_err(|e| e.to_string())?;
   crate::backdrop::refresh_soon();
   let _ = tray.set_focus();
