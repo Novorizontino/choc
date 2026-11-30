@@ -24,6 +24,9 @@ export global Theme {
     in-out property <color> warn: #f0b429;
 
     out property <color> text-dim: muted;
+    // Scrollbar thumb (oklch(0.6 0.01 255 / 0.4) on the web).
+    out property <color> scroll-thumb: muted.with-alpha(0.4);
+    out property <color> scroll-thumb-hover: muted.with-alpha(0.7);
     out property <duration> dur-1: 120ms;
     out property <duration> dur-2: 200ms;
     out property <duration> dur-3: 320ms;

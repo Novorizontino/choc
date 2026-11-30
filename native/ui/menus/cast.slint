@@ -45,6 +45,8 @@ component ConnBadge inherits Rectangle {
 component CastItem inherits VerticalLayout {
     in property <CastRow> item;
     in property <bool> selected;
+    // Rows built while the menu is closed (a fresh open) play the row-in.
+    in property <bool> enter;
     callback hovered();
     callback clicked();
     // y and height of the row inside the list (Rust-free scrolling).
@@ -69,6 +71,7 @@ component CastItem inherits VerticalLayout {
         }
     }
     row := MenuRow {
+        animate-in: root.enter;
         height: 46px;
         selected: root.selected;
         hovered => { root.hovered(); }
@@ -203,6 +206,7 @@ export component CastWindow inherits Window {
                             width: parent.width;
                             spacing: 4px;
                             for r[i] in root.rows: CastItem {
+                                enter: !root.open;
                                 item: r;
                                 selected: root.sel == i;
                                 hovered => { root.hovered(i); }

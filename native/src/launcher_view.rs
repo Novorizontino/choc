@@ -14,7 +14,7 @@ use std::time::Duration;
 use choc_core::launcher::{self as core_launcher, FileItem, LaunchItem};
 use choc_core::pinned::{self, PinnedApp};
 use choc_core::settings;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel, Weak};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel, Weak};
 
 use crate::icon_cache::{self, IconPixels, Lru};
 use crate::launcher::{
@@ -296,6 +296,7 @@ fn lay_out(sections: Vec<Section>) -> Laid {
       glyph: Default::default(),
       icon: Image::default(),
       has_icon: false,
+      fade: false,
     };
     l.rows.push(plain(0, y, TITLE_H, &s.title.to_uppercase()));
     l.keys.push(None);
@@ -402,6 +403,9 @@ impl View {
     let sig = hash_of(laid.rows.iter().map(|r| (r.kind, r.index, r.y as i32, r.label.to_string())).collect::<Vec<_>>());
     let unchanged = browse && self.st.borrow().browse_sig == Some(sig) && self.model.row_count() == laid.rows.len();
     if !unchanged {
+      // While searching, only the rows that were not in the list fade in (React keeps the others).
+      let seen: HashSet<(i32, SharedString)> =
+        if browse { HashSet::new() } else { self.model.iter().map(|r| (r.kind, r.label)).collect() };
       let rows: Vec<LRow> = laid
         .rows
         .into_iter()
@@ -420,6 +424,7 @@ impl View {
               }
             }
           }
+          row.fade = !browse && !seen.contains(&(row.kind, row.label.clone()));
           row
         })
         .collect();

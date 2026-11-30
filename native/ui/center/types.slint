@@ -12,4 +12,8 @@ export struct NRow {
     body: string,
     // "há 5 min", formatted in Rust.
     time: string,
+    // The card plays its entry animation when it is created (new, or the popup just opened).
+    enter: bool,
+    // The card is sliding out after a dismiss; Rust removes it when the animation is over.
+    leaving: bool,
 }

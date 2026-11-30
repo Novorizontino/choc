@@ -6,6 +6,7 @@ import {
     ChevronLeftIcon, ChevronRightIcon, BluetoothIcon, BrightnessIcon, LeafIcon, RocketIcon, BalanceIcon,
     RefreshIcon
 } from "../widgets/icons-quick.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { WifiRow, DeviceRow } from "types.slint";
 import { Card, IconBtn, PillBtn, QTile, ItemRow, NetRow } from "parts.slint";
 
@@ -162,8 +163,22 @@ export component QuickWindow inherits Window {
         fs.focus();
     }
 
+    // Page slide (.qpage qin: opacity 0 -> 1 and 18 px from the right, --dur-3, spring curve).
+    // `go` snaps `slide-t` to 0 (duration 0) and then sets it to 1: an assignment animates from
+    // the current value, so the replay does not depend on an evaluated closed state.
+    property <bool> slide-snap: false;
+    property <float> slide-t: 1;
+    animate slide-t {
+        duration: root.slide-snap ? 0ms : Theme.dur-3;
+        easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
+    }
+
     function go(p: int) {
+        root.slide-snap = true;
+        root.slide-t = 0;
+        root.slide-snap = false;
         root.page = p;
+        root.slide-t = 1;
         root.navigate(p);
     }
 
@@ -201,7 +216,10 @@ export component QuickWindow inherits Window {
             }
             background: Theme.panel-tint;
 
-            pages := VerticalLayout {
+            pager := Rectangle {
+              x: (1 - root.slide-t) * 18px;
+              opacity: Math.min(1, root.slide-t);
+              pages := VerticalLayout {
                 padding: 14px;
                 spacing: root.page == 0 ? 14px : 10px;
 
@@ -347,10 +365,11 @@ export component QuickWindow inherits Window {
                     height: 70px;
                     text: root.scanning ? "Procurando redes..." : "Nenhuma rede encontrada";
                 }
-                if root.page == 1 && root.wifi-enabled && root.networks.length > 0: Flickable {
+                if root.page == 1 && root.wifi-enabled && root.networks.length > 0: Rectangle {
                     preferred-height: min(330px, net-list.preferred-height);
-                    viewport-height: net-list.preferred-height;
-                    viewport-width: self.width;
+                    wflick := Flickable {
+                    content-height: net-list.preferred-height;
+                    content-width: self.width;
                     net-list := VerticalLayout {
                         width: parent.width;
                         spacing: 4px;
@@ -366,6 +385,12 @@ export component QuickWindow inherits Window {
                             connect(pw) => { root.connect(n.ssid, pw); }
                             disconnect => { root.disconnect(n.ssid); }
                         }
+                    }
+                }
+                    OverlayScrollbar {
+                        content-h: wflick.content-height;
+                        view-h: wflick.height;
+                        offset <=> wflick.content-y;
                     }
                 }
                 if root.page == 1: HorizontalLayout {
@@ -385,10 +410,11 @@ export component QuickWindow inherits Window {
                     height: 70px;
                     text: "Nenhum dispositivo de saída encontrado";
                 }
-                if root.page == 2 && root.devices.length > 0: Flickable {
+                if root.page == 2 && root.devices.length > 0: Rectangle {
                     preferred-height: min(330px, dev-list.preferred-height);
-                    viewport-height: dev-list.preferred-height;
-                    viewport-width: self.width;
+                    dflick := Flickable {
+                    content-height: dev-list.preferred-height;
+                    content-width: self.width;
                     dev-list := VerticalLayout {
                         width: parent.width;
                         spacing: 4px;
@@ -421,6 +447,12 @@ export component QuickWindow inherits Window {
                         }
                     }
                 }
+                    OverlayScrollbar {
+                        content-h: dflick.content-height;
+                        view-h: dflick.height;
+                        offset <=> dflick.content-y;
+                    }
+                }
                 if root.page == 2: HorizontalLayout {
                     alignment: start;
                     Link {
@@ -428,6 +460,7 @@ export component QuickWindow inherits Window {
                         clicked => { root.open-settings("ms-settings:sound"); }
                     }
                 }
+              }
             }
         }
     }

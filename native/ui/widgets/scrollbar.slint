@@ -1,0 +1,83 @@
+import { Theme } from "../theme.slint";
+
+// An overlay scrollbar (the web's ::-webkit-scrollbar: a thin rounded thumb, no track).
+// Put it as a sibling after a Flickable, covering the same area, and bind:
+//   OverlayScrollbar { content-h: flick.content-height; view-h: flick.height; offset <=> flick.content-y; }
+// (`offset` is the Flickable's content-y, zero or negative). It shows while the content scrolls,
+// while the pointer is over its 12 px strip on the right edge, or while `hot` is true, and fades
+// out after 900 ms. Drag the thumb to scroll; click the strip above/below the thumb to page.
+// Hidden when the content fits. Only the strip takes the mouse, the rest of the area passes it.
+export component OverlayScrollbar inherits Rectangle {
+    in property <length> content-h;
+    in property <length> view-h;
+    in-out property <length> offset;
+    // Let the owner keep it visible (for example while its list is hovered).
+    in property <bool> hot: false;
+
+    property <bool> scrolling: false;
+    property <bool> needed: root.content-h > root.view-h + 1px;
+    property <length> track-h: max(1px, root.height - 8px);
+    property <length> thumb-h: Math.min(root.track-h, max(28px, root.track-h * root.view-h / max(1px, root.content-h)));
+    property <length> range: max(1px, root.content-h - root.view-h);
+    property <float> frac: Math.clamp(-root.offset / root.range, 0, 1);
+    property <length> thumb-y: 4px + (root.track-h - root.thumb-h) * root.frac;
+    property <length> drag-start: 0px;
+    property <length> press-y: 0px;
+    property <bool> dragging: false;
+    property <bool> shown: root.needed && (root.scrolling || root.hot || strip.has-hover || strip.pressed);
+
+    changed offset => {
+        root.scrolling = true;
+        hide.running = false;
+        hide.running = true;
+    }
+
+    hide := Timer {
+        interval: 900ms;
+        running: false;
+        triggered => {
+            root.scrolling = false;
+            hide.running = false;
+        }
+    }
+
+    strip := TouchArea {
+        x: root.width - 12px;
+        width: 12px;
+        height: root.height;
+        enabled: root.needed;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.drag-start = root.offset;
+                root.press-y = self.mouse-y;
+                root.dragging = self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h;
+                if self.mouse-y < root.thumb-y {
+                    root.offset = Math.min(0px, root.offset + root.view-h);
+                } else if self.mouse-y > root.thumb-y + root.thumb-h {
+                    root.offset = Math.max(-root.range, root.offset - root.view-h);
+                }
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                root.dragging = false;
+            }
+        }
+        moved => {
+            if root.dragging {
+                root.offset = Math.clamp(
+                    root.drag-start - (self.mouse-y - root.press-y) * root.range / max(1px, root.track-h - root.thumb-h),
+                    -root.range, 0px);
+            }
+        }
+    }
+
+    thumb := Rectangle {
+        x: root.width - 4px - 3px - (strip.has-hover || strip.pressed ? 1px : 0px);
+        y: root.thumb-y;
+        width: strip.has-hover || strip.pressed ? 6px : 4px;
+        height: root.thumb-h;
+        border-radius: self.width / 2;
+        background: strip.pressed ? Theme.scroll-thumb-hover : strip.has-hover ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: root.shown ? 120ms : 300ms; easing: ease-out; }
+        animate width, x { duration: 100ms; easing: ease-out; }
+    }
+}

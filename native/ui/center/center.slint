@@ -2,6 +2,7 @@ import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { Chip } from "../widgets/chip.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { SpeakerIcon, CloseIcon } from "../widgets/icons.slint";
 import { ChevronLeftIcon, ChevronRightIcon } from "../widgets/icons-quick.slint";
 import { Card, IconBtn } from "../quick/parts.slint";
@@ -100,6 +101,33 @@ component NCard inherits Rectangle {
             mouse-cursor: pointer;
             clicked => { root.dismiss(); }
         }
+    }
+}
+
+// The enter and exit of a card (.ncard). Enter (ncard-in): opacity 0 -> 1 and 16 px from the right,
+// --dur-3 with the spring curve. Exit (data-leaving): opacity to 0, 40 px to the right and the
+// height to 0, --dur-2 with --ease-state. Both values are plain properties that start at their
+// rest/closed value and are assigned in `init` / by Rust (`leaving`): an assignment animates from
+// the current value, so it plays for every card created, with no evaluated closed state needed.
+// The slot owns the card's x and height (a layout would own them), so the card sits inside it.
+component CardSlot inherits Rectangle {
+    in property <NRow> item;
+    in property <bool> leaving;
+    callback dismiss();
+    property <float> in-t: root.item.enter ? 0 : 1;
+    animate in-t { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+    property <float> out-t: root.leaving ? 1 : 0;
+    animate out-t { duration: Theme.dur-2; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    init => { root.in-t = 1; }
+
+    preferred-height: card.height * (1 - root.out-t);
+    clip: root.out-t > 0;
+    opacity: Math.min(1, root.in-t) * (1 - root.out-t);
+    card := NCard {
+        x: (1 - root.in-t) * 16px + root.out-t * 40px;
+        width: parent.width;
+        item: root.item;
+        dismiss => { root.dismiss(); }
     }
 }
 
@@ -253,8 +281,9 @@ export component CenterWindow inherits Window {
                 }
 
                 // ---------------- notifications ----------------
-                Flickable {
+                Rectangle {
                     vertical-stretch: 1;
+                    nflick := Flickable {
                     content-width: self.width;
                     content-height: list.preferred-height + 8px;
                     list := VerticalLayout {
@@ -297,12 +326,19 @@ export component CenterWindow inherits Window {
                             spacing: 6px;
                             for r in root.rows: VerticalLayout {
                                 if r.kind == 0: NHead { item: r; }
-                                if r.kind == 1: NCard {
+                                if r.kind == 1: CardSlot {
                                     item: r;
+                                    leaving: r.leaving;
                                     dismiss => { root.dismiss(r.id); }
                                 }
                             }
                         }
+                    }
+                    }
+                    OverlayScrollbar {
+                        content-h: nflick.content-height;
+                        view-h: nflick.height;
+                        offset <=> nflick.content-y;
                     }
                 }
 

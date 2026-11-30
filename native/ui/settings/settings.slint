@@ -1,6 +1,7 @@
 import { GelLayer } from "../widgets/gel.slint";
 import { Theme } from "../theme.slint";
 import { CloseIcon } from "../widgets/icons.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { Ctl, SView } from "state.slint";
 import { AppearancePage, BarPage, ClockPage, ShortcutsPage, NotificationsPage, AboutPage } from "pages.slint";
 
@@ -165,8 +166,8 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     clip: true;
                     flick := Flickable {
-                        viewport-width: self.width;
-                        viewport-height: max(self.height, col.preferred-height + 40px);
+                        content-width: self.width;
+                        content-height: max(self.height, col.preferred-height + 40px);
 
                         col := VerticalLayout {
                             x: 22px;
@@ -187,14 +188,10 @@ export component SettingsWindow inherits Window {
                             if Ctl.page == 5: AboutPage { }
                         }
                     }
-                    // Scroll indicator
-                    if flick.viewport-height > flick.height: Rectangle {
-                        x: parent.width - 8px;
-                        y: 4px - flick.viewport-y * (parent.height - 8px) / flick.viewport-height;
-                        width: 4px;
-                        height: (parent.height - 8px) * flick.height / flick.viewport-height;
-                        border-radius: 2px;
-                        background: Theme.text.with-alpha(0.3);
+                    OverlayScrollbar {
+                        content-h: flick.content-height;
+                        view-h: flick.height;
+                        offset <=> flick.content-y;
                     }
                 }
             }

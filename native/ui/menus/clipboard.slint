@@ -30,6 +30,8 @@ component TrashIcon inherits Rectangle {
 component ClipItem inherits VerticalLayout {
     in property <ClipRow> item;
     in property <bool> selected;
+    // Rows built while the menu is closed (a fresh open) play the row-in.
+    in property <bool> enter;
     callback hovered();
     callback clicked();
     callback delete();
@@ -41,6 +43,7 @@ component ClipItem inherits VerticalLayout {
     }
 
     MenuRow {
+        animate-in: root.enter;
         selected: root.selected;
         base: Card.bg;
         hovered => { root.hovered(); }
@@ -172,6 +175,7 @@ export component ClipboardWindow inherits Window {
                             width: parent.width;
                             spacing: 4px;
                             for r[i] in root.rows: ClipItem {
+                                enter: !root.open;
                                 item: r;
                                 selected: root.sel == i;
                                 hovered => { root.hovered(i); }

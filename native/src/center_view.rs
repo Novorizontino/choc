@@ -16,7 +16,7 @@ use base64::Engine;
 use choc_core::media::{self, MediaInfo, VolumeInfo};
 use choc_core::notifications::{self, Notification};
 use choc_core::Event;
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
 use crate::clock::{self, LocalTime};
 use crate::icon_cache::{decode_data_url, resize_square};
@@ -31,6 +31,8 @@ const ECHO_WINDOW: Duration = Duration::from_millis(500);
 const WRITE_GAP: Duration = Duration::from_millis(60);
 /// How often the relative times ("há 5 min") and the date are refreshed while the popup is open.
 const TICK: Duration = Duration::from_secs(30);
+/// How long a dismissed card slides out before it leaves the list (the web waits 220 ms).
+const EXIT: Duration = Duration::from_millis(220);
 /// App icon side in pixels (drawn at 16 logical px).
 const ICON_PX: u32 = 32;
 /// Album art side in pixels (drawn at 52 logical px).
@@ -259,6 +261,10 @@ struct State {
   /// -1 until the first read.
   access: i32,
   notifs: Vec<Notification>,
+  /// Ids of the cards already shown since the popup opened (only new ones play the entry), and
+  /// the ones sliding out after a dismiss.
+  shown: HashSet<i32>,
+  leaving: HashSet<i32>,
   /// Decoded app icons by app name, and the ones already sent to a worker.
   icons: HashMap<String, Image>,
   icons_requested: HashSet<String>,
@@ -317,9 +323,14 @@ impl View {
   }
 
   /// Rebuilds the notification rows (groups and cards) from the state.
-  fn push_notifs(&self) {
+  /// `fresh` rebuilds the cards (a new open: they all play the entry); otherwise the cards of an
+  /// unchanged list are updated in place, so a running animation is not interrupted.
+  fn push_notifs(&self, fresh: bool) {
     let Some(win) = self.win.upgrade() else { return };
-    let st = self.st.borrow();
+    let mut st = self.st.borrow_mut();
+    if fresh {
+      st.shown.clear();
+    }
     let local = clock::now();
     let now = utc_now();
     let offset = utc_offset(&local, now);
@@ -335,6 +346,8 @@ impl View {
         title: SharedString::new(),
         body: SharedString::new(),
         time: SharedString::new(),
+        enter: false,
+        leaving: false,
       });
       for i in idx {
         let n = &st.notifs[i];
@@ -348,10 +361,27 @@ impl View {
           title: n.title.as_str().into(),
           body: n.body.as_str().into(),
           time: time.into(),
+          enter: !st.shown.contains(&(n.id as i32)),
+          leaving: st.leaving.contains(&(n.id as i32)),
         });
       }
     }
-    self.rows.set_vec(rows);
+    st.shown = st.notifs.iter().map(|n| n.id as i32).collect();
+    let same = !fresh
+      && self.rows.row_count() == rows.len()
+      && rows.iter().enumerate().all(|(i, r)| self.rows.row_data(i).is_some_and(|o| o.kind == r.kind && o.id == r.id && o.app == r.app));
+    if same {
+      for (i, mut r) in rows.into_iter().enumerate() {
+        if let Some(old) = self.rows.row_data(i) {
+          r.enter = old.enter;
+          if old != r {
+            self.rows.set_row_data(i, r);
+          }
+        }
+      }
+    } else {
+      self.rows.set_vec(rows);
+    }
     win.set_access(st.access);
     win.set_can_clear(st.access == 0 && !st.notifs.is_empty());
   }
@@ -427,7 +457,7 @@ impl View {
             st.icons.insert(app, image_from_rgba(&px, ICON_PX));
           }
         }
-        v.push_notifs();
+        v.push_notifs(false);
       });
     });
   }
@@ -470,7 +500,7 @@ impl View {
         st.access = 0;
       }
     }
-    self.push_notifs();
+    self.push_notifs(false);
     self.decode_icons();
   }
 
@@ -500,9 +530,23 @@ impl View {
 
   // --- Actions ------------------------------------------------------------------------------------
 
+  /// Starts the slide-out of a card; the row leaves the list (and the core is told) when it ends.
   fn dismiss(&self, id: i32) {
-    self.st.borrow_mut().notifs.retain(|n| n.id as i32 != id);
-    self.push_notifs();
+    self.st.borrow_mut().leaving.insert(id);
+    self.push_notifs(false);
+    Timer::single_shot(EXIT, move || {
+      with_view(|v| v.finish_dismiss(id));
+    });
+  }
+
+  /// The exit animation is over. The list may have changed meanwhile: the id is looked up again.
+  fn finish_dismiss(&self, id: i32) {
+    {
+      let mut st = self.st.borrow_mut();
+      st.leaving.remove(&id);
+      st.notifs.retain(|n| n.id as i32 != id);
+    }
+    self.push_notifs(false);
     spawn("dismiss", move || {
       if let Err(e) = notifications::dismiss_notification(id as u32) {
         eprintln!("[center] dismiss: {e}");
@@ -512,7 +556,7 @@ impl View {
 
   fn clear_all(&self) {
     self.st.borrow_mut().notifs.clear();
-    self.push_notifs();
+    self.push_notifs(false);
     spawn("clear", || {
       if let Err(e) = notifications::clear_notifications() {
         eprintln!("[center] clear: {e}");
@@ -526,7 +570,7 @@ impl View {
       let code = access_code(&status);
       on_ui(move |v| {
         v.st.borrow_mut().access = code;
-        v.push_notifs();
+        v.push_notifs(false);
         if code == 0 {
           refresh();
         }
@@ -619,6 +663,8 @@ pub fn install(win: &CenterWindow) {
     st: RefCell::new(State {
       access: -1,
       notifs: Vec::new(),
+      shown: HashSet::new(),
+      leaving: HashSet::new(),
       icons: HashMap::new(),
       icons_requested: HashSet::new(),
       media: None,
@@ -680,7 +726,7 @@ pub fn prepare(_ctx: &OpenCtx) {
     let now = clock::now();
     v.st.borrow_mut().cal = (now.year as i32, now.month as u32);
     v.push_header();
-    v.push_notifs();
+    v.push_notifs(true);
     v.push_media();
     v.push_volume();
     v.push_calendar();
@@ -696,7 +742,7 @@ pub fn after_show() {
     v.tick.start(TimerMode::Repeated, TICK, move || {
       if let Some(v) = weak.upgrade() {
         v.push_header();
-        v.push_notifs();
+        v.push_notifs(false);
         v.push_calendar();
       }
     });

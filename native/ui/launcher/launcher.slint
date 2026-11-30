@@ -7,6 +7,7 @@ import { Glyph } from "glyph.slint";
 import { SearchIcon, GearIcon } from "../widgets/icons.slint";
 import { Chip } from "../widgets/chip.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 
 export { LRow }
 
@@ -40,6 +41,17 @@ component Hint inherits Rectangle {
     }
 }
 
+// A result row that fades in when `fade` is set (fade-in, --dur-2, --ease-state). The value starts at
+// 0 as a plain property and `init` sets it to 1: an assignment animates from the current value,
+// so it does not depend on a binding having been evaluated first.
+component FadeIn inherits Rectangle {
+    in property <bool> fade;
+    property <float> t: root.fade ? 0 : 1;
+    animate t { duration: Theme.dur-2; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    opacity: root.t;
+    init => { root.t = 1; }
+}
+
 component PowerChip inherits Rectangle {
     in property <string> label;
     callback clicked();
@@ -71,7 +83,7 @@ export component LauncherWindow inherits Window {
     in property <int> selected;
     in property <bool> power-open;
     in-out property <string> query;
-    // The Flickable's viewport-y (zero or negative).
+    // The Flickable's content-y (zero or negative).
     in-out property <length> scroll-y;
     // Read from Rust before setting `open`, to force the closed state to be evaluated first
     // (Slint evaluates lazily; an unevaluated close would make the enter animate from 1 to 1).
@@ -168,10 +180,11 @@ export component LauncherWindow inherits Window {
                     clip: true;
                     flick := Flickable {
                         interactive: false;
-                        viewport-y <=> root.scroll-y;
-                        viewport-width: self.width;
-                        viewport-height: root.content-h;
-                        for r in root.rows: Rectangle {
+                        content-y <=> root.scroll-y;
+                        content-width: self.width;
+                        content-height: root.content-h;
+                        for r in root.rows: FadeIn {
+                            fade: r.fade;
                             x: r.kind == 4 ? 4px + r.col * ((flick.width - 28px) / 6 + 4px) : 4px;
                             width: r.kind == 4 ? (flick.width - 28px) / 6 : flick.width - 8px;
                             y: r.y;
@@ -206,6 +219,11 @@ export component LauncherWindow inherits Window {
                                 activated(ctrl) => { root.activated(r.index, ctrl); }
                             }
                         }
+                    }
+                    OverlayScrollbar {
+                        content-h: flick.content-height;
+                        view-h: flick.height;
+                        offset <=> flick.content-y;
                     }
                 }
 

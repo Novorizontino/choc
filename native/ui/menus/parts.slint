@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Card } from "../quick/parts.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 
 // Shared pieces of the four small menus (src/menus/menus.css).
 
@@ -60,6 +61,18 @@ export component MenuRow inherits Rectangle {
     in property <color> selected-fill: Theme.hover;
     in property <length> radius: 10px;
     in property <bool> disabled;
+    // Plays the web's row-in (.mrow / .crow: opacity 0 -> 1 and scale .98 -> 1, --dur-3 with the
+    // spring curve; its 6 px rise is left out, a layout owns the row's y). `enter-t` starts at
+    // 0 as a plain property and `init` sets it to 1: an assignment animates from the current
+    // value, so it replays for every newly created row without an evaluated closed state.
+    in property <bool> animate-in: false;
+    property <float> enter-t: root.animate-in ? 0 : 1;
+    animate enter-t { duration: Theme.dur-3; easing: cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+    opacity: Math.min(1, root.enter-t);
+    transform-scale-x: (0.98 + 0.02 * root.enter-t) * 100%;
+    transform-scale-y: (0.98 + 0.02 * root.enter-t) * 100%;
+    transform-origin: { x: self.width / 2, y: self.height / 2 };
+    init => { root.enter-t = 1; }
     callback clicked();
     callback hovered();
     border-radius: root.radius;
@@ -83,18 +96,30 @@ export component MenuTitle inherits Text {
     vertical-alignment: center;
 }
 
-// A scrolling list: `reveal` scrolls so a row (its y and height in the list's layout) shows,
-// `reset` goes back to the top.
-export component ScrollList inherits Flickable {
+// A scrolling list with an overlay scrollbar: `reveal` scrolls so a row (its y and height in the
+// list's layout) shows, `reset` goes back to the top. The rows go inside; set content-height.
+export component ScrollList inherits Rectangle {
+    in property <length> content-width;
+    in property <length> content-height;
     public function reveal(y: length, h: length) {
-        if y < -self.content-y {
-            self.content-y = Math.min(0px, Math.max(self.height - self.content-height, -y));
-        } else if y + h > -self.content-y + self.height {
-            self.content-y = Math.min(0px, Math.max(self.height - self.content-height, self.height - y - h));
+        if y < -fl.content-y {
+            fl.content-y = Math.min(0px, Math.max(fl.height - fl.content-height, -y));
+        } else if y + h > -fl.content-y + fl.height {
+            fl.content-y = Math.min(0px, Math.max(fl.height - fl.content-height, fl.height - y - h));
         }
     }
     public function reset() {
-        self.content-y = 0;
+        fl.content-y = 0;
+    }
+    fl := Flickable {
+        content-width: root.content-width;
+        content-height: root.content-height;
+        @children
+    }
+    OverlayScrollbar {
+        content-h: fl.content-height;
+        view-h: fl.height;
+        offset <=> fl.content-y;
     }
 }
 
