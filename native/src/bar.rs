@@ -534,6 +534,7 @@ impl Controller {
       Event::TaskbarHiddenChanged(h) => {
         self.st.borrow_mut().taskbar_hidden = h;
         self.each(|bar| bar.set_taskbar_hidden(h));
+        appbar::taskbar_hidden_changed(h);
       }
       Event::TrayChanged(icons) => crate::tray_view::on_changed(icons),
       // Quick settings, notification center and the menus come in later phases.

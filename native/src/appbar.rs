@@ -7,10 +7,18 @@
 //! used: the shell allows one autohide AppBar per edge and monitor, and the native taskbar Choc
 //! hides is itself an autohide AppBar on the bottom edge, so registering there would fail.
 //!
+//! Choc hides the native taskbar by making it an autohide AppBar (core/src/taskbar.rs). Apps
+//! such as Chrome, Edge, Electron apps and Firefox ask the shell for an autohide AppBar on each
+//! edge (ABM_GETAUTOHIDEBAREX) and, when they find one, leave a 1-2 px unpainted strip at that
+//! edge of their maximized windows so the bar can be revealed. That strip sat right above a
+//! bottom bar: black, and hit-tested by the app as its resize border. While Choc hides the
+//! taskbar, explorer's autohide registration is dropped (`release_taskbar_autohide`), and given
+//! back on exit (`remove`).
+//!
 //! Every bar window lives on the UI thread. No lock is held across SHAppBarMessage: the shell
 //! may send ABN_POSCHANGED re-entrantly while we wait for it.
 
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use choc_core::settings::{self, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
@@ -22,13 +30,14 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
-  ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED,
-  APPBARDATA, DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass,
+  ABM_ACTIVATE, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETAUTOHIDEBAREX, ABM_SETPOS,
+  ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, ABS_AUTOHIDE, APPBARDATA, DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-  GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, HWND_BOTTOM, HWND_TOPMOST, MA_NOACTIVATE, MONITORINFOF_PRIMARY,
+  GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTBORDER, HTBOTTOM,
+  HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_BOTTOM, HWND_TOPMOST, MA_NOACTIVATE, MONITORINFOF_PRIMARY,
   PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW,
-  SetWindowPos, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_WINDOWPOSCHANGED,
+  SetWindowPos, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_WINDOWPOSCHANGED,
   WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
@@ -115,16 +124,24 @@ fn thickness(mon: HMONITOR) -> i32 {
   if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_err() {
     dy = 96;
   }
-  (settings::bar_height() * dy as f64 / 96.0).round() as i32
+  thickness_px(settings::bar_height(), dy)
 }
 
-/// The strip of `m` along `edge`, `t` px thick.
-fn edge_rect(m: RECT, edge: u32, t: i32) -> RECT {
+/// `height` logical px at `dpi`, in whole physical px (at least 1). The reserved strip and the
+/// window both use this one value, so they never differ by a rounding.
+fn thickness_px(height: f64, dpi: u32) -> i32 {
+  let dpi = if dpi == 0 { 96 } else { dpi };
+  ((height * dpi as f64 / 96.0).round() as i32).max(1)
+}
+
+/// `rc` cut back to `t` px thick, flush with its screen-side edge: the strip of a monitor
+/// rect, or what ABM_QUERYPOS left of the wanted strip (as ABM_SETPOS and the window get it).
+fn edge_rect(rc: RECT, edge: u32, t: i32) -> RECT {
   match edge {
-    EDGE_BOTTOM => RECT { top: m.bottom - t, ..m },
-    EDGE_LEFT => RECT { right: m.left + t, ..m },
-    EDGE_RIGHT => RECT { left: m.right - t, ..m },
-    _ => RECT { bottom: m.top + t, ..m },
+    EDGE_BOTTOM => RECT { top: rc.bottom - t, ..rc },
+    EDGE_LEFT => RECT { right: rc.left + t, ..rc },
+    EDGE_RIGHT => RECT { left: rc.right - t, ..rc },
+    _ => RECT { bottom: rc.top + t, ..rc },
   }
 }
 
@@ -271,12 +288,7 @@ fn dock(h: HWND) {
     data.rc = rc;
     unsafe {
       SHAppBarMessage(ABM_QUERYPOS, &mut data);
-      match edge {
-        EDGE_BOTTOM => data.rc.top = data.rc.bottom - t,
-        EDGE_LEFT => data.rc.right = data.rc.left + t,
-        EDGE_RIGHT => data.rc.left = data.rc.right - t,
-        _ => data.rc.bottom = data.rc.top + t,
-      }
+      data.rc = edge_rect(data.rc, edge, t);
       SHAppBarMessage(ABM_SETPOS, &mut data);
     }
     rc = data.rc;
@@ -293,6 +305,7 @@ fn dock(h: HWND) {
     );
   }
   finish(edge);
+  release_taskbar_autohide();
   // The window may have moved to a monitor with another DPI: icons are sized per scale.
   crate::layout::rescale_soon();
 }
@@ -303,6 +316,85 @@ pub fn dock_all() {
   for h in hs {
     dock(hwnd(h));
   }
+}
+
+// --- The hidden taskbar's autohide registration ---------------------------------------------
+
+/// Set once explorer's autohide registration was dropped, so `remove` gives it back. The edge
+/// and monitor it was registered for, to give it back exactly (read lock-free from `remove`).
+static RELEASED: AtomicBool = AtomicBool::new(false);
+static RELEASED_EDGE: AtomicIsize = AtomicIsize::new(EDGE_BOTTOM as isize);
+static RELEASED_RECT: [AtomicIsize; 4] = [const { AtomicIsize::new(0) }; 4];
+
+/// Explorer's own taskbar windows (not the tray host Choc runs under the same class name).
+fn is_explorer_taskbar(h: HWND) -> bool {
+  let mut class = [0u16; 32];
+  let n = unsafe { GetClassNameW(h, &mut class) } as usize;
+  let class = String::from_utf16_lossy(&class[..n.min(class.len())]);
+  if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
+    return false;
+  }
+  let mut pid = 0u32;
+  unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+  pid != std::process::id()
+}
+
+/// While Choc hides the native taskbar, unregisters it as the autohide AppBar of its edge, so
+/// maximized apps stop leaving their reveal strip there (see the module comment). Explorer may
+/// register it again: called on every dock, on ABN_STATECHANGE and when the taskbar preference
+/// changes. UI thread.
+pub fn release_taskbar_autohide() {
+  if !choc_core::taskbar::get_windows_taskbar_hidden() {
+    return;
+  }
+  for m in monitors() {
+    let Some((mrect, _)) = monitor_rect(HMONITOR(m.handle as *mut _)) else { continue };
+    for edge in 0..4u32 {
+      let mut data = abd(HWND::default());
+      data.uEdge = edge;
+      data.rc = mrect;
+      let bar = HWND(unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) } as *mut _);
+      if bar.is_invalid() || !is_explorer_taskbar(bar) {
+        continue;
+      }
+      let mut data = abd(bar);
+      data.uEdge = edge;
+      data.rc = mrect;
+      data.lParam = LPARAM(0);
+      if unsafe { SHAppBarMessage(ABM_SETAUTOHIDEBAREX, &mut data) } != 0 && !RELEASED.swap(true, Ordering::SeqCst) {
+        RELEASED_EDGE.store(edge as isize, Ordering::SeqCst);
+        for (slot, v) in RELEASED_RECT.iter().zip([mrect.left, mrect.top, mrect.right, mrect.bottom]) {
+          slot.store(v as isize, Ordering::SeqCst);
+        }
+      }
+    }
+  }
+}
+
+/// Exit / panic: registers explorer's taskbar again as the autohide AppBar of its edge when it
+/// is (still, or again after the restore) in autohide mode. Lock-free, idempotent.
+fn give_back_taskbar_autohide() {
+  if !RELEASED.swap(false, Ordering::SeqCst) {
+    return;
+  }
+  let Some(tray) = choc_core::taskbar::explorer_tray() else { return };
+  let mut state = abd(tray);
+  if unsafe { SHAppBarMessage(ABM_GETSTATE, &mut state) } as u32 & ABS_AUTOHIDE == 0 {
+    return;
+  }
+  let r = RELEASED_RECT.each_ref().map(|s| s.load(Ordering::SeqCst) as i32);
+  let mut data = abd(tray);
+  data.uEdge = RELEASED_EDGE.load(Ordering::SeqCst) as u32;
+  data.rc = RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
+  data.lParam = LPARAM(1);
+  unsafe {
+    SHAppBarMessage(ABM_SETAUTOHIDEBAREX, &mut data);
+  }
+}
+
+/// The "hide the Windows taskbar" preference was applied. UI thread.
+pub fn taskbar_hidden_changed(hidden: bool) {
+  if hidden { release_taskbar_autohide() } else { give_back_taskbar_autohide() }
 }
 
 // --- Fullscreen z-order -----------------------------------------------------------------------
@@ -385,6 +477,7 @@ pub fn request_reregister() {
 /// Unregisters every AppBar so the work area is given back. Safe from any thread, idempotent,
 /// never blocks (it may run from the panic hook while the list is locked).
 pub fn remove() {
+  give_back_taskbar_autohide();
   let mut any = false;
   for slot in &REGISTERED {
     let h = slot.swap(0, Ordering::SeqCst);
@@ -427,6 +520,16 @@ pub fn geom(h: HWND) -> Option<BarGeom> {
   }
 }
 
+/// What the bar answers to WM_NCHITTEST, from what the default procedure said: frame and border
+/// codes become the client (the bar is never resized by hand); anything else (client,
+/// transparent, nowhere) stands.
+fn bar_hit(code: u32) -> u32 {
+  match code {
+    HTLEFT | HTRIGHT | HTTOP | HTTOPLEFT | HTTOPRIGHT | HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT | HTBORDER => HTCLIENT,
+    c => c,
+  }
+}
+
 // --- Window procedure -------------------------------------------------------------------------
 
 unsafe extern "system" fn subclass_proc(
@@ -442,6 +545,9 @@ unsafe extern "system" fn subclass_proc(
       WM_APPBAR_CALLBACK => {
         match wparam.0 as u32 {
           ABN_POSCHANGED => dock(h),
+          // The taskbar's autohide / always-on-top state changed: explorer may have registered
+          // its autohide bar again.
+          ABN_STATECHANGE => release_taskbar_autohide(),
           // Sent to every AppBar whatever the monitor: decide from the foreground window.
           ABN_FULLSCREENAPP => {
             let _ = SetWindowPos(h, Some(z_order(h)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -450,6 +556,8 @@ unsafe extern "system" fn subclass_proc(
         }
         return LRESULT(0);
       }
+      // The window keeps WS_THICKFRAME (winit): no part of it may act as a resize border.
+      WM_NCHITTEST => return LRESULT(bar_hit(DefSubclassProc(h, msg, wparam, lparam).0 as u32) as isize),
       // Clicking the bar must not steal activation from the app the user is working in.
       WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
       WM_ACTIVATE => {
@@ -501,5 +609,70 @@ unsafe extern "system" fn subclass_proc(
       _ => {}
     }
     DefSubclassProc(h, msg, wparam, lparam)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use choc_core::settings::EDGE_TOP;
+
+  const MON: RECT = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
+
+  fn h(r: RECT) -> i32 {
+    r.bottom - r.top
+  }
+  fn w(r: RECT) -> i32 {
+    r.right - r.left
+  }
+
+  #[test]
+  fn thickness_rounds_once_per_scale() {
+    assert_eq!(thickness_px(36.0, 96), 36);
+    assert_eq!(thickness_px(36.0, 120), 45);
+    assert_eq!(thickness_px(36.0, 144), 54);
+    assert_eq!(thickness_px(36.0, 168), 63);
+    assert_eq!(thickness_px(37.0, 120), 46); // 46.25
+    assert_eq!(thickness_px(37.0, 168), 65); // 64.75
+    assert_eq!(thickness_px(36.0, 0), 36);
+    assert_eq!(thickness_px(0.0, 96), 1);
+  }
+
+  #[test]
+  fn edge_strip_is_flush_and_exactly_t_thick() {
+    for t in [36, 45, 54, 63] {
+      let b = edge_rect(MON, EDGE_BOTTOM, t);
+      assert_eq!((b.left, b.right, b.bottom, h(b)), (MON.left, MON.right, MON.bottom, t));
+      let tp = edge_rect(MON, EDGE_TOP, t);
+      assert_eq!((tp.left, tp.right, tp.top, h(tp)), (MON.left, MON.right, MON.top, t));
+      let l = edge_rect(MON, EDGE_LEFT, t);
+      assert_eq!((l.top, l.bottom, l.left, w(l)), (MON.top, MON.bottom, MON.left, t));
+      let r = edge_rect(MON, EDGE_RIGHT, t);
+      assert_eq!((r.top, r.bottom, r.right, w(r)), (MON.top, MON.bottom, MON.right, t));
+    }
+  }
+
+  #[test]
+  fn queried_rect_is_cut_back_to_the_thickness() {
+    // ABM_QUERYPOS moved the strip off another AppBar on the same edge.
+    let q = RECT { left: 1920, top: 1000, right: 3840, bottom: 1032 };
+    assert_eq!(edge_rect(q, EDGE_BOTTOM, 45), RECT { left: 1920, top: 987, right: 3840, bottom: 1032 });
+    let q = RECT { left: 1968, top: 0, right: 2100, bottom: 1080 };
+    assert_eq!(edge_rect(q, EDGE_LEFT, 54), RECT { left: 1968, top: 0, right: 2022, bottom: 1080 });
+    let q = RECT { left: 3700, top: 0, right: 3792, bottom: 1080 };
+    assert_eq!(edge_rect(q, EDGE_RIGHT, 54), RECT { left: 3738, top: 0, right: 3792, bottom: 1080 });
+    let q = RECT { left: 1920, top: 48, right: 3840, bottom: 200 };
+    assert_eq!(edge_rect(q, EDGE_TOP, 36), RECT { left: 1920, top: 48, right: 3840, bottom: 84 });
+  }
+
+  #[test]
+  fn border_hits_become_the_client() {
+    for c in [HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTBORDER] {
+      assert_eq!(bar_hit(c), HTCLIENT);
+    }
+    assert_eq!(bar_hit(HTCLIENT), HTCLIENT);
+    // HTTRANSPARENT (-1) and HTNOWHERE (0) stand.
+    assert_eq!(bar_hit(-1i32 as u32), -1i32 as u32);
+    assert_eq!(bar_hit(0), 0);
   }
 }
