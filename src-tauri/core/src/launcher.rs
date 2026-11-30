@@ -244,6 +244,7 @@ pub fn search_files(query: String, limit: u32) -> Vec<FileItem> {
 
 pub fn reveal_path(path: String) -> Result<(), String> {
   let clean = path.replace('"', "");
+  crate::allow_foreground();
   std::process::Command::new("explorer.exe")
     .raw_arg(format!("/select,\"{clean}\""))
     .spawn()

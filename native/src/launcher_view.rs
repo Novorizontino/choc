@@ -673,8 +673,9 @@ impl View {
       }
       (action, history)
     };
-    run_async(action, history);
+    // Hide first: the give-back of the foreground must happen before the new app's window shows.
     crate::popups::hide_all(false);
+    run_async(action, history);
   }
 
   /// Opens or closes the power menu (nothing highlighted until a key or the pointer picks a row).
@@ -740,8 +741,8 @@ impl View {
   fn power_chosen(&self, i: usize) {
     let Some(&(idx, _)) = POWER_MENU.get(i) else { return };
     self.set_power(false);
-    run_async(Action::Act(POWER_ACTIONS[idx].id), None);
     crate::popups::hide_all(false);
+    run_async(Action::Act(POWER_ACTIONS[idx].id), None);
   }
 }
 
@@ -845,8 +846,8 @@ pub fn install(win: &LauncherWindow) {
     with_view(|v| v.power_chosen(i.max(0) as usize));
   });
   win.on_settings_clicked(|| {
-    run_async(Action::Act(ActionId::Settings), None);
     crate::popups::hide_all(false);
+    run_async(Action::Act(ActionId::Settings), None);
   });
 
   refresh_data();

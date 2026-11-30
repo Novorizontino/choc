@@ -514,6 +514,7 @@ pub fn launch(target: String) -> Result<(), String> {
     };
     let file_w = wide(&file);
     let params_w = params.as_deref().map(wide);
+    crate::allow_foreground();
     let r = unsafe {
       ShellExecuteW(
         None,

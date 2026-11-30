@@ -77,6 +77,7 @@ fn desktop_shell() -> windows::core::Result<IShellDispatch2> {
 pub fn open(file: &str, args: Option<&str>) -> windows::core::Result<()> {
   crate::com_init();
   let shell = desktop_shell()?;
+  crate::allow_foreground();
   let args = args.filter(|a| !a.trim().is_empty()).map_or_else(Var::empty, Var::str);
   let dir = Var::empty();
   let verb = Var::str("open");

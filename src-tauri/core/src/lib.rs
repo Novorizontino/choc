@@ -58,6 +58,15 @@ pub fn com_init() {
   });
 }
 
+/// Lets the program about to be started take the foreground. Choc launches through Explorer (or
+/// directly) after its popup has already handed the focus back, so without this Windows' focus
+/// stealing rules keep the new window behind the one that had the focus. Call it right before
+/// the launch; Choc itself qualifies because it got the last input (the click or key).
+pub fn allow_foreground() {
+  use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
+  let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 pub fn wide(s: &str) -> Vec<u16> {
   s.encode_utf16().chain(std::iter::once(0)).collect()
 }

@@ -60,6 +60,7 @@ pub fn shell_execute(file: &str, args: Option<&str>, elevated: bool) -> Result<(
     nShow: SW_SHOWNORMAL.0,
     ..Default::default()
   };
+  crate::allow_foreground();
   match unsafe { ShellExecuteExW(&mut info) } {
     Ok(()) => Ok(()),
     Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => Err("Operação cancelada".into()),
