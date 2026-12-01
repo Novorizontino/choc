@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod pinned;
 pub mod power;
 pub mod powermenu;
+pub mod quiet_hours;
 pub mod radios;
 pub mod settings;
 pub mod shellexec;

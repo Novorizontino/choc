@@ -7,7 +7,7 @@ import { SpeakerIcon, CloseIcon } from "../widgets/icons.slint";
 import { CalUpIcon, ChevronDownIcon } from "../widgets/icons-quick.slint";
 import { Card, IconBtn } from "../quick/parts.slint";
 import { NRow, CalCell } from "types.slint";
-import { BellIcon, PrevIcon, NextIcon, PlayIcon, PauseIcon } from "icons.slint";
+import { BellIcon, BellOffIcon, TrashIcon, PrevIcon, NextIcon, PlayIcon, PauseIcon } from "icons.slint";
 
 export { NRow, CalCell }
 
@@ -187,6 +187,8 @@ export component CenterWindow inherits Window {
     // The header.
     in property <string> date-text;
     in property <bool> can-clear;
+    // Windows' "Não perturbe": -1 unavailable (button hidden), 0 off, 1 on.
+    in property <int> dnd: -1;
 
     // -1 not read yet, 0 allowed, 1 permission needed, 2 unavailable (no package identity).
     in property <int> access: -1;
@@ -223,6 +225,7 @@ export component CenterWindow inherits Window {
 
     callback dismiss(int);
     callback clear-all();
+    callback toggle-dnd();
     callback request-access();
     callback open-settings();
     callback media-prev();
@@ -287,11 +290,36 @@ export component CenterWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
-                    if root.can-clear: VerticalLayout {
-                        alignment: center;
-                        Chip {
-                            label: "Limpar tudo";
-                            clicked => { root.clear-all(); }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        alignment: end;
+                        if root.dnd >= 0: VerticalLayout {
+                            alignment: center;
+                            // Filled while "Não perturbe" is on, like the play button.
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: root.dnd == 1 ? #ffffff29 : transparent;
+                                border-width: root.dnd == 1 ? 1px : 0px;
+                                border-color: Theme.line;
+                                IconBtn {
+                                    accessible-role: button;
+                                    accessible-label: root.dnd == 1 ? "Desativar Não perturbe" : "Ativar Não perturbe";
+                                    clicked => { root.toggle-dnd(); }
+                                    if root.dnd == 1: BellOffIcon { }
+                                    if root.dnd != 1: BellIcon { }
+                                }
+                            }
+                        }
+                        if root.can-clear: VerticalLayout {
+                            alignment: center;
+                            IconBtn {
+                                accessible-role: button;
+                                accessible-label: "Limpar tudo";
+                                clicked => { root.clear-all(); }
+                                TrashIcon { }
+                            }
                         }
                     }
                 }

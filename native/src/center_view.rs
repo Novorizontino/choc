@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use choc_core::media::{self, MediaInfo, VolumeInfo};
 use choc_core::notifications::{self, Notification};
+use choc_core::quiet_hours;
 use choc_core::Event;
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 
@@ -628,6 +629,31 @@ impl View {
     });
   }
 
+  /// Flips "Não perturbe" at once, then shows what Windows reports (the old state on failure).
+  fn toggle_dnd(&self) {
+    let Some(win) = self.win.upgrade() else { return };
+    let was = win.get_dnd();
+    if was < 0 {
+      return;
+    }
+    let on = was != 1;
+    win.set_dnd(on as i32);
+    spawn("dnd", move || {
+      let now = match quiet_hours::set_dnd(on) {
+        Ok(now) => now as i32,
+        Err(e) => {
+          eprintln!("[center] dnd: {e}");
+          quiet_hours::get_dnd().map_or(was, |b| b as i32)
+        }
+      };
+      on_ui(move |v| {
+        if let Some(win) = v.win.upgrade() {
+          win.set_dnd(now);
+        }
+      });
+    });
+  }
+
   fn request_access(&self) {
     spawn("access", || {
       let status = notifications::request_notification_access(|f| slint::invoke_from_event_loop(f).is_ok());
@@ -702,8 +728,12 @@ fn refresh() {
     let list = if access == 0 { notifications::get_notifications() } else { Vec::new() };
     let media = media::get_media();
     let vol = media::get_volume();
+    let dnd = quiet_hours::get_dnd().map_or(-1, |b| b as i32);
     notifications::refresh_soon();
     on_ui(move |v| {
+      if let Some(win) = v.win.upgrade() {
+        win.set_dnd(dnd);
+      }
       {
         let mut st = v.st.borrow_mut();
         st.access = access;
@@ -756,6 +786,9 @@ pub fn install(win: &CenterWindow) {
   });
   win.on_clear_all(|| {
     with_view(|v| v.clear_all());
+  });
+  win.on_toggle_dnd(|| {
+    with_view(|v| v.toggle_dnd());
   });
   win.on_request_access(|| {
     with_view(|v| v.request_access());
