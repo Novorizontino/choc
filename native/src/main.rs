@@ -204,19 +204,20 @@ pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Se
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   let colors = theme::derive(s, dark);
   // First: applying the material to a window reads it for the capture affinity.
-  gel::set_material(&s.material, s.gel_refraction, s.gel_blur);
+  gel::set_material(&s.effective_material(), s.gel_refraction, s.gel_blur);
   popups::apply_theme(&colors, s.bar_height as f32);
-  settings_view::apply_theme(&colors, &s.material, dark);
+  settings_view::apply_theme(&colors, &s.effective_material(), dark);
   if !windows_ready {
     return;
   }
-  popups::apply_material(&s.material, dark);
+  popups::apply_material(&s.effective_material(), dark);
   gel::apply();
   let relayout = prev.is_none_or(|p| {
     p.bar_height != s.bar_height
       || p.bar_position != s.bar_position
       || p.bar_all_monitors != s.bar_all_monitors
       || p.bar_auto_hide != s.bar_auto_hide
+      || p.bar_style != s.bar_style
   });
   if relayout {
     layout::apply_layout();

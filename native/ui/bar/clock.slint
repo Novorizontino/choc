@@ -7,22 +7,36 @@ export component Clock inherits GlassButton {
     in property <bool> vertical;
     in property <string> hours;
     in property <string> minutes;
+    // Two lines on a horizontal bar: the time, and `date` under it (the floating bar).
+    in property <string> date;
+    in property <bool> stacked;
 
     property <length> v-font: clamp(Theme.bar-h * 0.3, 11px, 14px);
     property <length> pad: Theme.bar-h * 0.25;
 
     clip: true;
-    width: root.vertical ? Theme.btn : 2 * root.pad + time-text.preferred-width;
+    width: root.vertical ? Theme.btn : 2 * root.pad + max(time-text.preferred-width, root.stacked ? date-text.preferred-width : 0px);
     height: root.vertical ? 12px + 2 * root.v-font * 1.25 : Theme.btn;
 
     time-text := Text {
         visible: !root.vertical;
         x: parent.width - self.width - root.pad;
-        y: (parent.height - self.height) / 2;
+        y: root.stacked ? (parent.height - self.height - date-text.height) / 2 : (parent.height - self.height) / 2;
         text: root.time;
         color: Theme.text;
         font-size: root.v-font;
         font-weight: 600;
+        horizontal-alignment: right;
+    }
+    date-text := Text {
+        visible: root.stacked && !root.vertical;
+        x: parent.width - self.width - root.pad;
+        y: time-text.y + time-text.height;
+        text: root.date;
+        color: Theme.text;
+        opacity: 0.8;
+        font-size: max(root.v-font * 0.85, 9px);
+        font-weight: 500;
         horizontal-alignment: right;
     }
     if root.vertical: VerticalLayout {

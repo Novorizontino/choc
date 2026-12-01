@@ -120,13 +120,14 @@ fn bar_monitor(device: &str) -> Option<HMONITOR> {
   monitors().into_iter().find(|m| m.device == device).map(|m| HMONITOR(m.handle as *mut _))
 }
 
-/// Physical bar thickness on a monitor.
+/// Physical thickness of the bar window and its strip on a monitor: the bar plus the gaps of
+/// the bar style (zero for classic).
 fn thickness(mon: HMONITOR) -> i32 {
   let (mut dx, mut dy) = (96u32, 96u32);
   if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_err() {
     dy = 96;
   }
-  thickness_px(settings::bar_height(), dy)
+  thickness_px(settings::bar_thickness(), dy)
 }
 
 /// `height` logical px at `dpi`, in whole physical px (at least 1). The reserved strip and the
@@ -305,6 +306,11 @@ fn dock(h: HWND) {
       rc.bottom - rc.top,
       SWP_NOACTIVATE | SWP_SHOWWINDOW,
     );
+  }
+  // Every style but classic keeps a full-size window region (no DWM shadow or frame around the
+  // transparent parts); it follows the window size, which has just changed.
+  if settings::bar_style() != 0 {
+    crate::dwm::clip_full(h);
   }
   finish(edge);
   release_taskbar_autohide();

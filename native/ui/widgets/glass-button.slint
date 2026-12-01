@@ -7,6 +7,8 @@ export component GlassSurface inherits Rectangle {
     in property <bool> pressed;
     in property <bool> active;
     in property <bool> danger;
+    // No hover / active fill (the caller draws its own).
+    in property <bool> bare;
     property <bool> lit: hovered || active;
 
     border-radius: self.height / 2;
@@ -19,7 +21,7 @@ export component GlassSurface inherits Rectangle {
         background: root.danger ? #e5484d8c : root.pressed ? Theme.active : Theme.hover;
         border-width: 1px;
         border-color: Theme.accent.with-alpha(0.35);
-        opacity: root.lit ? 1 : 0;
+        opacity: root.lit && !root.bare ? 1 : 0;
         animate opacity, background { duration: Theme.dur-2; easing: ease-in-out; }
         // Top sheen (the CSS linear-gradient 180deg white .18 -> .04).
         Rectangle {

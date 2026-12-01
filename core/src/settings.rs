@@ -37,6 +37,7 @@ pub struct Settings {
   pub bar_position: String,
   pub bar_all_monitors: bool,
   pub bar_auto_hide: bool,
+  pub bar_style: String,
 }
 
 impl Default for Settings {
@@ -70,8 +71,28 @@ impl Default for Settings {
       bar_position: "top".into(),
       bar_all_monitors: true,
       bar_auto_hide: false,
+      bar_style: "classic".into(),
     }
   }
+}
+
+/// The bar styles, in the order of the Slint `bar-style` index (see `bar_style_index`).
+pub const BAR_STYLES: [&str; 6] = ["classic", "floating", "dock", "islands", "compact", "transparent"];
+
+/// (screen edge -> capsule, capsule -> the rest of the screen) in logical px for a style: the
+/// room a bar adds around its `bar_height` thickness. The single source for the Slint layout, the
+/// reserved AppBar strip and the window size. Unknown styles count as classic.
+pub fn bar_gaps(style: &str) -> (f64, f64) {
+  match style {
+    "floating" | "islands" | "compact" => (8.0, 6.0),
+    "dock" => (8.0, 10.0),
+    _ => (0.0, 0.0),
+  }
+}
+
+/// Index of a style in `BAR_STYLES` (classic for an unknown one).
+pub fn bar_style_index(style: &str) -> usize {
+  BAR_STYLES.iter().position(|s| *s == style).unwrap_or(0)
 }
 
 fn one_of(value: &str, allowed: &[&str], fallback: &str) -> String {
@@ -83,6 +104,34 @@ fn unit(v: f64, fallback: f64) -> f64 {
 }
 
 impl Settings {
+  /// Every style but classic and transparent draws capsules.
+  pub fn is_shaped(&self) -> bool {
+    !matches!(self.bar_style.as_str(), "classic" | "transparent")
+  }
+
+  /// Whether the bar window keeps a full-size window region (no DWM shadow or frame around the
+  /// transparent parts): every style but classic.
+  pub fn keeps_region(&self) -> bool {
+    self.bar_style != "classic"
+  }
+
+  /// The material the windows use: the stored `material`, except that the styles other than
+  /// classic use the gel material in place of the native acrylic / mica / blur. The stored value
+  /// is left alone, so going back to classic restores it.
+  pub fn effective_material(&self) -> String {
+    if self.bar_style == "classic" || !matches!(self.material.as_str(), "acrylic" | "mica" | "blur") {
+      self.material.clone()
+    } else {
+      "gel".into()
+    }
+  }
+
+  /// The system backdrop of the bar windows: the effective material, but none behind the
+  /// transparent style (it draws no background).
+  pub fn bar_material(&self) -> String {
+    if self.bar_style == "transparent" { "none".into() } else { self.effective_material() }
+  }
+
   /// Clamps numbers and replaces unknown enum values with the defaults.
   fn sanitized(mut self) -> Self {
     let d = Settings::default();
@@ -105,6 +154,7 @@ impl Settings {
     self.theme = one_of(&self.theme, &["auto", "dark", "light"], &d.theme);
     self.app_alignment = one_of(&self.app_alignment, &["left", "center"], &d.app_alignment);
     self.bar_position = one_of(&self.bar_position, &["top", "bottom", "left", "right"], &d.bar_position);
+    self.bar_style = one_of(&self.bar_style, &BAR_STYLES, &d.bar_style);
     self.web_search = one_of(&self.web_search, &["google", "bing", "duckduckgo"], &d.web_search);
     self
   }
@@ -129,6 +179,7 @@ static BAR_HEIGHT: AtomicU32 = AtomicU32::new(40);
 static BAR_EDGE: AtomicU32 = AtomicU32::new(EDGE_TOP);
 static BAR_ALL_MONITORS: AtomicBool = AtomicBool::new(false);
 static BAR_AUTO_HIDE: AtomicBool = AtomicBool::new(false);
+static BAR_STYLE: AtomicU32 = AtomicU32::new(0);
 
 /// Screen edges, with the values of the shell's ABE_* constants.
 pub const EDGE_LEFT: u32 = 0;
@@ -158,6 +209,7 @@ fn publish_flags(s: &Settings) {
   BAR_EDGE.store(edge_of(&s.bar_position), Ordering::SeqCst);
   BAR_ALL_MONITORS.store(s.bar_all_monitors, Ordering::SeqCst);
   BAR_AUTO_HIDE.store(s.bar_auto_hide, Ordering::SeqCst);
+  BAR_STYLE.store(bar_style_index(&s.bar_style) as u32, Ordering::SeqCst);
 }
 
 fn path() -> std::path::PathBuf {
@@ -228,6 +280,23 @@ pub fn bar_auto_hide() -> bool {
   BAR_AUTO_HIDE.load(Ordering::SeqCst)
 }
 
+/// Index of the current bar style in `BAR_STYLES`.
+pub fn bar_style() -> usize {
+  BAR_STYLE.load(Ordering::SeqCst) as usize
+}
+
+/// Logical px between the screen edge and the capsule, and between the capsule and the rest of
+/// the screen, for the current style.
+pub fn current_bar_gaps() -> (f64, f64) {
+  bar_gaps(BAR_STYLES[bar_style().min(BAR_STYLES.len() - 1)])
+}
+
+/// Logical thickness of the bar window and of the strip it reserves: the bar plus its gaps.
+pub fn bar_thickness() -> f64 {
+  let (out, inn) = current_bar_gaps();
+  bar_height() + out + inn
+}
+
 pub fn get_settings() -> Settings {
   current()
 }
@@ -241,4 +310,61 @@ pub fn apply(settings: Settings) -> Result<(Settings, Settings), String> {
   *SETTINGS.write().unwrap() = new.clone();
   publish_flags(&new);
   Ok((old, new))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn with(style: &str, material: &str) -> Settings {
+    Settings { bar_style: style.into(), material: material.into(), ..Settings::default() }
+  }
+
+  #[test]
+  fn sanitize_resets_an_unknown_style() {
+    assert_eq!(with("nope", "gel").sanitized().bar_style, "classic");
+    assert_eq!(with("dock", "gel").sanitized().bar_style, "dock");
+    assert_eq!(Settings::default().bar_style, "classic");
+  }
+
+  #[test]
+  fn native_materials_become_gel_unless_classic() {
+    for m in ["acrylic", "mica", "blur"] {
+      assert_eq!(with("classic", m).effective_material(), m);
+      for st in ["floating", "dock", "islands", "compact", "transparent"] {
+        assert_eq!(with(st, m).effective_material(), "gel");
+      }
+    }
+    assert_eq!(with("dock", "none").effective_material(), "none");
+    assert_eq!(with("dock", "gel").effective_material(), "gel");
+    // the stored value is untouched
+    assert_eq!(with("dock", "mica").material, "mica");
+  }
+
+  #[test]
+  fn transparent_bar_has_no_backdrop() {
+    assert_eq!(with("transparent", "acrylic").bar_material(), "none");
+    assert_eq!(with("floating", "acrylic").bar_material(), "gel");
+    assert_eq!(with("classic", "mica").bar_material(), "mica");
+  }
+
+  #[test]
+  fn shape_flags() {
+    assert!(!with("classic", "gel").is_shaped() && !with("transparent", "gel").is_shaped());
+    assert!(with("compact", "gel").is_shaped());
+    assert!(!with("classic", "gel").keeps_region() && with("transparent", "gel").keeps_region());
+  }
+
+  #[test]
+  fn gaps_per_style() {
+    assert_eq!(bar_gaps("classic"), (0.0, 0.0));
+    assert_eq!(bar_gaps("transparent"), (0.0, 0.0));
+    assert_eq!(bar_gaps("floating"), (8.0, 6.0));
+    assert_eq!(bar_gaps("islands"), (8.0, 6.0));
+    assert_eq!(bar_gaps("compact"), (8.0, 6.0));
+    assert_eq!(bar_gaps("dock"), (8.0, 10.0));
+    assert_eq!(bar_gaps("???"), (0.0, 0.0));
+    assert_eq!(bar_style_index("dock"), 2);
+    assert_eq!(bar_style_index("???"), 0);
+  }
 }

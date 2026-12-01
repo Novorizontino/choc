@@ -42,6 +42,11 @@ pub fn format_time(t: &LocalTime, clock24h: bool, seconds: bool) -> String {
   }
 }
 
+/// `DD/MM/YYYY` (the second line of the floating bar's clock).
+pub fn format_date(t: &LocalTime) -> String {
+  format!("{:02}/{:02}/{}", t.day, t.month, t.year)
+}
+
 /// Hour digits only (vertical bar): `HH`, or `hh` in 12 h.
 pub fn format_hour(t: &LocalTime, clock24h: bool) -> String {
   let h = if clock24h {

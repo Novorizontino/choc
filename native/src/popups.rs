@@ -460,7 +460,7 @@ fn attach(p: &Popup) -> Attach {
   p.hwnd.set(h.0 as isize);
   let s = choc_core::settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
-  dwm::backdrop(h, true, &s.material, dark);
+  dwm::backdrop(h, true, &s.effective_material(), dark);
   // WS_EX_NOACTIVATE survives winit's style rewrites: dwm's frame subclass keeps it.
   appbar::make_tool_window(h, p.hooks.no_activate);
   if p.hooks.no_activate

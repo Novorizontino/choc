@@ -116,7 +116,7 @@ export component AppearancePage inherits VerticalLayout {
                 options: ["Acrílico", "Mica", "Desfoque", "Gel", "Nenhum"];
                 current: Ctl.v.material;
             }
-            if Ctl.v.material == 3: VerticalLayout {
+            if Ctl.v.material == 3 || (Ctl.v.style != 0 && Ctl.v.material != 4): VerticalLayout {
                 Divider { }
                 SSlider {
                     label: "Refração";
@@ -141,7 +141,14 @@ export component AppearancePage inherits VerticalLayout {
                 current: Ctl.v.theme;
             }
         }
-        if Ctl.v.material == 3: Text {
+        if Ctl.v.style != 0: Text {
+            text: "Os estilos com formato usam o vidro Gel.";
+            color: Theme.muted;
+            font-size: 11.5px;
+            wrap: word-wrap;
+            height: 20px;
+        }
+        if Ctl.v.material == 3 || (Ctl.v.style != 0 && Ctl.v.material != 4): Text {
             text: "Com o Gel ativo, as janelas do Choc não aparecem em prints e gravações.";
             color: Theme.muted;
             font-size: 11.5px;
@@ -163,6 +170,13 @@ export component BarPage inherits VerticalLayout {
                 key: "barPosition";
                 options: ["Topo", "Embaixo", "Esquerda", "Direita"];
                 current: Ctl.v.position;
+            }
+            Divider { }
+            SSeg {
+                label: "Estilo da barra";
+                key: "barStyle";
+                options: ["Clássico", "Flutuante", "Dock", "Ilhas", "Compacta", "Transparente"];
+                current: Ctl.v.style;
             }
             Divider { }
             SSlider {

@@ -75,6 +75,17 @@ pub fn clip(h: HWND, rect: Option<(i32, i32, i32, i32)>) {
   }
 }
 
+/// A window region the size of the whole window (see `clip`): it clips nothing, but a window with
+/// a region gets no DWM shadow or frame around its transparent parts.
+pub fn clip_full(h: HWND) {
+  use windows::Win32::Foundation::RECT;
+  use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+  let mut rc = RECT::default();
+  if unsafe { GetWindowRect(h, &mut rc) }.is_ok() {
+    clip(h, Some((0, 0, rc.right - rc.left, rc.bottom - rc.top)));
+  }
+}
+
 /// Changes only the system backdrop (auto-hide turns it off while a bar is slid out).
 pub fn set_material(h: HWND, material: &str) {
   let kind = match material {

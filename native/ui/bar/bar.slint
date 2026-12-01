@@ -6,11 +6,28 @@ import { StartIcon, SearchIcon, TaskViewIcon, GearIcon, TaskbarIcon } from "../w
 import { AppStrip } from "app-strip.slint";
 import { StatusGroup } from "status-group.slint";
 import { Clock } from "clock.slint";
+import { BarLook } from "look.slint";
 
 // --- Buttons shared by the horizontal and the vertical layout -----------------------------------
 
 component StartButton inherits GlassButton {
-    width: Theme.btn;
+    // The floating bar's tile: a smaller rounded square with its own fill.
+    in property <bool> tile;
+    width: root.tile ? BarLook.tile : Theme.btn;
+    height: root.tile ? BarLook.tile : Theme.btn;
+    border-radius: root.tile ? self.height * 0.33 : self.height / 2;
+    if root.tile: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.text.with-alpha(0.14);
+        Rectangle {
+            x: parent.border-radius * 0.5;
+            y: 1px;
+            width: parent.width - parent.border-radius;
+            height: 1px;
+            background: Theme.edge;
+            opacity: 0.6;
+        }
+    }
     StartIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
 }
 
@@ -109,6 +126,56 @@ component Sliver inherits Rectangle {
     }
 }
 
+// One capsule of the bar styles with a shape: the part of the window-sized gel image behind it
+// (the window-sized image is placed at minus the capsule's own position, and the capsule clips
+// it to its rounded shape), the tint, a highlight along the top and a hairline border. It sits
+// behind the buttons, which are its siblings, so the dock's icons can grow past its edge.
+// `a` is the position along the bar, `c` across it, `l` the length and `t` the thickness.
+component Capsule inherits Rectangle {
+    in property <bool> vertical;
+    in property <length> a;
+    in property <length> l;
+    in property <length> c;
+    in property <length> t;
+    in property <length> radius;
+    in property <image> gel;
+    in property <length> win-w;
+    in property <length> win-h;
+
+    x: root.vertical ? root.c : root.a;
+    y: root.vertical ? root.a : root.c;
+    width: root.vertical ? root.t : root.l;
+    height: root.vertical ? root.l : root.t;
+    border-radius: root.radius;
+    clip: true;
+
+    Image {
+        x: -root.x;
+        y: -root.y;
+        width: root.win-w;
+        height: root.win-h;
+        source: root.gel;
+        image-fit: fill;
+        image-rendering: smooth;
+    }
+    Rectangle {
+        background: Theme.tint;
+    }
+    Rectangle {
+        x: root.radius * 0.6;
+        y: 1px;
+        width: parent.width - root.radius * 1.2;
+        height: 1px;
+        background: Theme.edge;
+        opacity: 0.6;
+    }
+    Rectangle {
+        border-radius: root.radius;
+        border-width: 1px;
+        border-color: Theme.line;
+    }
+}
+
 // The bar (src/bar/Bar.tsx), docked at any edge: `edge` is the shell's ABE_* value (0 left,
 // 1 top, 2 right, 3 bottom). The window is the docked strip; the content slides inside it for
 // auto-hide (the window itself never moves). Every size derives from Theme.bar-h.
@@ -118,8 +185,8 @@ export component Bar inherits Window {
     always-on-top: true;
     background: transparent;
     // The real size comes from the dock (SetWindowPos); these are only the first guess.
-    preferred-width: root.vertical ? Theme.bar-h : 1280px;
-    preferred-height: root.vertical ? 800px : Theme.bar-h;
+    preferred-width: root.vertical ? Theme.bar-h + root.gap-out + root.gap-in : 1280px;
+    preferred-height: root.vertical ? 800px : Theme.bar-h + root.gap-out + root.gap-in;
 
     in property <int> edge: 1;
     out property <bool> vertical: root.edge == 0 || root.edge == 2;
@@ -127,6 +194,18 @@ export component Bar inherits Window {
     in property <bool> hidden;
     // Gel material: the filtered capture of what is behind the bar (gel/ in Rust).
     in property <image> gel-backdrop;
+
+    // Bar style: 0 classic, 1 floating, 2 dock, 3 islands, 4 compact, 5 transparent. The window is
+    // Theme.bar-h thick plus `gap-out` between the screen edge and the capsules and `gap-in`
+    // between them and the rest of the screen (both 0 for classic and transparent, which are the
+    // full-width strip). Rust sets them from the one table in the core (settings::bar_gaps).
+    in property <int> bar-style: 0;
+    in property <length> gap-out: 0px;
+    in property <length> gap-in: 0px;
+    // The styles drawn as capsules.
+    out property <bool> capsule: root.bar-style >= 1 && root.bar-style <= 4;
+    // Where the capsules start across the bar: after the gap on the screen-edge side.
+    property <length> band: (root.edge == 0 || root.edge == 1) ? root.gap-out : root.gap-in;
 
     // Settings.
     in property <bool> show-search;
@@ -148,6 +227,8 @@ export component Bar inherits Window {
     in property <int> battery-percent;
     in property <bool> battery-charging;
     in property <string> time;
+    // The date line of the floating bar's clock (empty: none).
+    in property <string> date;
     in property <string> hours;
     in property <string> minutes;
     in property <bool> taskbar-hidden;
@@ -195,15 +276,16 @@ export component Bar inherits Window {
         y: root.edge == 1 ? -root.slide * (self.height + 2px) : root.edge == 3 ? root.slide * (self.height + 2px) : 0px;
         opacity: 1 - 0.7 * root.slide;
 
-        // Gel material: the filtered backdrop (empty with the other materials).
-        GelLayer {
+        // Gel material: the filtered backdrop (empty with the other materials). Classic only:
+        // the capsule styles draw it per capsule, the transparent one draws nothing.
+        if root.bar-style == 0: GelLayer {
             width: parent.width;
             height: parent.height;
             source: root.gel-backdrop;
         }
         // Glass: the DWM backdrop shows through; Slint draws the tint, the highlight on the
         // outer edge and the hairline on the edge facing the screen.
-        Rectangle {
+        if root.bar-style == 0: Rectangle {
             background: Theme.tint;
             Rectangle {
                 x: root.edge == 2 ? parent.width - 1px : 0px;
@@ -222,7 +304,7 @@ export component Bar inherits Window {
             }
         }
 
-        if !root.vertical: HorizontalLayout {
+        if !root.capsule && !root.vertical: HorizontalLayout {
             padding-left: Theme.pad;
             spacing: 3px;
             cross-axis-alignment: center;
@@ -295,7 +377,7 @@ export component Bar inherits Window {
             }
         }
 
-        if root.vertical: VerticalLayout {
+        if !root.capsule && root.vertical: VerticalLayout {
             padding-top: Theme.pad;
             spacing: 3px;
             cross-axis-alignment: center;
@@ -370,6 +452,210 @@ export component Bar inherits Window {
                     cross-axis-self-alignment: stretch;
                     clicked => { root.sliver-clicked(); }
                 }
+            }
+        }
+
+        // --- The styles with capsules --------------------------------------------------------
+        // Placed by hand along the bar (`vertical` swaps the axes): the capsules need the length
+        // of what they hold. Floating: one capsule from end to end. Compact: one capsule round
+        // everything, centred. Islands and dock: a capsule for the start group, one for the apps
+        // (centred, or after the start one) and one for the tray group. Items are placed by
+        // their position along the bar and centred across the capsule's thickness (`band`).
+        if root.capsule: cap := Rectangle {
+            // 0 buttons as in the classic bar, 1 floating, 2 dock.
+            property <int> look: root.bar-style == 1 ? 1 : root.bar-style == 2 ? 2 : 0;
+            property <length> ext: root.vertical ? root.height : root.width;
+            // Between the window's end and a capsule, within a capsule, between its groups, and
+            // between capsules.
+            property <length> em: root.gap-out;
+            property <length> pad: root.bar-style == 1 ? Theme.bar-h * 0.25 : Theme.pad;
+            property <length> ap: root.bar-style == 2 ? Theme.bar-h * 0.24 : Theme.pad;
+            property <length> sp: 3px;
+            property <length> gg: Theme.bar-h * 0.25;
+            property <length> cg: Theme.bar-h * 0.18;
+            property <length> btn: Theme.btn;
+            property <length> sl-t: Theme.bar-h * 0.5;
+            // Lengths along the bar of the start group, the tray group and the apps.
+            property <length> s-len: cap.look == 1 ? BarLook.tile : cap.btn;
+            property <length> ls: cap.s-len + (root.show-search ? cap.sp + cap.btn : 0px) + (root.show-task-view ? cap.sp + cap.btn : 0px);
+            property <length> stl: root.vertical ? status.height : status.width;
+            property <length> cll: root.vertical ? clk.height : clk.width;
+            property <length> lt: cap.btn + cap.sp + cap.stl + cap.sp + cap.cll + cap.sp + cap.btn + (root.show-taskbar-toggle ? cap.sp + cap.btn : 0px) + cap.sp + 12px;
+            property <length> la: max(0px, strip.content-len);
+            // One capsule (floating, compact).
+            property <bool> one: root.bar-style == 1 || root.bar-style == 4;
+            property <length> one-l: root.bar-style == 1 ? cap.ext - 2 * cap.em : min(cap.ext - 2 * cap.em, cap.pad + cap.ls + cap.gg + cap.la + cap.gg + cap.lt);
+            property <length> one-a: root.bar-style == 1 ? cap.em : (cap.ext - cap.one-l) / 2;
+            // Three capsules (islands, dock): the apps one is as long as its apps, or as the room
+            // between the other two.
+            property <length> sc-l: cap.pad + cap.ls + cap.pad;
+            property <length> tc-l: cap.pad + cap.lt;
+            property <length> tc-a: cap.ext - cap.em - cap.tc-l;
+            property <length> room-a: cap.em + cap.sc-l + cap.cg;
+            property <length> room-b: cap.tc-a - cap.cg;
+            property <length> ac-l: max(0px, min(cap.la + 2 * cap.ap, cap.room-b - cap.room-a));
+            property <length> ac-a: root.align-left ? cap.room-a : max(cap.room-a, min((cap.ext - cap.ac-l) / 2, cap.room-b - cap.ac-l));
+            // Where the groups and the apps start along the bar.
+            property <length> s0: cap.one ? cap.one-a + cap.pad : cap.em + cap.pad;
+            property <length> t0: cap.one ? cap.one-a + cap.one-l - cap.lt : cap.tc-a + cap.pad;
+            property <length> strip-a: root.bar-style == 1 || root.bar-style == 4 ? cap.s0 + cap.ls + cap.gg : cap.ac-a + cap.ap;
+            property <length> strip-l: root.bar-style == 1 ? max(0px, cap.t0 - cap.gg - cap.strip-a) : root.bar-style == 4 ? cap.la : max(0px, cap.ac-l - 2 * cap.ap);
+            property <length> p-search: cap.s0 + cap.s-len + cap.sp;
+            property <length> p-tv: cap.p-search + (root.show-search ? cap.btn + cap.sp : 0px);
+            property <length> p-status: cap.t0 + cap.btn + cap.sp;
+            property <length> p-clock: cap.p-status + cap.stl + cap.sp;
+            property <length> p-gear: cap.p-clock + cap.cll + cap.sp;
+            property <length> p-toggle: cap.p-gear + cap.btn + cap.sp;
+            property <length> p-sliver: cap.t0 + cap.lt - 12px;
+            property <length> round: root.bar-style == 1 ? Theme.bar-h * 0.36 : Theme.bar-h / 2;
+
+            width: root.width;
+            height: root.height;
+
+            if cap.one: Capsule {
+                vertical: root.vertical;
+                a: cap.one-a;
+                l: cap.one-l;
+                c: root.band;
+                t: Theme.bar-h;
+                radius: cap.round;
+                gel: root.gel-backdrop;
+                win-w: root.width;
+                win-h: root.height;
+            }
+            if !cap.one: Capsule {
+                vertical: root.vertical;
+                a: cap.em;
+                l: cap.sc-l;
+                c: root.band;
+                t: Theme.bar-h;
+                radius: cap.round;
+                gel: root.gel-backdrop;
+                win-w: root.width;
+                win-h: root.height;
+            }
+            if !cap.one && root.apps.length > 0: Capsule {
+                vertical: root.vertical;
+                a: cap.ac-a;
+                l: cap.ac-l;
+                c: root.band;
+                t: Theme.bar-h;
+                radius: cap.round;
+                gel: root.gel-backdrop;
+                win-w: root.width;
+                win-h: root.height;
+            }
+            if !cap.one: Capsule {
+                vertical: root.vertical;
+                a: cap.tc-a;
+                l: cap.tc-l;
+                c: root.band;
+                t: Theme.bar-h;
+                radius: cap.round;
+                gel: root.gel-backdrop;
+                win-w: root.width;
+                win-h: root.height;
+            }
+
+            // Start group.
+            StartButton {
+                tile: cap.look == 1;
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.s0;
+                y: root.vertical ? cap.s0 : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.start-clicked(); }
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
+                }
+            }
+            if root.show-search: SearchButton {
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-search;
+                y: root.vertical ? cap.p-search : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.search-clicked(); }
+            }
+            if root.show-task-view: TaskViewButton {
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-tv;
+                y: root.vertical ? cap.p-tv : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.task-view-clicked(); }
+            }
+
+            // Apps. The strip is as thick as the capsules, so the buttons centre in them.
+            strip := AppStrip {
+                x: root.vertical ? root.band : cap.strip-a;
+                y: root.vertical ? cap.strip-a : root.band;
+                width: root.vertical ? Theme.bar-h : cap.strip-l;
+                height: root.vertical ? cap.strip-l : Theme.bar-h;
+                apps: root.apps;
+                look: cap.look;
+                packed: root.bar-style != 1;
+                align-left: root.align-left;
+                window-extent: cap.ext;
+                vertical: root.vertical;
+                edge: root.edge;
+                app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
+                app-middle(i) => { root.app-middle(i); }
+                app-menu(i, x, y) => { root.app-menu(i, x, y); }
+                reorder(from, to) => { root.reorder(from, to); }
+                drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
+                drag-cancel(across) => { return root.drag-cancel(across); }
+                drag-offset(from, dx, slot, count) => { return root.drag-offset(from, dx, slot, count); }
+                drag-target(from, dx, slot, count) => { return root.drag-target(from, dx, slot, count); }
+            }
+
+            // Tray group.
+            TrayButton {
+                edge: root.edge;
+                open: root.tray-open;
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.t0;
+                y: root.vertical ? cap.t0 : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+            }
+            status := StatusGroup {
+                vertical: root.vertical;
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-status;
+                y: root.vertical ? cap.p-status : root.band + (Theme.bar-h - self.height) / 2;
+                net-kind: root.net-kind;
+                net-bars: root.net-bars;
+                net-warn: root.net-warn;
+                vol-waves: root.vol-waves;
+                vol-silent: root.vol-silent;
+                battery-present: root.battery-present;
+                battery-percent: root.battery-percent;
+                battery-charging: root.battery-charging;
+                show-percent: root.show-percent;
+                clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                wheel(d) => { root.status-wheel(d); }
+            }
+            clk := Clock {
+                vertical: root.vertical;
+                time: root.time;
+                hours: root.hours;
+                minutes: root.minutes;
+                date: root.date;
+                stacked: root.bar-style == 1 && root.date != "";
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-clock;
+                y: root.vertical ? cap.p-clock : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+            }
+            GearButton {
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-gear;
+                y: root.vertical ? cap.p-gear : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.gear-clicked(); }
+            }
+            if root.show-taskbar-toggle: TaskbarToggleButton {
+                taskbar-hidden: root.taskbar-hidden;
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-toggle;
+                y: root.vertical ? cap.p-toggle : root.band + (Theme.bar-h - self.height) / 2;
+                clicked => { root.taskbar-toggle-clicked(); }
+            }
+            // Show-desktop sliver: at the end of the last capsule, shorter than the capsule so
+            // its hover fill stays inside the rounded end.
+            Sliver {
+                vertical: root.vertical;
+                x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-sliver;
+                y: root.vertical ? cap.p-sliver : root.band + (Theme.bar-h - self.height) / 2;
+                width: root.vertical ? cap.sl-t : 12px;
+                height: root.vertical ? 12px : cap.sl-t;
+                clicked => { root.sliver-clicked(); }
             }
         }
     }

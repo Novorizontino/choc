@@ -1,0 +1,29 @@
+import { Theme } from "../theme.slint";
+
+// Measures of the bar styles with capsules (floating, dock), all scaled from Theme.bar-h. The
+// website's 56 px mock is the reference; the buttons are a little larger than its ratios so that
+// they stay readable at the default 36 px bar.
+export global BarLook {
+    // Floating: app buttons are rounded squares, Start is a tile.
+    out property <length> sq: Theme.bar-h * 0.72;
+    out property <length> sq-gap: Theme.bar-h * 0.1;
+    out property <length> f-ico: Theme.bar-h * 0.44;
+    out property <length> tile: Theme.bar-h * 0.6;
+    // Running indicators: dot, several windows, active; their thickness.
+    out property <length> f-ind: Theme.bar-h * 0.11;
+    out property <length> f-ind-multi: Theme.bar-h * 0.17;
+    out property <length> f-ind-active: Theme.bar-h * 0.25;
+    out property <length> f-ind-t: max(3px, Theme.bar-h * 0.055);
+    // Dock: base icon, gap between icons, distance from the capsule's screen-side edge to the
+    // icon, the dot under the icon, and the magnification of the icon under the pointer. The
+    // magnified icon (dock-ico * dock-max) overflows the capsule towards the screen interior
+    // by m + ico * max - bar-h, which the inner gap of the window must hold.
+    out property <length> dock-ico: Theme.bar-h * 0.55;
+    out property <length> dock-gap: Theme.bar-h * 0.15;
+    out property <length> dock-m: Theme.bar-h * 0.2;
+    out property <length> dock-dot: max(3px, Theme.bar-h * 0.08);
+    out property <length> dock-dot-m: Theme.bar-h * 0.06;
+    out property <float> dock-max: 1.5;
+    // Pointer influence: distance (in icon slots) at which the magnification is gone.
+    out property <float> dock-reach: 1.8;
+}

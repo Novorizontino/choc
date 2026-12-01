@@ -81,6 +81,8 @@ pub struct Controller {
   icon_px: Cell<u32>,
   icon_tx: Sender<(String, u32)>,
   clock_timer: Timer,
+  /// Whether the bar windows keep a full-size window region (every style but classic).
+  region: Cell<bool>,
 }
 
 thread_local! {
@@ -106,9 +108,15 @@ fn escape_down() -> bool {
 }
 
 /// Physical pixels of an icon: the logical icon size times the display scale.
+/// The dock style draws its icons up to 0.83 of the bar height (magnified), so it renders them
+/// larger.
 pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
-  ((bar_h * 0.6 * scale as f64).round() as u32).clamp(16, 64)
+  let (factor, max) = if settings::bar_style() == DOCK_STYLE { (0.85, 80) } else { (0.6, 64) };
+  ((bar_h * factor * scale as f64).round() as u32).clamp(16, max)
 }
+
+/// Index of the dock in `settings::BAR_STYLES`.
+const DOCK_STYLE: usize = 2;
 
 /// Creates the controller (it has no bars yet: `layout::apply_layout` adds one per monitor),
 /// loads the initial state in the background and starts draining the core's events. `rx` comes
@@ -143,6 +151,7 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     icon_px: Cell::new(icon_pixels(settings::bar_height(), 1.0)),
     icon_tx,
     clock_timer: Timer::default(),
+    region: Cell::new(false),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
 
@@ -253,7 +262,7 @@ impl Controller {
     };
     slot.hwnd.set(h.0 as isize);
     let s = settings::current();
-    dwm::backdrop(h, false, &s.material, theme::is_dark(&s.theme, theme::system_prefers_dark()));
+    dwm::backdrop(h, false, &s.bar_material(), theme::is_dark(&s.theme, theme::system_prefers_dark()));
     dwm::no_border(h);
     if let Err(e) = appbar::attach(h, &device) {
       eprintln!("[appbar] {e}");
@@ -330,9 +339,14 @@ impl Controller {
     if slot.bar.get_hidden() {
       return;
     }
+    // Every style but classic keeps its full-size region and has no system backdrop (the gel is
+    // drawn by Slint): nothing to restore.
+    if settings::bar_style() != 0 {
+      return;
+    }
     let hw = HWND(h as *mut _);
     dwm::clip(hw, None);
-    dwm::set_material(hw, &settings::current().material);
+    dwm::set_material(hw, &settings::current().bar_material());
   }
 
   /// Parks a slid-out bar (auto-hide): click-through and cloaked. Cloaking hides what the empty
@@ -443,9 +457,14 @@ impl Controller {
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
     let colors = theme::derive(&s, dark);
     let edge = settings::bar_edge() as i32;
+    let style = settings::bar_style() as i32;
+    let (gap_out, gap_in) = settings::bar_gaps(&s.bar_style);
     self.each(|bar| {
       theme::apply_colors!(bar, Theme, &colors, s.bar_height as f32);
       bar.set_edge(edge);
+      bar.set_bar_style(style);
+      bar.set_gap_out(gap_out as f32);
+      bar.set_gap_in(gap_in as f32);
       bar.set_show_search(s.show_search_button);
       bar.set_show_task_view(s.show_task_view_button);
       bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
@@ -454,8 +473,18 @@ impl Controller {
     });
     // A changed material applies to the windows that exist (hidden auto-hide bars keep none).
     let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    let material = s.bar_material();
+    let region = s.keeps_region();
+    let region_changed = self.region.replace(region) != region;
     for slot in slots.iter().filter(|s| s.hwnd.get() != 0 && !s.bar.get_hidden()) {
-      dwm::backdrop(HWND(slot.hwnd.get() as *mut _), false, &s.material, dark);
+      let hw = HWND(slot.hwnd.get() as *mut _);
+      dwm::backdrop(hw, false, &material, dark);
+      // The region of the capsule styles follows every dock (appbar.rs); classic has none.
+      if region {
+        dwm::clip_full(hw);
+      } else if region_changed {
+        dwm::clip(hw, None);
+      }
     }
     self.st.borrow_mut().settings = s;
     self.update_clock();
@@ -474,7 +503,9 @@ impl Controller {
     let time: SharedString = clock::format_time(&t, s.clock24h, s.clock_seconds).into();
     let hours: SharedString = clock::format_hour(&t, s.clock24h).into();
     let minutes: SharedString = format!("{:02}", t.minute).into();
+    let date: SharedString = if s.show_date { clock::format_date(&t).into() } else { SharedString::new() };
     self.each(|bar| {
+      bar.set_date(date.clone());
       bar.set_time(time.clone());
       bar.set_hours(hours.clone());
       bar.set_minutes(minutes.clone());

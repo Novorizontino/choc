@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { AppButton } from "app-button.slint";
+import { BarLook } from "look.slint";
 
 // The pinned + running apps, centred or left aligned (setting `appAlignment`), in a row or, on
 // a left / right bar, in a column. Buttons sit on a fixed grid (`slot` long) so a drag can be
@@ -20,6 +21,11 @@ export component AppStrip inherits Rectangle {
     // Length of the bar window along the strip: the apps are centred on the bar (the screen),
     // not on the room left between the side groups, which are not the same width.
     in property <length> window-extent;
+    // Bar styles: 0 classic buttons, 1 floating (rounded squares), 2 dock (bare icons that grow
+    // towards the pointer). `packed`: the strip is exactly as long as the apps (a capsule of
+    // their own), so they start at its first pixel instead of being centred.
+    in property <int> look: 0;
+    in property <bool> packed;
     callback app-clicked(int, length, length);
     callback app-middle(int);
     // Right-click: the index and the button's centre (logical px in the window).
@@ -33,22 +39,31 @@ export component AppStrip inherits Rectangle {
     callback drag-offset(int, length, length, int) -> length;
     callback drag-target(int, length, length, int) -> int;
 
-    out property <length> slot: (root.vertical ? Theme.btn : Theme.app-w) + 4px;
-    property <length> content-len: root.apps.length * root.slot - 4px;
+    // Along-length and thickness of a button, and the gap between buttons.
+    property <length> cell: root.look == 0 ? (root.vertical ? Theme.btn : Theme.app-w) : root.look == 1 ? BarLook.sq : BarLook.dock-ico;
+    property <length> cell-t: root.look == 0 ? Theme.btn : root.look == 1 ? BarLook.sq : Theme.bar-h;
+    property <length> cell-gap: root.look == 0 ? 4px : root.look == 1 ? BarLook.sq-gap : BarLook.dock-gap;
+    out property <length> slot: root.cell + root.cell-gap;
+    out property <length> content-len: root.apps.length * root.slot - root.cell-gap;
     property <length> extent: root.vertical ? root.height : root.width;
     // Where the strip starts in the window, and the origin that centres the apps on the window,
     // kept inside the strip when a side group is in the way.
     property <length> lead: root.vertical ? root.absolute-position.y : root.absolute-position.x;
     property <length> centred: (root.window-extent - root.content-len) / 2 - root.lead;
-    property <length> origin: root.align-left ? 10px : max(0px, min(root.centred, root.extent - root.content-len));
+    property <length> origin: root.packed ? 0px : root.align-left ? 10px : max(0px, min(root.centred, root.extent - root.content-len));
     property <int> drag-index: -1;
     property <int> drag-to: -1;
     property <length> drag-dx: 0px;
     property <length> drag-across: 0px;
     // Set by a cancel, cleared by the next press: the rest of the gesture is ignored.
     property <bool> drag-cancelled;
+    // Dock: the icon under the pointer (-1 none) and where the pointer is along the strip.
+    property <int> hover-i: -1;
+    property <length> ptr: 0px;
 
-    clip: true;
+    // The dock's icons overflow the capsule towards the screen interior: no clip, unless the
+    // apps do not fit and spill along the strip.
+    clip: root.look != 2 || root.content-len > root.extent;
 
     function cancel-drag() {
         root.drag-index = -1;
@@ -69,6 +84,12 @@ export component AppStrip inherits Rectangle {
 
     for app[i] in root.apps: Rectangle {
         // Visual offset along the strip while a drag is in progress.
+        // Dock: 1 .. BarLook.dock-max by the distance to the pointer (a cosine bump).
+        property <length> dist: root.ptr - (root.origin + i * root.slot + root.cell / 2);
+        property <float> mag: (root.look == 2 && root.hover-i >= 0 && root.drag-index < 0)
+            ? 1 + (BarLook.dock-max - 1) * 0.5 * (1 + Math.cos(min(1.0, Math.abs(self.dist) / (BarLook.dock-reach * root.slot)) * 180deg))
+            : 1;
+        animate mag { duration: 90ms; easing: ease-out; }
         property <length> shift: root.drag-index < 0 ? 0px
             : root.drag-index == i ? root.drag-dx
             : (root.drag-index < i && i <= root.drag-to) ? -root.slot
@@ -79,6 +100,8 @@ export component AppStrip inherits Rectangle {
             y: root.vertical ? root.origin + i * root.slot + parent.shift : (root.height - self.height) / 2;
             z: root.drag-index == i ? 10 : 0;
             item: app;
+            look: root.look;
+            mag: parent.mag;
             vertical: root.vertical;
             edge: root.edge;
             hovered: ta.has-hover && (root.drag-index < 0 || root.drag-index == i);
@@ -87,10 +110,13 @@ export component AppStrip inherits Rectangle {
             animate x, y { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
         }
         ta := TouchArea {
-            x: root.vertical ? (root.width - Theme.btn) / 2 : root.origin + i * root.slot;
-            y: root.vertical ? root.origin + i * root.slot : (root.height - Theme.btn) / 2;
-            width: root.vertical ? Theme.btn : Theme.app-w;
-            height: Theme.btn;
+            // The dock's areas cover the gaps too, so the pointer is always over one.
+            property <length> lead-gap: root.look == 2 ? root.cell-gap / 2 : 0px;
+            property <length> along: root.look == 2 ? root.slot : root.cell;
+            x: root.vertical ? (root.width - root.cell-t) / 2 : root.origin + i * root.slot - self.lead-gap;
+            y: root.vertical ? root.origin + i * root.slot - self.lead-gap : (root.height - root.cell-t) / 2;
+            width: root.vertical ? root.cell-t : self.along;
+            height: root.vertical ? self.along : root.cell-t;
             property <length> delta: root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x;
             property <length> across: root.vertical ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y;
             pointer-event(e) => {
@@ -119,7 +145,15 @@ export component AppStrip inherits Rectangle {
                     root.drag-to = -1;
                 }
             }
+            changed has-hover => {
+                if (self.has-hover) {
+                    root.hover-i = i;
+                } else if (root.hover-i == i) {
+                    root.hover-i = -1;
+                }
+            }
             moved => {
+                root.ptr = root.vertical ? self.y + self.mouse-y : self.x + self.mouse-x;
                 if (!self.pressed || root.drag-cancelled) {
                     return;
                 }

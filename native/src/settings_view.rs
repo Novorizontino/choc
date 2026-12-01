@@ -31,6 +31,7 @@ const MIN_SIZE: (f32, f32) = (640.0, 420.0);
 const MATERIALS: [&str; 5] = ["acrylic", "mica", "blur", "gel", "none"];
 const THEMES: [&str; 3] = ["auto", "dark", "light"];
 const POSITIONS: [&str; 4] = ["top", "bottom", "left", "right"];
+const STYLES: [&str; 6] = choc_core::settings::BAR_STYLES;
 const ALIGNS: [&str; 2] = ["left", "center"];
 const ENGINES: [&str; 3] = ["google", "bing", "duckduckgo"];
 /// The accent presets (src/settings/Sections.tsx SWATCHES; the names were tooltips).
@@ -136,6 +137,7 @@ fn apply_index(s: &mut Settings, key: &str, i: i32) -> bool {
     "material" => pick(&MATERIALS, i).map(|v| s.material = v),
     "theme" => pick(&THEMES, i).map(|v| s.theme = v),
     "barPosition" => pick(&POSITIONS, i).map(|v| s.bar_position = v),
+    "barStyle" => pick(&STYLES, i).map(|v| s.bar_style = v),
     "appAlignment" => pick(&ALIGNS, i).map(|v| s.app_alignment = v),
     "webSearch" => pick(&ENGINES, i).map(|v| s.web_search = v),
     "accent" => pick(&SWATCHES, i).map(|v| s.accent = v),
@@ -206,6 +208,7 @@ fn to_view(s: &Settings) -> SView {
     gel_blur: s.gel_blur as f32,
     theme: index_of(&THEMES, &s.theme),
     position: index_of(&POSITIONS, &s.bar_position),
+    style: index_of(&STYLES, &s.bar_style),
     all_monitors: s.bar_all_monitors,
     auto_hide: s.bar_auto_hide,
     bar_height: s.bar_height.round() as i32,
@@ -474,7 +477,7 @@ impl View {
     HWND.store(h.0 as isize, Ordering::SeqCst);
     let s = settings::current();
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
-    dwm::backdrop_window(h, &s.material, dark);
+    dwm::backdrop_window(h, &s.effective_material(), dark);
     // On the first open the OS window can exist before it is visible, and backdrop_window only
     // touches the affinity of visible windows: without this the capture saw the window itself.
     crate::gel::sync_affinity(h);
@@ -654,7 +657,7 @@ mod tests {
   #[test]
   fn option_lists_round_trip_and_stay_valid() {
     // Every option the UI offers is accepted by the core's validation.
-    for (key, list) in [("material", &MATERIALS[..]), ("theme", &THEMES[..]), ("barPosition", &POSITIONS[..]), ("webSearch", &ENGINES[..])] {
+    for (key, list) in [("material", &MATERIALS[..]), ("theme", &THEMES[..]), ("barPosition", &POSITIONS[..]), ("barStyle", &STYLES[..]), ("webSearch", &ENGINES[..])] {
       for (i, v) in list.iter().enumerate() {
         let mut s = Settings::default();
         assert!(apply_index(&mut s, key, i as i32));

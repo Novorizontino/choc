@@ -55,13 +55,18 @@ export component MiniBar inherits Rectangle {
     }
 
     bar-box := Rectangle {
-        x: root.vertical ? (Ctl.v.position == 3 ? root.width - self.width - 14px : 14px) : 14px;
-        y: root.vertical ? 14px : (Ctl.v.position == 1 ? root.height - self.height - 14px : 14px);
+        // The styles with a shape sit inset from the screen edge, with rounder corners; the
+        // transparent one draws no background (the dock, islands and compact capsules are
+        // approximated by one capsule).
+        property <bool> shaped: Ctl.v.style != 0 && Ctl.v.style != 5;
+        property <length> inset: self.shaped ? 6px : 0px;
+        x: root.vertical ? (Ctl.v.position == 3 ? root.width - self.width - 14px - self.inset : 14px + self.inset) : 14px;
+        y: root.vertical ? 14px : (Ctl.v.position == 1 ? root.height - self.height - 14px - self.inset : 14px + self.inset);
         width: root.vertical ? root.bar : root.width - 28px;
         height: root.vertical ? root.height - 28px : root.bar;
-        border-radius: 10px;
-        background: Theme.tint;
-        border-width: 1px;
+        border-radius: self.shaped ? min(self.width, self.height) * (Ctl.v.style == 1 ? 0.36 : 0.5) : 10px;
+        background: Ctl.v.style == 5 ? transparent : Theme.tint;
+        border-width: Ctl.v.style == 5 ? 0px : 1px;
         border-color: Theme.text.with-alpha(0.12);
 
         if !root.vertical: HorizontalLayout {
