@@ -247,6 +247,7 @@ export component Bar inherits Window {
                 AppStrip {
                     apps: root.apps;
                     align-left: root.align-left;
+                    window-extent: root.width;
                     edge: root.edge;
                     app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                     app-middle(i) => { root.app-middle(i); }
@@ -319,6 +320,7 @@ export component Bar inherits Window {
                 AppStrip {
                     apps: root.apps;
                     align-left: root.align-left;
+                    window-extent: root.height;
                     vertical: true;
                     edge: root.edge;
                     app-clicked(i, x, y) => { root.app-clicked(i, x, y); }

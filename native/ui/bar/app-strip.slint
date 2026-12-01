@@ -17,6 +17,9 @@ export component AppStrip inherits Rectangle {
     in property <bool> align-left;
     in property <bool> vertical;
     in property <int> edge: 1;
+    // Length of the bar window along the strip: the apps are centred on the bar (the screen),
+    // not on the room left between the side groups, which are not the same width.
+    in property <length> window-extent;
     callback app-clicked(int, length, length);
     callback app-middle(int);
     // Right-click: the index and the button's centre (logical px in the window).
@@ -33,7 +36,11 @@ export component AppStrip inherits Rectangle {
     out property <length> slot: (root.vertical ? Theme.btn : Theme.app-w) + 4px;
     property <length> content-len: root.apps.length * root.slot - 4px;
     property <length> extent: root.vertical ? root.height : root.width;
-    property <length> origin: root.align-left ? 10px : max(0px, (root.extent - root.content-len) / 2);
+    // Where the strip starts in the window, and the origin that centres the apps on the window,
+    // kept inside the strip when a side group is in the way.
+    property <length> lead: root.vertical ? root.absolute-position.y : root.absolute-position.x;
+    property <length> centred: (root.window-extent - root.content-len) / 2 - root.lead;
+    property <length> origin: root.align-left ? 10px : max(0px, min(root.centred, root.extent - root.content-len));
     property <int> drag-index: -1;
     property <int> drag-to: -1;
     property <length> drag-dx: 0px;
