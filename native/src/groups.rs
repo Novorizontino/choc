@@ -92,7 +92,16 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
 }
 
 /// What to run for a new instance: the pin, else the AUMID (packaged apps), else the exe.
+/// File Explorer's app id. Its pinned shortcut (and its AppsFolder entry) only bring back the
+/// window already open; `explorer.exe` opens a new one every time.
+const EXPLORER_APP_ID: &str = "Microsoft.Windows.Explorer";
+
+/// What to start for a new window of the group (middle click, "Nova janela").
 pub fn launch_target(g: &AppGroup) -> Option<String> {
+  let mut ids = g.pinned.iter().map(|p| p.app_id.as_str()).chain(g.windows.iter().map(|w| w.app_id.as_str()));
+  if ids.any(|id| id.eq_ignore_ascii_case(EXPLORER_APP_ID)) {
+    return Some("explorer.exe".into());
+  }
   if let Some(p) = &g.pinned {
     return Some(p.target.clone());
   }
@@ -275,6 +284,14 @@ mod tests {
     assert_eq!(launch_target(&g[0]).unwrap(), "C:\\x\\y.exe");
     let g = build_groups(&[pin("a", "k", "")], &[]);
     assert_eq!(launch_target(&g[0]).unwrap(), "C:\\links\\a.lnk");
+  }
+
+  #[test]
+  fn explorer_new_window_starts_explorer_exe() {
+    let g = build_groups(&[pin("e", "Microsoft.Windows.Explorer", "")], &[]);
+    assert_eq!(launch_target(&g[0]).unwrap(), "explorer.exe");
+    let g = build_groups(&[], &[win(1, "Microsoft.Windows.Explorer", "C:\\Windows\\explorer.exe", false)]);
+    assert_eq!(launch_target(&g[0]).unwrap(), "explorer.exe");
   }
 
   #[test]
