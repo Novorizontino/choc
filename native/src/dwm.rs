@@ -58,6 +58,23 @@ pub fn cloak(h: HWND, on: bool) {
   set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &if on { TRUE } else { FALSE });
 }
 
+/// Turns off the 1 px frame border Windows 11 draws around the window (the bars draw their own
+/// hairline).
+pub fn no_border(h: HWND) {
+  set(h, windows::Win32::Graphics::Dwm::DWMWA_BORDER_COLOR, &windows::Win32::Graphics::Dwm::DWMWA_COLOR_NONE);
+}
+
+/// Clips the window to `rect` (window coordinates, physical px; empty hides everything), or
+/// removes the clip with None. A window with a region also gets no DWM shadow or border.
+pub fn clip(h: HWND, rect: Option<(i32, i32, i32, i32)>) {
+  use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+  unsafe {
+    // The system owns the region once it is set.
+    let rgn = rect.map(|(l, t, r, b)| CreateRectRgn(l, t, r.max(l), b.max(t)));
+    SetWindowRgn(h, rgn, true);
+  }
+}
+
 /// Changes only the system backdrop (auto-hide turns it off while a bar is slid out).
 pub fn set_material(h: HWND, material: &str) {
   let kind = match material {

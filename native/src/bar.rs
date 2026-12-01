@@ -254,6 +254,7 @@ impl Controller {
     slot.hwnd.set(h.0 as isize);
     let s = settings::current();
     dwm::backdrop(h, false, &s.material, theme::is_dark(&s.theme, theme::system_prefers_dark()));
+    dwm::no_border(h);
     if let Err(e) = appbar::attach(h, &device) {
       eprintln!("[appbar] {e}");
     }
@@ -306,10 +307,42 @@ impl Controller {
     }
     let _ = slot.bar.get_slide_pos();
     slot.bar.set_hidden(hidden);
-    // The system backdrop is a fixed rectangle behind the window: it would stay behind the
-    // empty strip, so it is off while the bar is out.
-    let s = settings::current();
-    dwm::set_material(HWND(h as *mut _), if hidden { "none" } else { &s.material });
+    // The system backdrop is a fixed rectangle behind the window: it would show behind the
+    // empty part of the strip, so it is off while the bar moves or is out (`settle` brings it
+    // back once the bar is in).
+    dwm::set_material(HWND(h as *mut _), "none");
+    self.clip_to_content(h);
+  }
+
+  /// While a bar slides: clips the window to the part of the strip its content still covers,
+  /// so nothing tied to the window rectangle (DWM's shadow, stray pixels) shows around it.
+  /// Called on every frame of the slide.
+  pub fn clip_to_content(&self, h: isize) {
+    let Some(slot) = self.slot_by_hwnd(h) else { return };
+    let win = slot.bar.window();
+    let size = win.size();
+    let (w, ht) = (size.width as i32, size.height as i32);
+    let slide = slot.bar.get_slide_pos().clamp(0.0, 1.0);
+    // The content moves by its length plus 2 logical px (bar.slint).
+    let pad = 2.0 * win.scale_factor();
+    let rect = match slot.bar.get_edge() {
+      0 => (0, 0, w - (slide * (w as f32 + pad)).ceil() as i32, ht),
+      2 => ((slide * (w as f32 + pad)).floor() as i32, 0, w, ht),
+      3 => (0, (slide * (ht as f32 + pad)).floor() as i32, w, ht),
+      _ => (0, 0, w, ht - (slide * (ht as f32 + pad)).ceil() as i32),
+    };
+    dwm::clip(HWND(h as *mut _), Some(rect));
+  }
+
+  /// A bar finished sliding in: no clip, and its system backdrop back.
+  pub fn settle(&self, h: isize) {
+    let Some(slot) = self.slot_by_hwnd(h) else { return };
+    if slot.bar.get_hidden() {
+      return;
+    }
+    let hw = HWND(h as *mut _);
+    dwm::clip(hw, None);
+    dwm::set_material(hw, &settings::current().material);
   }
 
   /// Parks a slid-out bar (auto-hide): click-through and cloaked. Cloaking hides what the empty

@@ -1,8 +1,10 @@
 //! Auto-hide for the bars (`barAutoHide`), ported from src-tauri/src/autohide.rs. A Slint timer
 //! polls the pointer every 40 ms on the UI thread (GetCursorPos only: no hooks, no raw input,
 //! see the Fixed rules) and slides each bar in or out (`Bar.hidden`, a Slint animation of the
-//! content). The window itself never moves; while slid out it is parked (click-through and
-//! cloaked, see `BarCtl::park`) once the animation had time to finish.
+//! content). The window itself never moves: while the content slides, a frame timer clips the
+//! window to the part the content still covers (`BarCtl::clip_to_content`), so DWM's shadow or
+//! stale pixels never outline the empty strip; once slid out it is parked (click-through and
+//! cloaked, see `BarCtl::park`).
 //!
 //! Auto-hide bars are not registered as AppBars (see appbar.rs), so they reserve no space.
 
@@ -20,6 +22,10 @@ use crate::appbar::{self, BarGeom};
 use crate::bar;
 
 const TICK: Duration = Duration::from_millis(40);
+/// Clip updates while a bar slides (about one per frame).
+const FRAME: Duration = Duration::from_millis(8);
+/// Longest slide (280 ms out, 240 ms in, in bar.slint) plus a margin.
+const SLIDE_TIME: Duration = Duration::from_millis(300);
 /// How long the pointer may be away from a revealed bar before it slides out.
 const HIDE_DELAY: Duration = Duration::from_millis(400);
 /// Time given to the slide-out (a 280 ms animation in bar.slint) before the window is parked.
@@ -36,17 +42,20 @@ struct State {
   /// When to park the window (while slid out).
   click_through_at: Option<Instant>,
   click_through: bool,
+  /// Until when the content is sliding (the window clip follows it).
+  moving_until: Option<Instant>,
 }
 
 impl State {
   fn new() -> Self {
-    State { revealed: true, away_since: None, click_through_at: None, click_through: false }
+    State { revealed: true, away_since: None, click_through_at: None, click_through: false, moving_until: None }
   }
 }
 
 thread_local! {
   static STATES: RefCell<HashMap<isize, State>> = RefCell::new(HashMap::new());
   static TIMER: slint::Timer = slint::Timer::default();
+  static FRAMES: slint::Timer = slint::Timer::default();
 }
 
 /// Starts or stops the polling to match `barAutoHide`; with it off every bar is brought back.
@@ -60,11 +69,13 @@ pub fn update() {
     });
   } else {
     TIMER.with(|t| t.stop());
+    FRAMES.with(|t| t.stop());
     STATES.with(|s| s.borrow_mut().clear());
     for (h, _) in appbar::list() {
       bar::with_ctl(|c| {
         c.park(h, false);
         c.slide(h, false);
+        c.settle(h);
       });
       appbar::set_revealed(hwnd(h), true);
     }
@@ -138,11 +149,13 @@ fn tick() {
       st.revealed = true;
       st.click_through = false;
       st.click_through_at = None;
+      st.moving_until = Some(now + SLIDE_TIME);
       appbar::set_revealed(hw, true);
     } else if !want && st.revealed {
       st.revealed = false;
       st.away_since = None;
       st.click_through_at = Some(now + CLICK_THROUGH_DELAY);
+      st.moving_until = Some(now + SLIDE_TIME);
       appbar::set_revealed(hw, false);
       bar::with_ctl(|c| c.slide(*h, true));
     }
@@ -151,5 +164,37 @@ fn tick() {
       st.click_through = true;
     }
   }
+  let moving = states.values().any(|st| st.moving_until.is_some());
   STATES.with(|s| *s.borrow_mut() = states);
+  if moving {
+    FRAMES.with(|t| {
+      if !t.running() {
+        t.start(slint::TimerMode::Repeated, FRAME, frame);
+      }
+    });
+  }
+}
+
+/// Keeps the clip of each sliding bar on its content; at the end of a slide in, removes it.
+fn frame() {
+  let now = Instant::now();
+  let mut moving = false;
+  STATES.with(|s| {
+    for (h, st) in s.borrow_mut().iter_mut() {
+      let Some(until) = st.moving_until else { continue };
+      bar::with_ctl(|c| {
+        c.clip_to_content(*h);
+        if now >= until {
+          st.moving_until = None;
+          if st.revealed {
+            c.settle(*h);
+          }
+        }
+      });
+      moving |= st.moving_until.is_some();
+    }
+  });
+  if !moving {
+    FRAMES.with(|t| t.stop());
+  }
 }
