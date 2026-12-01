@@ -120,6 +120,11 @@ export component AppStrip inherits Rectangle {
             property <length> delta: root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x;
             property <length> across: root.vertical ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y;
             pointer-event(e) => {
+                // Dock magnification follows the pointer while it hovers: `moved` only fires
+                // while the area is pressed, a move event always.
+                if (e.kind == PointerEventKind.move) {
+                    root.ptr = root.vertical ? self.y + self.mouse-y : self.x + self.mouse-x;
+                }
                 if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                     root.drag-cancelled = false;
                 } else if (e.kind == PointerEventKind.up) {
@@ -153,7 +158,6 @@ export component AppStrip inherits Rectangle {
                 }
             }
             moved => {
-                root.ptr = root.vertical ? self.y + self.mouse-y : self.x + self.mouse-x;
                 if (!self.pressed || root.drag-cancelled) {
                     return;
                 }
