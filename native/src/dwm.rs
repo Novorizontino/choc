@@ -52,6 +52,12 @@ fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool)
   set(h, DWMWA_WINDOW_CORNER_PREFERENCE, &if rounded { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
 }
 
+/// Cloaks or uncloaks a window: DWM stops drawing it (content, frame border, shadow) while it
+/// stays visible to USER, so it keeps its place and needs no repaint to come back.
+pub fn cloak(h: HWND, on: bool) {
+  set(h, windows::Win32::Graphics::Dwm::DWMWA_CLOAK, &if on { TRUE } else { FALSE });
+}
+
 /// Changes only the system backdrop (auto-hide turns it off while a bar is slid out).
 pub fn set_material(h: HWND, material: &str) {
   let kind = match material {

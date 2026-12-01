@@ -312,12 +312,15 @@ impl Controller {
     dwm::set_material(HWND(h as *mut _), if hidden { "none" } else { &s.material });
   }
 
-  /// Lets the mouse through a slid-out bar (auto-hide).
-  pub fn set_click_through(&self, h: isize, on: bool) {
+  /// Parks a slid-out bar (auto-hide): click-through and cloaked. Cloaking hides what the empty
+  /// strip could still show: DWM's frame border and shadow (stronger while the bar is the active
+  /// window) and pixels the partial repaint of the slide may leave behind.
+  pub fn park(&self, h: isize, on: bool) {
     if let Some(slot) = self.slot_by_hwnd(h) {
       slot.bar.window().with_winit_window(|w| {
         let _ = w.set_cursor_hittest(!on);
       });
+      dwm::cloak(HWND(h as *mut _), on);
     }
   }
 

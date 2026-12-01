@@ -1,8 +1,8 @@
 //! Auto-hide for the bars (`barAutoHide`), ported from src-tauri/src/autohide.rs. A Slint timer
 //! polls the pointer every 40 ms on the UI thread (GetCursorPos only: no hooks, no raw input,
 //! see the Fixed rules) and slides each bar in or out (`Bar.hidden`, a Slint animation of the
-//! content). The window itself never moves; while slid out it is made click-through once the
-//! animation had time to finish.
+//! content). The window itself never moves; while slid out it is parked (click-through and
+//! cloaked, see `BarCtl::park`) once the animation had time to finish.
 //!
 //! Auto-hide bars are not registered as AppBars (see appbar.rs), so they reserve no space.
 
@@ -22,8 +22,8 @@ use crate::bar;
 const TICK: Duration = Duration::from_millis(40);
 /// How long the pointer may be away from a revealed bar before it slides out.
 const HIDE_DELAY: Duration = Duration::from_millis(400);
-/// Time given to the slide-out before the window becomes click-through.
-const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(250);
+/// Time given to the slide-out (a 280 ms animation in bar.slint) before the window is parked.
+const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(320);
 /// Width of the screen-edge strip that reveals the bar (physical px).
 const EDGE_STRIP: i32 = 2;
 /// Extra room around the bar the pointer may wander into without hiding it (logical px).
@@ -33,7 +33,7 @@ struct State {
   revealed: bool,
   /// When the pointer left the bar (while revealed).
   away_since: Option<Instant>,
-  /// When to make the window click-through (while slid out).
+  /// When to park the window (while slid out).
   click_through_at: Option<Instant>,
   click_through: bool,
 }
@@ -63,7 +63,7 @@ pub fn update() {
     STATES.with(|s| s.borrow_mut().clear());
     for (h, _) in appbar::list() {
       bar::with_ctl(|c| {
-        c.set_click_through(h, false);
+        c.park(h, false);
         c.slide(h, false);
       });
       appbar::set_revealed(hwnd(h), true);
@@ -132,7 +132,7 @@ fn tick() {
     let want = edge || popup || (st.revealed && st.away_since.is_none_or(|t| now - t < HIDE_DELAY));
     if want && !st.revealed {
       bar::with_ctl(|c| {
-        c.set_click_through(*h, false);
+        c.park(*h, false);
         c.slide(*h, false);
       });
       st.revealed = true;
@@ -147,7 +147,7 @@ fn tick() {
       bar::with_ctl(|c| c.slide(*h, true));
     }
     if !st.revealed && !st.click_through && st.click_through_at.is_some_and(|t| now >= t) {
-      bar::with_ctl(|c| c.set_click_through(*h, true));
+      bar::with_ctl(|c| c.park(*h, true));
       st.click_through = true;
     }
   }
