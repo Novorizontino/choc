@@ -240,9 +240,11 @@ export component Bar inherits Window {
     // that drives them changes: Slint bindings are lazy, so an unevaluated closed state would
     // make the enter animation start from the open values (see docs/native-rewrite.md).
     property <float> slide: root.hidden ? 1 : 0;
+    // The slide out eases in and out over 320 ms: a curve that starts fast (as before) moved the
+    // bar most of the way in the first frames, so it read as vanishing rather than sliding.
     animate slide {
-        duration: root.hidden ? 280ms : 240ms;
-        easing: root.hidden ? cubic-bezier(0.3, 0.7, 0.2, 1) : cubic-bezier(0.2, 0.9, 0.25, 1);
+        duration: root.hidden ? 320ms : 240ms;
+        easing: root.hidden ? cubic-bezier(0.45, 0, 0.4, 1) : cubic-bezier(0.2, 0.9, 0.25, 1);
     }
     out property <float> slide-pos: root.slide;
 
@@ -274,7 +276,8 @@ export component Bar inherits Window {
         height: root.height;
         x: root.edge == 0 ? -root.slide * (self.width + 2px) : root.edge == 2 ? root.slide * (self.width + 2px) : 0px;
         y: root.edge == 1 ? -root.slide * (self.height + 2px) : root.edge == 3 ? root.slide * (self.height + 2px) : 0px;
-        opacity: 1 - 0.7 * root.slide;
+        // Fades only over the second half of the slide, so the movement stays visible.
+        opacity: 1 - 0.7 * max(0, root.slide * 2 - 1);
 
         // Gel material: the filtered backdrop (empty with the other materials). Classic only:
         // the capsule styles draw it per capsule, the transparent one draws nothing.

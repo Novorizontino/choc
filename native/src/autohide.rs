@@ -22,12 +22,12 @@ use crate::appbar::{self, BarGeom};
 use crate::bar;
 
 const TICK: Duration = Duration::from_millis(40);
-/// Longest slide (280 ms out, 240 ms in, in bar.slint) plus a margin.
+/// The slide in (240 ms in bar.slint) plus a margin.
 const SLIDE_TIME: Duration = Duration::from_millis(300);
 /// How long the pointer may be away from a revealed bar before it slides out.
 const HIDE_DELAY: Duration = Duration::from_millis(400);
-/// Time given to the slide-out (a 280 ms animation in bar.slint) before the window is parked.
-const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(320);
+/// Time given to the slide-out (a 320 ms animation in bar.slint) before the window is parked.
+const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(360);
 /// Width of the screen-edge strip that reveals the bar (physical px).
 const EDGE_STRIP: i32 = 2;
 /// Extra room around the bar the pointer may wander into without hiding it (logical px).
