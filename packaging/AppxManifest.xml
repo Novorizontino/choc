@@ -38,6 +38,9 @@
     <uap3:Capability Name="userNotificationListener" />
     <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="unvirtualizedResources" />
+    <!-- Windows 11 gives the Wi-Fi SSID (WLAN API) only to apps with location access. With
+         package identity that is this package's own permission (Settings > Privacy > Location). -->
+    <DeviceCapability Name="location" />
   </Capabilities>
 
   <Applications>

@@ -286,6 +286,10 @@ fn watch_quit() {
   use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
   let _ = std::thread::Builder::new().name("choc-quit".into()).spawn(|| unsafe {
     let Ok(ev) = CreateEventW(None, true, false, QUIT_EVENT) else { return };
+    // Manual-reset: if whoever quit the previous Choc still holds the event, it is still set
+    // (CreateEventW ignores the initial state of an existing event) and this Choc would quit
+    // at once. Only the instance that holds the mutex gets here, so the signal was not for it.
+    let _ = windows::Win32::System::Threading::ResetEvent(ev);
     WaitForSingleObject(ev, INFINITE);
     let _ = slint::invoke_from_event_loop(quit);
   });

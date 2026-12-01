@@ -93,9 +93,9 @@ if (-not $pkg) { Say 'The package is not listed after Add-AppxPackage.'; exit 4 
 Say "Registered: $($pkg.PackageFullName)"
 
 if ($RestartPid -gt 0) {
-  # native/src/main.rs QUIT_EVENT. Choc must be gone first: a second Choc only opens settings.
-  $quit = $null
-  if ([Threading.EventWaitHandle]::TryOpenExisting('Local\ChocNativeQuit', [ref]$quit)) { [void]$quit.Set() }
+  # Choc must be gone first: a second Choc only opens settings. `--quit` sets the quit event and
+  # closes its handle (one kept open here would keep the event set for the new Choc).
+  Start-Process -FilePath (Join-Path $ExeDir 'choc.exe') -ArgumentList '--quit' -Wait -WindowStyle Hidden
   Wait-Process -Id $RestartPid -Timeout 20 -ErrorAction SilentlyContinue
   Start-Process -FilePath (Join-Path $ExeDir 'choc.exe')
 }

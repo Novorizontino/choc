@@ -241,8 +241,15 @@ unsafe extern "system" fn ip_callback(
 struct WifiInfo {
   available: bool,
   enabled: bool,
+  /// An interface is connected, even when the SSID is hidden from Choc (see wifi_info).
+  connected: bool,
   ssid: Option<String>,
   signal: u32,
+}
+
+/// RSSI (dBm) to the 0-100 quality WLAN reports: -100 dBm or less is 0, -50 or more is 100.
+fn rssi_quality(rssi: i32) -> u32 {
+  ((rssi.clamp(-100, -50) + 100) * 2) as u32
 }
 
 fn wifi_info() -> WifiInfo {
@@ -259,6 +266,13 @@ fn wifi_info() -> WifiInfo {
       })
       .unwrap_or(true);
     info.enabled |= on;
+    if state == wlan_interface_state_connected && !info.connected {
+      // Windows 11 hides the current connection (SSID, signal) from apps without location
+      // access, and with package identity that is Choc.Bar's own location permission. The
+      // interface state is not hidden: still connected, only without a name.
+      info.connected = true;
+      info.signal = h.query(&iface, wlan_intf_opcode_rssi, |r: &i32| rssi_quality(*r)).unwrap_or(60);
+    }
     if state == wlan_interface_state_connected
       && info.ssid.is_none()
       && let Some((ssid, signal)) =
@@ -316,7 +330,7 @@ fn internet() -> bool {
 
 fn compute() -> NetworkStatus {
   let wifi = wifi_info();
-  let kind = if wifi.ssid.is_some() {
+  let kind = if wifi.connected {
     "wifi"
   } else if ethernet_up() {
     "ethernet"
@@ -325,7 +339,7 @@ fn compute() -> NetworkStatus {
   };
   NetworkStatus {
     kind,
-    signal: if wifi.ssid.is_some() { wifi.signal } else { 0 },
+    signal: if wifi.connected { wifi.signal } else { 0 },
     ssid: wifi.ssid,
     wifi_available: wifi.available,
     wifi_enabled: wifi.available && wifi.enabled,
@@ -666,6 +680,13 @@ pub fn set_wifi_enabled(enabled: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn rssi_maps_to_quality() {
+    assert_eq!(rssi_quality(-120), 0);
+    assert_eq!(rssi_quality(-75), 50);
+    assert_eq!(rssi_quality(-30), 100);
+  }
 
   fn net(ssid: &str, secured: bool, auth: DOT11_AUTH_ALGORITHM) -> Available {
     Available {
