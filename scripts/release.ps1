@@ -49,7 +49,8 @@ if (-not (Test-Path $keyPath)) { throw "Signing key not found: $keyPath" }
 
 # --- Native build --------------------------------------------------------------------------------
 if (-not $TargetDir) { $TargetDir = Join-Path $root "native/target" }
-$TargetDir = [IO.Path]::GetFullPath((Join-Path $root $TargetDir))
+if (-not [IO.Path]::IsPathRooted($TargetDir)) { $TargetDir = Join-Path $root $TargetDir }
+$TargetDir = [IO.Path]::GetFullPath($TargetDir)
 cargo build --release --manifest-path native/Cargo.toml --target-dir $TargetDir
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 $exe = Join-Path $TargetDir "release/choc-native.exe"
