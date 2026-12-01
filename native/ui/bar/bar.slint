@@ -170,7 +170,7 @@ export component Bar inherits Window {
     callback start-menu();
     callback search-clicked();
     callback task-view-clicked();
-    callback app-clicked(int);
+    callback app-clicked(int, length, length);
     callback app-middle(int);
     // An app button's right-click: its index and centre (logical px in the bar window).
     callback app-menu(int, length, length);
@@ -248,7 +248,7 @@ export component Bar inherits Window {
                     apps: root.apps;
                     align-left: root.align-left;
                     edge: root.edge;
-                    app-clicked(i) => { root.app-clicked(i); }
+                    app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
@@ -321,7 +321,7 @@ export component Bar inherits Window {
                     align-left: root.align-left;
                     vertical: true;
                     edge: root.edge;
-                    app-clicked(i) => { root.app-clicked(i); }
+                    app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }

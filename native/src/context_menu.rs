@@ -40,12 +40,12 @@ impl Item {
 }
 
 /// A menu to show: heading (empty: none) with an optional icon, the entries, and what to do
-/// with the chosen id.
+/// with the chosen entry (its id and its row index).
 pub struct Menu {
   pub heading: String,
   pub icon: Option<Image>,
   pub items: Vec<Item>,
-  pub on_choose: Box<dyn Fn(&'static str)>,
+  pub on_choose: Box<dyn Fn(&'static str, usize)>,
 }
 
 /// Height of the menu in logical px.
@@ -84,6 +84,8 @@ struct View {
   active: Cell<bool>,
   /// The menu being shown (or about to be).
   menu: RefCell<Option<Menu>>,
+  /// Who asked for the last menu shown (`show_for`), empty for `show`.
+  owner: RefCell<String>,
 }
 
 thread_local! {
@@ -128,7 +130,7 @@ impl View {
     let Some(menu) = self.menu.borrow_mut().take() else { return };
     let Some(id) = menu.items.get(i).map(|it| it.id) else { return };
     popups::hide(PopupKind::ContextMenu, false);
-    (menu.on_choose)(id);
+    (menu.on_choose)(id, i);
   }
 }
 
@@ -142,6 +144,7 @@ pub fn install(win: &ContextMenuWindow) {
     nav: RefCell::new(Nav::new(1)),
     active: Cell::new(false),
     menu: RefCell::new(None),
+    owner: RefCell::new(String::new()),
   });
   VIEW.with(|v| *v.borrow_mut() = Some(view));
   win.on_key(|c| {
@@ -162,8 +165,36 @@ pub fn show(menu: Menu, anchor: Anchor) {
     return;
   }
   popups::hide(PopupKind::ContextMenu, false);
-  with_view(|v| *v.menu.borrow_mut() = Some(menu));
+  with_view(|v| {
+    *v.menu.borrow_mut() = Some(menu);
+    v.owner.borrow_mut().clear();
+  });
   popups::open_fresh(PopupKind::ContextMenu, anchor, "");
+}
+
+/// Shows `menu` for `owner` like `show`, except that when the last menu was `owner`'s and the
+/// click asking for this one is what just closed it (focus loss), it stays closed: a second
+/// click on the same button closes the menu instead of reopening it.
+pub fn show_for(menu: Menu, anchor: Anchor, owner: &str) {
+  if menu.items.is_empty() {
+    return;
+  }
+  let same = with_view(|v| *v.owner.borrow() == owner).unwrap_or(false);
+  if same && popups::position_of(PopupKind::ContextMenu).is_some() {
+    // Still open (the click didn't take the focus from it): the second click closes it.
+    popups::hide(PopupKind::ContextMenu, false);
+    return;
+  }
+  popups::hide(PopupKind::ContextMenu, false);
+  with_view(|v| {
+    *v.menu.borrow_mut() = Some(menu);
+    *v.owner.borrow_mut() = owner.to_string();
+  });
+  if same {
+    popups::open(PopupKind::ContextMenu, anchor, "");
+  } else {
+    popups::open_fresh(PopupKind::ContextMenu, anchor, "");
+  }
 }
 
 /// Hides the context menu if it is open.

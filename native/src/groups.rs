@@ -120,28 +120,30 @@ pub enum ClickAction {
   Nothing,
   Launch(String),
   Toggle(isize),
-  Minimize(isize),
-  Focus(isize),
+  /// Several windows: show the window picker so the user chooses which one.
+  Pick,
 }
 
 /// Click on an app button:
 /// - not running: launch the pinned target;
 /// - one window: toggle (focus / restore, or minimize if already active);
-/// - several windows: minimize the active one, else focus the next one round robin (`cycle`
-///   remembers the last index per group).
-pub fn click_action(g: &AppGroup, cycle: &mut HashMap<String, usize>) -> ClickAction {
+/// - several windows: open the window picker.
+pub fn click_action(g: &AppGroup) -> ClickAction {
   if !g.running {
     return g.pinned.as_ref().map_or(ClickAction::Nothing, |p| ClickAction::Launch(p.target.clone()));
   }
   if g.windows.len() == 1 {
     return ClickAction::Toggle(g.windows[0].hwnd);
   }
-  if let Some(active) = g.windows.iter().find(|w| w.is_active) {
-    return ClickAction::Minimize(active.hwnd);
-  }
-  let next = cycle.get(&g.key).map_or(0, |i| (i + 1) % g.windows.len());
-  cycle.insert(g.key.clone(), next);
-  ClickAction::Focus(g.windows[next].hwnd)
+  ClickAction::Pick
+}
+
+/// A window's row in the window picker: its title (the app name when it has none), marked when
+/// minimized.
+pub fn window_label(g: &AppGroup, w: &AppWindow) -> String {
+  let t = w.title.trim();
+  let t = if t.is_empty() { g.name.as_str() } else { t };
+  if w.is_minimized { format!("{t} (minimizada)") } else { t.to_string() }
 }
 
 /// The key that places a group in the user's bar order (`choc_core::pinned` order list): the
@@ -276,26 +278,32 @@ mod tests {
   }
 
   #[test]
-  fn click_launches_toggles_minimizes_and_cycles() {
-    let mut cycle = HashMap::new();
+  fn click_launches_toggles_and_picks() {
     let g = build_groups(&[pin("a", "k", "")], &[]);
-    assert_eq!(click_action(&g[0], &mut cycle), ClickAction::Launch("C:\\links\\a.lnk".into()));
+    assert_eq!(click_action(&g[0]), ClickAction::Launch("C:\\links\\a.lnk".into()));
 
     let g = build_groups(&[], &[win(7, "x", "x.exe", false)]);
-    assert_eq!(click_action(&g[0], &mut cycle), ClickAction::Toggle(7));
+    assert_eq!(click_action(&g[0]), ClickAction::Toggle(7));
 
     let g = build_groups(&[], &[win(1, "x", "x.exe", false), win(2, "x", "x.exe", true)]);
-    assert_eq!(click_action(&g[0], &mut cycle), ClickAction::Minimize(2));
-
-    let g = build_groups(&[], &[win(1, "x", "x.exe", false), win(2, "x", "x.exe", false), win(3, "x", "x.exe", false)]);
-    let order: Vec<_> = (0..4).map(|_| click_action(&g[0], &mut cycle)).collect();
-    assert_eq!(order, [ClickAction::Focus(1), ClickAction::Focus(2), ClickAction::Focus(3), ClickAction::Focus(1)]);
+    assert_eq!(click_action(&g[0]), ClickAction::Pick);
   }
 
   #[test]
   fn unpinned_unrunning_click_does_nothing() {
     let g = make("w:x".into(), "x", "", None, vec![]);
-    assert_eq!(click_action(&g, &mut HashMap::new()), ClickAction::Nothing);
+    assert_eq!(click_action(&g), ClickAction::Nothing);
+  }
+
+  #[test]
+  fn window_labels() {
+    let mut w = win(1, "x", "x.exe", false);
+    let g = make("w:x".into(), "App", "", None, vec![w.clone()]);
+    w.title = "  ".into();
+    assert_eq!(window_label(&g, &w), "App");
+    w.title = "Doc 1".into();
+    w.is_minimized = true;
+    assert_eq!(window_label(&g, &w), "Doc 1 (minimizada)");
   }
 
   #[test]

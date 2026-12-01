@@ -17,7 +17,7 @@ export component AppStrip inherits Rectangle {
     in property <bool> align-left;
     in property <bool> vertical;
     in property <int> edge: 1;
-    callback app-clicked(int);
+    callback app-clicked(int, length, length);
     callback app-middle(int);
     // Right-click: the index and the button's centre (logical px in the window).
     callback app-menu(int, length, length);
@@ -100,7 +100,7 @@ export component AppStrip inherits Rectangle {
                             root.drag-index = -1;
                             root.drag-to = -1;
                         } else {
-                            root.app-clicked(i);
+                            root.app-clicked(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
                         }
                     } else if (e.button == PointerEventButton.middle) {
                         root.app-middle(i);

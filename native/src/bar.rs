@@ -34,6 +34,8 @@ const ICON_RETRY: Duration = Duration::from_secs(15);
 const MENU_PIN: &str = "pin";
 const MENU_NEW_WINDOW: &str = "new-window";
 const MENU_CLOSE: &str = "close";
+/// A window row of the window picker.
+const PICK_WINDOW: &str = "window";
 const WHEEL_MIN_GAP: Duration = Duration::from_millis(40);
 
 struct State {
@@ -43,7 +45,6 @@ struct State {
   windows_seen: bool,
   pinned_seen: bool,
   groups: Vec<AppGroup>,
-  cycle: HashMap<String, usize>,
   /// Group key of the open app context menu.
   menu_key: Option<String>,
   /// Device of the bar the app context menu was opened from.
@@ -125,7 +126,6 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       windows_seen: false,
       pinned_seen: false,
       groups: Vec::new(),
-      cycle: HashMap::new(),
       menu_key: None,
       menu_bar: None,
       order: Vec::new(),
@@ -367,7 +367,10 @@ impl Controller {
       c.close_menu();
       keyhook::win_combo(Some(VK_TAB));
     });
-    on!(on_app_clicked, |c, i| c.app_clicked(i));
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_app_clicked(move |i, x, y| c.app_clicked(i, &dev, x, y));
+    }
     on!(on_app_middle, |c, i| c.app_middle(i));
     {
       let (c, dev) = (self.clone(), dev.clone());
@@ -624,21 +627,67 @@ impl Controller {
     usize::try_from(i).ok().and_then(|i| self.st.borrow().groups.get(i).cloned())
   }
 
-  fn app_clicked(&self, i: i32) {
-    self.close_menu();
+  /// Left click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
+  /// that bar's window.
+  fn app_clicked(&self, i: i32, device: &str, x: f32, y: f32) {
     let Some(g) = self.group(i) else { return };
-    let action = {
-      let mut st = self.st.borrow_mut();
-      groups::click_action(&g, &mut st.cycle)
-    };
+    let action = groups::click_action(&g);
+    if action == ClickAction::Pick {
+      self.open_picker(&g, device, x, y);
+      return;
+    }
+    self.close_menu();
     match action {
-      ClickAction::Nothing => {}
+      ClickAction::Nothing | ClickAction::Pick => {}
       ClickAction::Launch(target) => launch(target),
       ClickAction::Toggle(h) => spawn("toggle", move || {
         let _ = windows_list::toggle_window(h);
       }),
-      ClickAction::Minimize(h) => spawn("minimize", move || windows_list::minimize_window(h)),
-      ClickAction::Focus(h) => spawn("focus", move || windows_list::focus_window(h)),
+    }
+  }
+
+  /// The window picker of a group with several windows: one row per window (its title), then
+  /// "Nova janela". Opens next to the button like the context menu; a second click on the same
+  /// button closes it.
+  fn open_picker(&self, g: &AppGroup, device: &str, x: f32, y: f32) {
+    let Some(anchor) = self.bar_anchor(device, x, y) else { return };
+    {
+      let mut st = self.st.borrow_mut();
+      st.menu_key = Some(g.key.clone());
+      st.menu_bar = Some(device.to_string());
+    }
+    let mut items: Vec<_> =
+      g.windows.iter().map(|w| crate::context_menu::Item::new(PICK_WINDOW, groups::window_label(g, w), "")).collect();
+    items.push(crate::context_menu::Item { sep: true, ..crate::context_menu::Item::new(MENU_NEW_WINDOW, "Nova janela", "plus") });
+    let hwnds: Vec<isize> = g.windows.iter().map(|w| w.hwnd).collect();
+    let key = g.key.clone();
+    let menu = crate::context_menu::Menu {
+      heading: g.name.clone(),
+      icon: self.icon(&g.icon_key),
+      items,
+      on_choose: Box::new(move |id, i| {
+        let h = (id == PICK_WINDOW).then(|| hwnds.get(i).copied()).flatten();
+        with_ctl(|c| c.picker_chosen(&key, h));
+      }),
+    };
+    crate::context_menu::show_for(menu, anchor, &format!("pick:{}", g.key));
+  }
+
+  /// A row of the window picker of group `key` was chosen: the window `h`, or "Nova janela".
+  fn picker_chosen(&self, key: &str, h: Option<isize>) {
+    {
+      let mut st = self.st.borrow_mut();
+      st.menu_bar = None;
+      st.menu_key = None;
+    }
+    match h {
+      Some(h) => spawn("focus", move || windows_list::focus_window(h)),
+      None => {
+        let g = self.st.borrow().groups.iter().find(|g| g.key == key).cloned();
+        if let Some(target) = g.as_ref().and_then(groups::launch_target) {
+          launch(target);
+        }
+      }
     }
   }
 
@@ -728,7 +777,7 @@ impl Controller {
       heading: g.name.clone(),
       icon: self.icon(&g.icon_key),
       items,
-      on_choose: Box::new(move |id| with_ctl(|c| c.menu_chosen(&key, id))),
+      on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_chosen(&key, id))),
     };
     crate::context_menu::show(menu, anchor);
   }
