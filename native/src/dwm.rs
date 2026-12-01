@@ -40,10 +40,6 @@ fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool)
     }
     let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
     SetWindowLongPtrW(h, GWL_STYLE, (style & !CAPTION_STYLES) as isize);
-    let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-    if let Err(e) = DwmExtendFrameIntoClientArea(h, &m) {
-      eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
-    }
   }
   set_material(h, material);
   if unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h) }.as_bool() {
@@ -86,14 +82,57 @@ pub fn clip_full(h: HWND) {
   }
 }
 
-/// Changes only the system backdrop (auto-hide turns it off while a bar is slid out).
+/// Changes the system backdrop (auto-hide turns it off while a bar is slid out), and with it how
+/// the window gets per-pixel alpha (Slint asks winit for no transparency on Windows):
+/// - acrylic, blur, mica: the frame extended over the whole client area ("sheet of glass"), which
+///   the system backdrop needs.
+/// - gel, none: no frame, and blur-behind with an empty region instead (what winit does for a
+///   transparent window), which draws nothing. An extended frame without a backdrop is not
+///   empty: DWM fills it with a translucent sheet over the whole window, which showed as a band
+///   the width of the strip around the capsule styles, behind the transparent style and behind
+///   the empty part of a sliding bar.
 pub fn set_material(h: HWND, material: &str) {
   let kind = match material {
     "mica" => DWMSBT_MAINWINDOW,
     "none" | "gel" => DWMSBT_NONE,
     _ => DWMSBT_TRANSIENTWINDOW,
   };
-  set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);
+  let glass = kind != DWMSBT_NONE;
+  // The frame goes first when the backdrop goes, and comes back before it: never a backdrop on a
+  // window without a frame for it, nor an extended frame with no backdrop.
+  if !glass {
+    set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);
+  }
+  frame(h, glass);
+  if glass {
+    set(h, DWMWA_SYSTEMBACKDROP_TYPE, &kind);
+  }
+}
+
+/// Extends the frame over the whole client area (`glass`) or removes it; blur-behind with an
+/// empty region keeps the per-pixel alpha without a frame.
+fn frame(h: HWND, glass: bool) {
+  use windows::Win32::Graphics::Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
+  use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+  let e = if glass { -1 } else { 0 };
+  let m = MARGINS { cxLeftWidth: e, cxRightWidth: e, cyTopHeight: e, cyBottomHeight: e };
+  unsafe {
+    if let Err(e) = DwmExtendFrameIntoClientArea(h, &m) {
+      eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
+    }
+    // An empty region: nothing is blurred, only the alpha channel is honoured.
+    let rgn = CreateRectRgn(0, 0, -1, -1);
+    let bb = DWM_BLURBEHIND {
+      dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+      fEnable: (!glass).into(),
+      hRgnBlur: rgn,
+      fTransitionOnMaximized: FALSE,
+    };
+    if let Err(e) = DwmEnableBlurBehindWindow(h, &bb) {
+      eprintln!("[dwm] DwmEnableBlurBehindWindow failed: {e}");
+    }
+    let _ = DeleteObject(rgn.into());
+  }
 }
 
 const FRAME_SUBCLASS_ID: usize = 0xC40D;
