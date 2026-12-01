@@ -141,6 +141,10 @@ component Capsule inherits Rectangle {
     in property <image> gel;
     in property <length> win-w;
     in property <length> win-h;
+    // The slide offset of the bar's content: the image stays put on the screen while the
+    // capsule moves over it, so the glass shows what is behind it during auto-hide.
+    in property <length> ox;
+    in property <length> oy;
 
     x: root.vertical ? root.c : root.a;
     y: root.vertical ? root.a : root.c;
@@ -150,8 +154,8 @@ component Capsule inherits Rectangle {
     clip: true;
 
     Image {
-        x: -root.x;
-        y: -root.y;
+        x: -root.x - root.ox;
+        y: -root.y - root.oy;
         width: root.win-w;
         height: root.win-h;
         source: root.gel;
@@ -285,6 +289,8 @@ export component Bar inherits Window {
             width: parent.width;
             height: parent.height;
             source: root.gel-backdrop;
+            ox: content.x;
+            oy: content.y;
         }
         // Glass: the DWM backdrop shows through; Slint draws the tint, the highlight on the
         // outer edge and the hairline on the edge facing the screen.
@@ -525,6 +531,8 @@ export component Bar inherits Window {
                 gel: root.gel-backdrop;
                 win-w: root.width;
                 win-h: root.height;
+                ox: content.x;
+                oy: content.y;
             }
             if !cap.one: Capsule {
                 vertical: root.vertical;
@@ -536,6 +544,8 @@ export component Bar inherits Window {
                 gel: root.gel-backdrop;
                 win-w: root.width;
                 win-h: root.height;
+                ox: content.x;
+                oy: content.y;
             }
             if !cap.one && root.apps.length > 0: Capsule {
                 vertical: root.vertical;
@@ -547,6 +557,8 @@ export component Bar inherits Window {
                 gel: root.gel-backdrop;
                 win-w: root.width;
                 win-h: root.height;
+                ox: content.x;
+                oy: content.y;
             }
             if !cap.one: Capsule {
                 vertical: root.vertical;
@@ -558,6 +570,8 @@ export component Bar inherits Window {
                 gel: root.gel-backdrop;
                 win-w: root.width;
                 win-h: root.height;
+                ox: content.x;
+                oy: content.y;
             }
 
             // Start group.

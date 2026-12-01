@@ -6,9 +6,15 @@ import { Theme } from "../theme.slint";
 export component GelLayer inherits Rectangle {
     in property <image> source;
     in property <length> radius: 0px;
+    // Where the layer sits relative to the window's origin when it moves (the bar's auto-hide
+    // slide): the image stays put on the screen.
+    in property <length> ox;
+    in property <length> oy;
     border-radius: root.radius;
     clip: true;
     Image {
+        x: -root.ox;
+        y: -root.oy;
         width: 100%;
         height: 100%;
         source: root.source;
