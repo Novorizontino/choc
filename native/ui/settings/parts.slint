@@ -130,8 +130,10 @@ export component SStack inherits Rectangle {
 export component STog inherits SRow {
     in property <string> key;
     in property <bool> checked;
+    in property <bool> enabled: true;
     Toggle {
         checked: root.checked;
+        enabled: root.enabled;
         toggled(v) => { Ctl.bool-changed(root.key, v); }
     }
 }

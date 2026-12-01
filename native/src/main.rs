@@ -216,7 +216,7 @@ pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Se
     p.bar_height != s.bar_height
       || p.bar_position != s.bar_position
       || p.bar_all_monitors != s.bar_all_monitors
-      || p.bar_auto_hide != s.bar_auto_hide
+      || p.effective_auto_hide() != s.effective_auto_hide()
       || p.bar_style != s.bar_style
   });
   if relayout {

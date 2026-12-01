@@ -109,6 +109,17 @@ impl Settings {
     !matches!(self.bar_style.as_str(), "classic" | "transparent")
   }
 
+  /// Whether the bar must auto-hide whatever `bar_auto_hide` says: the dock and compact styles,
+  /// which leave most of the edge empty, always slide away (the stored toggle is kept).
+  pub fn forces_auto_hide(&self) -> bool {
+    matches!(self.bar_style.as_str(), "dock" | "compact")
+  }
+
+  /// Whether the bars auto-hide: the toggle, or a style that forces it.
+  pub fn effective_auto_hide(&self) -> bool {
+    self.bar_auto_hide || self.forces_auto_hide()
+  }
+
   /// Whether the bar window keeps a full-size window region (no DWM shadow or frame around the
   /// transparent parts): every style but classic.
   pub fn keeps_region(&self) -> bool {
@@ -208,7 +219,7 @@ fn publish_flags(s: &Settings) {
   BAR_HEIGHT.store(s.bar_height as u32, Ordering::SeqCst);
   BAR_EDGE.store(edge_of(&s.bar_position), Ordering::SeqCst);
   BAR_ALL_MONITORS.store(s.bar_all_monitors, Ordering::SeqCst);
-  BAR_AUTO_HIDE.store(s.bar_auto_hide, Ordering::SeqCst);
+  BAR_AUTO_HIDE.store(s.effective_auto_hide(), Ordering::SeqCst);
   BAR_STYLE.store(bar_style_index(&s.bar_style) as u32, Ordering::SeqCst);
 }
 
@@ -366,5 +377,17 @@ mod tests {
     assert_eq!(bar_gaps("???"), (0.0, 0.0));
     assert_eq!(bar_style_index("dock"), 2);
     assert_eq!(bar_style_index("???"), 0);
+  }
+
+  #[test]
+  fn dock_and_compact_force_auto_hide() {
+    for (style, forced) in
+      [("classic", false), ("floating", false), ("dock", true), ("islands", false), ("compact", true), ("transparent", false)]
+    {
+      let s = Settings { bar_style: style.into(), bar_auto_hide: false, ..Settings::default() };
+      assert_eq!(s.effective_auto_hide(), forced, "{style}");
+      let on = Settings { bar_auto_hide: true, ..s };
+      assert!(on.effective_auto_hide(), "{style} with the toggle on");
+    }
   }
 }

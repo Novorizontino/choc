@@ -205,10 +205,15 @@ export component BarPage inherits VerticalLayout {
             }
             Divider { }
             STog {
+                // The dock (2) and compact (4) styles always auto-hide.
+                property <bool> forced: Ctl.v.style == 2 || Ctl.v.style == 4;
                 label: "Ocultar automaticamente";
-                hint: "A barra some e volta quando o mouse encosta na borda";
+                hint: self.forced
+                    ? "Sempre ligado nos estilos Dock e Compacta"
+                    : "A barra some e volta quando o mouse encosta na borda";
                 key: "barAutoHide";
-                checked: Ctl.v.auto-hide;
+                checked: Ctl.v.auto-hide || self.forced;
+                enabled: !self.forced;
             }
         }
     }
