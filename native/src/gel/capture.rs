@@ -49,6 +49,8 @@ const RETRY_DELAY: Duration = Duration::from_millis(500);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static REFRESH: AtomicBool = AtomicBool::new(false);
+/// Recording mode: filter from a still snapshot of the desktop instead of the live screen.
+static SNAPSHOT: AtomicBool = AtomicBool::new(false);
 static TARGETS: LazyLock<Mutex<Vec<Target>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 static PARAMS: Mutex<Params> = Mutex::new(Params { refraction: 0.6, blur: 0.3 });
 
@@ -78,6 +80,13 @@ pub fn set_params(p: Params) {
 /// Replaces the window list (bars created or removed, the settings window created).
 pub fn set_targets(t: Vec<Target>) {
   *TARGETS.lock().unwrap() = t;
+  REFRESH.store(true, Ordering::SeqCst);
+}
+
+/// Takes a snapshot of the desktop and filters from it (`on`), or drops it and goes back to the
+/// live screen. The thread takes it at its next turn and then calls `super::snapshot_ready`.
+pub fn set_snapshot(on: bool) {
+  SNAPSHOT.store(on, Ordering::SeqCst);
   REFRESH.store(true, Ordering::SeqCst);
 }
 
@@ -164,8 +173,22 @@ fn capture_loop() {
   let mut scratch = Vec::new();
   let mut failing = false;
   let log_stats = cfg!(debug_assertions) || crate::diag::enabled();
+  let mut snap: Option<Snapshot> = None;
 
   while ENABLED.load(Ordering::SeqCst) {
+    // Recording mode: the snapshot is taken while Choc's windows are still excluded from capture
+    // (they become capturable only once `snapshot_ready` runs), so it is the bare desktop.
+    let want_snap = SNAPSHOT.load(Ordering::SeqCst);
+    if want_snap && snap.is_none() {
+      snap = Snapshot::take(&screen);
+      if snap.is_some() {
+        REFRESH.store(true, Ordering::SeqCst);
+        let _ = slint::invoke_from_event_loop(super::snapshot_ready);
+      }
+    } else if !want_snap && snap.is_some() {
+      snap = None;
+      REFRESH.store(true, Ordering::SeqCst);
+    }
     let targets = TARGETS.lock().unwrap().clone();
     let force = REFRESH.swap(false, Ordering::SeqCst);
     let params = *PARAMS.lock().unwrap();
@@ -193,7 +216,11 @@ fn capture_loop() {
       }
       let n = downscale_of(target.kind);
       let f = st.filter.get_or_insert_with(Default::default);
-      if !screen.capture_into(&rect, &monitor, n, &mut st.dib, f, &mut scratch) {
+      // Still waiting for the snapshot: no frame from the live screen, which may show Choc.
+      if want_snap && snap.is_none() {
+        continue;
+      }
+      if !screen.capture_into(snap.as_ref(), &rect, &monitor, n, &mut st.dib, f, &mut scratch) {
         if !failing {
           eprintln!("[gel] screen copy failed (secure desktop or mode change); retrying");
           failing = true;
@@ -319,10 +346,13 @@ impl Screen {
     }
   }
 
-  /// Copies `r` (desktop px), cropped to its monitor, box-downscales it by `n` and writes it as
-  /// RGBA into the filter's input (resized to fit). `dib` is reused while the size holds.
+  /// Copies `r` (desktop px), cropped to its monitor, from the screen or from `snap`,
+  /// box-downscales it by `n` and writes it as RGBA into the filter's input (resized to fit).
+  /// `dib` is reused while the size holds.
+  #[allow(clippy::too_many_arguments)]
   fn capture_into(
     &self,
+    snap: Option<&Snapshot>,
     r: &Rect,
     monitor: &Rect,
     n: u32,
@@ -340,8 +370,9 @@ impl Screen {
     let Some(d) = dib.as_ref() else { return false };
     unsafe {
       let old = SelectObject(self.mem, d.bmp.into());
-      let ok = BitBlt(self.mem, 0, 0, w as i32, h as i32, Some(self.screen), monitor.left + c.left, monitor.top + c.top, SRCCOPY)
-        .is_ok();
+      let (src, ox, oy) = snap.map_or((self.screen, 0, 0), |s| (s.dc, s.x, s.y));
+      let (sx, sy) = (monitor.left + c.left - ox, monitor.top + c.top - oy);
+      let ok = BitBlt(self.mem, 0, 0, w as i32, h as i32, Some(src), sx, sy, SRCCOPY).is_ok();
       SelectObject(self.mem, old);
       let _ = GdiFlush();
       if !ok {
@@ -362,6 +393,57 @@ impl Drop for Screen {
     unsafe {
       let _ = DeleteDC(self.mem);
       ReleaseDC(None, self.screen);
+    }
+  }
+}
+
+/// A still copy of the whole virtual desktop (recording mode), selected into its own memory DC.
+/// `x`, `y`: the virtual desktop's origin (desktop px, negative with a monitor left of or above
+/// the primary one).
+struct Snapshot {
+  dc: HDC,
+  old: windows::Win32::Graphics::Gdi::HGDIOBJ,
+  _dib: Dib,
+  x: i32,
+  y: i32,
+}
+
+impl Snapshot {
+  fn take(screen: &Screen) -> Option<Self> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+      GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+    unsafe {
+      let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+      let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+      if w <= 0 || h <= 0 {
+        return None;
+      }
+      let dc = CreateCompatibleDC(Some(screen.screen));
+      if dc.is_invalid() {
+        return None;
+      }
+      let Some(dib) = Dib::new(dc, w as u32, h as u32) else {
+        let _ = DeleteDC(dc);
+        return None;
+      };
+      let old = SelectObject(dc, dib.bmp.into());
+      if BitBlt(dc, 0, 0, w, h, Some(screen.screen), x, y, SRCCOPY).is_err() {
+        SelectObject(dc, old);
+        let _ = DeleteDC(dc);
+        return None;
+      }
+      let _ = GdiFlush();
+      Some(Self { dc, old, _dib: dib, x, y })
+    }
+  }
+}
+
+impl Drop for Snapshot {
+  fn drop(&mut self) {
+    unsafe {
+      SelectObject(self.dc, self.old);
+      let _ = DeleteDC(self.dc);
     }
   }
 }

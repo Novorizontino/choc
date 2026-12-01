@@ -10,6 +10,14 @@
 //!
 //! UI-thread API: `set_material` (first thing in `crate::apply_settings`), `apply` (once the
 //! windows exist), `update_targets` (a gel window was created or removed), `stop` (quit).
+//!
+//! Recording mode (`set_recording`, not saved): Choc's windows show in recordings and
+//! screenshots. Excluded from capture they are invisible to every recorder, and visible to it the
+//! capture would copy them into their own glass. So the capture thread first takes one snapshot of
+//! the whole desktop while they are still excluded, the windows become capturable only once it
+//! has (`snapshot_ready`), and the gel is then filtered from that still snapshot: the glass stays
+//! on the desktop as it was, which a clean wallpaper makes indistinguishable. Leaving it reverses
+//! the order: excluded first, then the snapshot is dropped.
 
 mod capture;
 mod filter;
@@ -37,17 +45,72 @@ pub struct Target {
 }
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Recording mode is on (the user's toggle).
+static RECORDING: AtomicBool = AtomicBool::new(false);
+/// Choc's windows may show in captures: recording mode is on and, with gel, the snapshot exists.
+static CAPTURABLE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the material is gel.
 pub fn active() -> bool {
   ACTIVE.load(Ordering::SeqCst)
 }
 
+/// Whether recording mode is on.
+pub fn recording() -> bool {
+  RECORDING.load(Ordering::SeqCst)
+}
+
 /// Records the material and the gel sliders (live: the next frame uses them). Call before the
 /// material is applied to the windows, which reads `active` for the capture affinity.
 pub fn set_material(material: &str, refraction: f64, blur: f64) {
-  ACTIVE.store(material == "gel", Ordering::SeqCst);
+  let gel = material == "gel";
+  let was = ACTIVE.swap(gel, Ordering::SeqCst);
+  if gel != was && recording() {
+    // Into gel: excluded again until the capture has its snapshot. Out of it: nothing to copy.
+    CAPTURABLE.store(!gel, Ordering::SeqCst);
+    capture::set_snapshot(gel);
+  }
   capture::set_params(Params { refraction: refraction as f32, blur: blur as f32 });
+}
+
+/// Turns recording mode on or off (see the module docs). UI thread.
+pub fn set_recording(on: bool) {
+  if RECORDING.swap(on, Ordering::SeqCst) == on {
+    return;
+  }
+  if on && active() {
+    // The windows become capturable in `snapshot_ready`, once the snapshot is taken.
+    capture::set_snapshot(true);
+    capture::wake();
+    return;
+  }
+  CAPTURABLE.store(on, Ordering::SeqCst);
+  sync_shown();
+  capture::set_snapshot(false);
+  capture::wake();
+}
+
+/// The capture thread has its snapshot: the windows may show in captures now. UI thread.
+fn snapshot_ready() {
+  if recording() && active() && !CAPTURABLE.swap(true, Ordering::SeqCst) {
+    sync_shown();
+  }
+}
+
+/// Syncs the affinity of every shown Choc window (a hidden or slid-out one syncs right before it
+/// shows: popups, the settings window and `BarCtl::park`).
+fn sync_shown() {
+  use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+  let mut list = Vec::new();
+  crate::bar::with_ctl(|c| list.extend(c.shown_hwnds()));
+  list.extend(crate::popups::hwnds());
+  list.push(crate::settings_view::hwnd());
+  for h in list.into_iter().filter(|&h| h != 0) {
+    let hw = HWND(h as *mut _);
+    if unsafe { IsWindowVisible(hw) }.as_bool() {
+      sync_affinity(hw);
+    }
+  }
 }
 
 /// Starts or stops the capture for the current material. UI thread, windows created.
@@ -86,7 +149,7 @@ pub fn sync_affinity(h: HWND) {
   if h.is_invalid() {
     return;
   }
-  let affinity = if active() { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
+  let affinity = if active() && !CAPTURABLE.load(Ordering::SeqCst) { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
   // WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004+; without it the gel shows Choc itself.
   if let Err(e) = unsafe { SetWindowDisplayAffinity(h, affinity) } {
     eprintln!("[gel] SetWindowDisplayAffinity failed: {e}");

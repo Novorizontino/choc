@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Ctl } from "state.slint";
-import { SStack, STog, SSlider, SSeg, Btn, Group, Divider, Section } from "parts.slint";
+import { SStack, SRow, STog, SSlider, SSeg, Btn, Group, Divider, Section } from "parts.slint";
+import { Toggle } from "../widgets/toggle.slint";
 import { MiniBar } from "minibar.slint";
 
 // A colour dot of the accent picker, with the selection ring around the current one.
@@ -139,6 +140,15 @@ export component AppearancePage inherits VerticalLayout {
                 key: "theme";
                 options: ["Automático", "Escuro", "Claro"];
                 current: Ctl.v.theme;
+            }
+            Divider { }
+            SRow {
+                label: "Modo gravação";
+                hint: "A barra aparece em gravações; o vidro Gel fica parado";
+                Toggle {
+                    checked: Ctl.recording;
+                    toggled(v) => { Ctl.recording-changed(v); }
+                }
             }
         }
         if Ctl.v.style != 0: Text {

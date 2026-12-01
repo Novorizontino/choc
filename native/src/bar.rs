@@ -289,6 +289,11 @@ impl Controller {
     crate::gel::update_targets();
   }
 
+  /// The window handles of the bars that are not slid out (auto-hide).
+  pub fn shown_hwnds(&self) -> Vec<isize> {
+    self.bars.borrow().iter().filter(|s| !s.bar.get_hidden()).map(|s| s.hwnd.get()).filter(|&h| h != 0).collect()
+  }
+
   /// The bars' window handles (for the gel capture).
   pub fn hwnds(&self) -> Vec<isize> {
     self.bars.borrow().iter().map(|s| s.hwnd.get()).filter(|&h| h != 0).collect()
@@ -357,6 +362,11 @@ impl Controller {
       slot.bar.window().with_winit_window(|w| {
         let _ = w.set_cursor_hittest(!on);
       });
+      // Recording mode may have changed while the bar was out: its capture affinity follows
+      // before it shows again.
+      if !on {
+        crate::gel::sync_affinity(HWND(h as *mut _));
+      }
       dwm::cloak(HWND(h as *mut _), on);
     }
   }

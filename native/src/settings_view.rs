@@ -351,6 +351,12 @@ impl View {
     let win = &self.win;
     let ctl = win.global::<Ctl>();
     ctl.on_bool_changed(|key, v| with_view(|view| view.edit(|s| apply_bool(s, &key, v), 0)));
+    // Recording mode is not a saved setting: it lives in the gel module until Choc quits.
+    ctl.set_recording(crate::gel::recording());
+    ctl.on_recording_changed(|v| {
+      crate::gel::set_recording(v);
+      with_view(|view| view.win.global::<Ctl>().set_recording(crate::gel::recording()));
+    });
     ctl.on_unit_changed(|key, t| with_view(|view| view.edit(|s| apply_unit(s, &key, t), SLIDER_DELAY)));
     ctl.on_index_changed(|key, i| {
       with_view(|view| {

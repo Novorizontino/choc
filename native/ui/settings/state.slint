@@ -46,6 +46,8 @@ export struct SView {
 export global Ctl {
     in-out property <SView> v;
     in-out property <int> page: 0;
+    // Recording mode (not saved): Choc shows in recordings, the gel glass holds still.
+    in-out property <bool> recording;
     // Swatches of the accent picker (names: tooltips are not drawn, so only colours).
     in property <[color]> swatches;
     // The custom-colour field (Rust sets it when a swatch is picked, not while typing).
@@ -65,6 +67,7 @@ export global Ctl {
     in property <string> update-notes;
 
     callback bool-changed(string, bool);
+    callback recording-changed(bool);
     callback unit-changed(string, float);
     callback index-changed(string, int);
     callback accent-edited(string);
