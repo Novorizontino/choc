@@ -119,6 +119,28 @@ fn resolve_lnk(lnk: &Path) -> Option<(Option<String>, Option<String>)> {
   }
 }
 
+/// What to start for a pin. Its target when that is still there; when the target is a file that
+/// is gone (an app updated into a new folder, a shortcut deleted with an old install), the app's
+/// exe if it exists, else its AUMID through the Apps folder. `exists` checks a file path.
+pub fn launch_target(p: &PinnedApp, exists: impl Fn(&str) -> bool) -> String {
+  if !is_file_path(&p.target) || exists(&p.target) {
+    return p.target.clone();
+  }
+  if !p.exe.is_empty() && exists(&p.exe) {
+    return p.exe.clone();
+  }
+  if !p.app_id.is_empty() && !is_file_path(&p.app_id) {
+    return format!("shell:AppsFolder\\{}", p.app_id);
+  }
+  p.target.clone()
+}
+
+/// An absolute file path (`C:\...` or `\\server\...`), as opposed to a URI or `shell:` target.
+fn is_file_path(s: &str) -> bool {
+  let b = s.as_bytes();
+  (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || s.starts_with(r"\\")
+}
+
 fn apps_folder_resolves(aumid: &str) -> bool {
   let w = wide(&format!("shell:AppsFolder\\{aumid}"));
   unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None).is_ok() }
@@ -259,6 +281,35 @@ pub fn merge_order(saved: &[String], shown: &[String], cap: usize) -> Vec<String
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn pin(target: &str, app_id: &str, exe: &str) -> PinnedApp {
+    PinnedApp {
+      id: "p1".into(),
+      name: "App".into(),
+      target: target.into(),
+      app_id: app_id.into(),
+      icon_key: String::new(),
+      exe: exe.into(),
+    }
+  }
+
+  #[test]
+  fn launch_target_keeps_a_target_that_exists_or_is_not_a_file() {
+    let p = pin(r"C:\pins\OBS.lnk", r"c:\obs\obs64.exe", r"c:\obs\obs64.exe");
+    assert_eq!(launch_target(&p, |_| true), r"C:\pins\OBS.lnk");
+    let p = pin(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "");
+    assert_eq!(launch_target(&p, |_| false), p.target);
+  }
+
+  #[test]
+  fn launch_target_falls_back_to_the_exe_then_the_app_id() {
+    let p = pin(r"C:\pins\Discord.lnk", "com.squirrel.Discord.Discord", r"c:\discord\discord.exe");
+    assert_eq!(launch_target(&p, |f| f == r"c:\discord\discord.exe"), r"c:\discord\discord.exe");
+    assert_eq!(launch_target(&p, |_| false), r"shell:AppsFolder\com.squirrel.Discord.Discord");
+    // No usable fallback (the app id is the exe path itself): the target, and the shell reports.
+    let p = pin(r"C:\old\app.exe", r"c:\old\app.exe", r"c:\old\app.exe");
+    assert_eq!(launch_target(&p, |_| false), r"C:\old\app.exe");
+  }
 
   fn v(s: &[&str]) -> Vec<String> {
     s.iter().map(|s| s.to_string()).collect()

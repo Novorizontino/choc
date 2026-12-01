@@ -103,7 +103,7 @@ pub fn launch_target(g: &AppGroup) -> Option<String> {
     return Some("explorer.exe".into());
   }
   if let Some(p) = &g.pinned {
-    return Some(p.target.clone());
+    return Some(pin_target(p));
   }
   let w = g.windows.first()?;
   if is_drive_path(&w.app_id) || w.app_id == w.exe {
@@ -133,13 +133,18 @@ pub enum ClickAction {
   Pick,
 }
 
+/// A pin's launch target, with the fallbacks for a target that is gone (pinned::launch_target).
+fn pin_target(p: &PinnedApp) -> String {
+  choc_core::pinned::launch_target(p, |f| std::path::Path::new(f).exists())
+}
+
 /// Click on an app button:
 /// - not running: launch the pinned target;
 /// - one window: toggle (focus / restore, or minimize if already active);
 /// - several windows: open the window picker.
 pub fn click_action(g: &AppGroup) -> ClickAction {
   if !g.running {
-    return g.pinned.as_ref().map_or(ClickAction::Nothing, |p| ClickAction::Launch(p.target.clone()));
+    return g.pinned.as_ref().map_or(ClickAction::Nothing, |p| ClickAction::Launch(pin_target(p)));
   }
   if g.windows.len() == 1 {
     return ClickAction::Toggle(g.windows[0].hwnd);
@@ -282,8 +287,9 @@ mod tests {
     assert_eq!(launch_target(&g[0]).unwrap(), "shell:AppsFolder\\Microsoft.Terminal!App");
     let g = build_groups(&[], &[win(1, "c:\\x\\y.exe", "C:\\x\\y.exe", false)]);
     assert_eq!(launch_target(&g[0]).unwrap(), "C:\\x\\y.exe");
+    // The fixture's shortcut doesn't exist on disk: the pin falls back to its app id.
     let g = build_groups(&[pin("a", "k", "")], &[]);
-    assert_eq!(launch_target(&g[0]).unwrap(), "C:\\links\\a.lnk");
+    assert_eq!(launch_target(&g[0]).unwrap(), "shell:AppsFolder\\k");
   }
 
   #[test]
@@ -296,8 +302,9 @@ mod tests {
 
   #[test]
   fn click_launches_toggles_and_picks() {
+    // The fixture's shortcut doesn't exist on disk: the pin falls back to its app id.
     let g = build_groups(&[pin("a", "k", "")], &[]);
-    assert_eq!(click_action(&g[0]), ClickAction::Launch("C:\\links\\a.lnk".into()));
+    assert_eq!(click_action(&g[0]), ClickAction::Launch("shell:AppsFolder\\k".into()));
 
     let g = build_groups(&[], &[win(7, "x", "x.exe", false)]);
     assert_eq!(click_action(&g[0]), ClickAction::Toggle(7));

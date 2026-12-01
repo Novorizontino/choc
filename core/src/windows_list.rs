@@ -500,31 +500,150 @@ pub fn close_window(hwnd: isize) {
 /// Starts an exe, a .lnk or `shell:AppsFolder\<AUMID>`.
 /// Blocking.
 pub fn launch(target: String) -> Result<(), String> {
+  com_init();
+  let run = launch_plan(&target, read_lnk);
+  // As Explorer's child (not Choc's), like the real taskbar.
+  match crate::shellexec::open(&run.file, run.args.as_deref(), run.dir.as_deref()) {
+    Ok(()) => return Ok(()),
+    Err(e) => log::info!("launch via Explorer failed ({e}); starting {target} directly"),
+  }
+  let (file, params) = if run.file.to_lowercase().starts_with("shell:") {
+    ("explorer.exe".to_string(), Some(run.file.clone()))
+  } else {
+    (run.file.clone(), run.args.clone())
+  };
+  let file_w = wide(&file);
+  let params_w = params.as_deref().map(wide);
+  let dir_w = run.dir.as_deref().map(wide);
+  crate::allow_foreground();
+  let r = unsafe {
+    ShellExecuteW(
+      None,
+      w!("open"),
+      PCWSTR(file_w.as_ptr()),
+      params_w.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
+      dir_w.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+      SW_SHOWNORMAL,
+    )
+  };
+  if r.0 as isize > 32 { Ok(()) } else { Err(format!("ShellExecute failed ({}) for {target}", r.0 as isize)) }
+}
+
+/// What `launch` hands to the shell: the file, its arguments and the folder to start in.
+#[derive(Debug, PartialEq)]
+pub struct LaunchPlan {
+  pub file: String,
+  pub args: Option<String>,
+  pub dir: Option<String>,
+}
+
+/// A shortcut's target path, arguments and "Start in" folder (each may be empty).
+pub struct LnkInfo {
+  pub path: String,
+  pub args: String,
+  pub dir: String,
+}
+
+/// Plans a launch so that programs start in their own folder. Without one, the program gets the
+/// shell's current folder (System32 for Explorer), and apps that load their files by relative
+/// path (OBS: `locale/en-US.ini` next to `obs64.exe`) fail to start. The taskbar's own shortcuts
+/// set "Start in", but a pin made from a running window holds the bare exe, and some pinned
+/// shortcuts leave the folder empty:
+/// - an exe path: started in its folder;
+/// - a .lnk with no "Start in" whose target is an exe: that exe with the shortcut's arguments,
+///   in the exe's folder;
+/// - anything else (a .lnk with its folder, `shell:` and other URIs, documents): unchanged.
+pub fn launch_plan(target: &str, read_lnk: impl Fn(&str) -> Option<LnkInfo>) -> LaunchPlan {
+  let unchanged = || LaunchPlan { file: target.to_string(), args: None, dir: None };
+  let lower = target.to_lowercase();
+  if lower.ends_with(".exe") {
+    return match parent_dir(target) {
+      Some(dir) => LaunchPlan { file: target.to_string(), args: None, dir: Some(dir) },
+      None => unchanged(),
+    };
+  }
+  if lower.ends_with(".lnk")
+    && let Some(lnk) = read_lnk(target)
+    && lnk.dir.trim().is_empty()
+    && lnk.path.to_lowercase().ends_with(".exe")
+    && let Some(dir) = parent_dir(&lnk.path)
   {
-    com_init();
-    // As Explorer's child (not Choc's), like the real taskbar.
-    match crate::shellexec::open(&target, None) {
-      Ok(()) => return Ok(()),
-      Err(e) => log::info!("launch via Explorer failed ({e}); starting {target} directly"),
+    let args = Some(lnk.args).filter(|a| !a.trim().is_empty());
+    return LaunchPlan { file: lnk.path, args, dir: Some(dir) };
+  }
+  unchanged()
+}
+
+/// The folder of an absolute path (`C:\a\b.exe` -> `C:\a`), None for a bare name.
+fn parent_dir(path: &str) -> Option<String> {
+  let p = std::path::Path::new(path);
+  if !p.is_absolute() {
+    return None;
+  }
+  p.parent().map(|d| d.to_string_lossy().into_owned()).filter(|d| !d.is_empty())
+}
+
+/// Reads a shortcut (None when it cannot be loaded).
+pub fn read_lnk(lnk: &str) -> Option<LnkInfo> {
+  use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
+  use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+  use windows::core::Interface;
+  com_init();
+  unsafe {
+    let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+    let pf: IPersistFile = link.cast().ok()?;
+    let w = wide(lnk);
+    pf.Load(PCWSTR(w.as_ptr()), STGM_READ).ok()?;
+    let mut path = [0u16; 1024];
+    let _ = link.GetPath(&mut path, std::ptr::null_mut(), 0);
+    let mut args = [0u16; 2048];
+    let _ = link.GetArguments(&mut args);
+    let mut dir = [0u16; 1024];
+    let _ = link.GetWorkingDirectory(&mut dir);
+    Some(LnkInfo { path: from_wide(&path), args: from_wide(&args), dir: from_wide(&dir) })
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn lnk(path: &str, args: &str, dir: &str) -> Option<LnkInfo> {
+    Some(LnkInfo { path: path.into(), args: args.into(), dir: dir.into() })
+  }
+
+  #[test]
+  fn an_exe_starts_in_its_own_folder() {
+    let p = launch_plan(r"C:\Program Files\obs-studio\bin\64bit\obs64.exe", |_| None);
+    assert_eq!(p.dir.as_deref(), Some(r"C:\Program Files\obs-studio\bin\64bit"));
+    assert_eq!(p.file, r"C:\Program Files\obs-studio\bin\64bit\obs64.exe");
+    // A bare name has no folder to start in.
+    assert_eq!(launch_plan("notepad.exe", |_| None).dir, None);
+  }
+
+  #[test]
+  fn a_shortcut_without_start_in_runs_its_exe_in_the_exe_folder() {
+    let p = launch_plan(r"C:\pins\OBS Studio.lnk", |_| lnk(r"C:\obs\bin\64bit\obs64.exe", "--minimize-to-tray", ""));
+    assert_eq!(
+      p,
+      LaunchPlan {
+        file: r"C:\obs\bin\64bit\obs64.exe".into(),
+        args: Some("--minimize-to-tray".into()),
+        dir: Some(r"C:\obs\bin\64bit".into()),
+      }
+    );
+  }
+
+  #[test]
+  fn other_targets_are_left_to_the_shell() {
+    // A shortcut with its own folder keeps everything it sets (also elevation, window state).
+    let p = launch_plan(r"C:\pins\OBS.lnk", |_| lnk(r"C:\obs\obs64.exe", "", r"C:\obs"));
+    assert_eq!(p, LaunchPlan { file: r"C:\pins\OBS.lnk".into(), args: None, dir: None });
+    // A shortcut to something that is not an exe, or one that cannot be read.
+    assert_eq!(launch_plan(r"C:\pins\Doc.lnk", |_| lnk(r"C:\d\a.pdf", "", "")).file, r"C:\pins\Doc.lnk");
+    assert_eq!(launch_plan(r"C:\pins\Gone.lnk", |_| None).file, r"C:\pins\Gone.lnk");
+    for t in [r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "ms-settings:", "https://example.com"] {
+      assert_eq!(launch_plan(t, |_| None), LaunchPlan { file: t.into(), args: None, dir: None });
     }
-    let (file, params) = if target.to_lowercase().starts_with("shell:") {
-      ("explorer.exe".to_string(), Some(target.clone()))
-    } else {
-      (target.clone(), None)
-    };
-    let file_w = wide(&file);
-    let params_w = params.as_deref().map(wide);
-    crate::allow_foreground();
-    let r = unsafe {
-      ShellExecuteW(
-        None,
-        w!("open"),
-        PCWSTR(file_w.as_ptr()),
-        params_w.as_ref().map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
-        PCWSTR::null(),
-        SW_SHOWNORMAL,
-      )
-    };
-    if r.0 as isize > 32 { Ok(()) } else { Err(format!("ShellExecute failed ({}) for {target}", r.0 as isize)) }
   }
 }
