@@ -1,10 +1,10 @@
 //! Auto-hide for the bars (`barAutoHide`), ported from src-tauri/src/autohide.rs. A Slint timer
 //! polls the pointer every 40 ms on the UI thread (GetCursorPos only: no hooks, no raw input,
 //! see the Fixed rules) and slides each bar in or out (`Bar.hidden`, a Slint animation of the
-//! content). The window itself never moves: while the content slides, a frame timer clips the
-//! window to the part the content still covers (`BarCtl::clip_to_content`), so DWM's shadow or
-//! stale pixels never outline the empty strip; once slid out it is parked (click-through and
-//! cloaked, see `BarCtl::park`).
+//! content). The window itself never moves: while the content slides it has a full-size window
+//! region, so DWM draws no shadow or frame around the empty strip (`BarCtl::slide`); once slid
+//! out it is parked (click-through and cloaked, see `BarCtl::park`), and once slid in it is
+//! settled (no region, backdrop back, `BarCtl::settle`).
 //!
 //! Auto-hide bars are not registered as AppBars (see appbar.rs), so they reserve no space.
 
@@ -22,8 +22,6 @@ use crate::appbar::{self, BarGeom};
 use crate::bar;
 
 const TICK: Duration = Duration::from_millis(40);
-/// Clip updates while a bar slides (about one per frame).
-const FRAME: Duration = Duration::from_millis(8);
 /// Longest slide (280 ms out, 240 ms in, in bar.slint) plus a margin.
 const SLIDE_TIME: Duration = Duration::from_millis(300);
 /// How long the pointer may be away from a revealed bar before it slides out.
@@ -42,7 +40,7 @@ struct State {
   /// When to park the window (while slid out).
   click_through_at: Option<Instant>,
   click_through: bool,
-  /// Until when the content is sliding (the window clip follows it).
+  /// Until when the content is sliding in (then the bar is settled).
   moving_until: Option<Instant>,
 }
 
@@ -55,7 +53,6 @@ impl State {
 thread_local! {
   static STATES: RefCell<HashMap<isize, State>> = RefCell::new(HashMap::new());
   static TIMER: slint::Timer = slint::Timer::default();
-  static FRAMES: slint::Timer = slint::Timer::default();
 }
 
 /// Starts or stops the polling to match `barAutoHide`; with it off every bar is brought back.
@@ -69,7 +66,6 @@ pub fn update() {
     });
   } else {
     TIMER.with(|t| t.stop());
-    FRAMES.with(|t| t.stop());
     STATES.with(|s| s.borrow_mut().clear());
     for (h, _) in appbar::list() {
       bar::with_ctl(|c| {
@@ -155,7 +151,7 @@ fn tick() {
       st.revealed = false;
       st.away_since = None;
       st.click_through_at = Some(now + CLICK_THROUGH_DELAY);
-      st.moving_until = Some(now + SLIDE_TIME);
+      st.moving_until = None;
       appbar::set_revealed(hw, false);
       bar::with_ctl(|c| c.slide(*h, true));
     }
@@ -163,38 +159,10 @@ fn tick() {
       bar::with_ctl(|c| c.park(*h, true));
       st.click_through = true;
     }
-  }
-  let moving = states.values().any(|st| st.moving_until.is_some());
-  STATES.with(|s| *s.borrow_mut() = states);
-  if moving {
-    FRAMES.with(|t| {
-      if !t.running() {
-        t.start(slint::TimerMode::Repeated, FRAME, frame);
-      }
-    });
-  }
-}
-
-/// Keeps the clip of each sliding bar on its content; at the end of a slide in, removes it.
-fn frame() {
-  let now = Instant::now();
-  let mut moving = false;
-  STATES.with(|s| {
-    for (h, st) in s.borrow_mut().iter_mut() {
-      let Some(until) = st.moving_until else { continue };
-      bar::with_ctl(|c| {
-        c.clip_to_content(*h);
-        if now >= until {
-          st.moving_until = None;
-          if st.revealed {
-            c.settle(*h);
-          }
-        }
-      });
-      moving |= st.moving_until.is_some();
+    if st.revealed && st.moving_until.is_some_and(|t| now >= t) {
+      st.moving_until = None;
+      bar::with_ctl(|c| c.settle(*h));
     }
-  });
-  if !moving {
-    FRAMES.with(|t| t.stop());
   }
+  STATES.with(|s| *s.borrow_mut() = states);
 }

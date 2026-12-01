@@ -311,30 +311,20 @@ impl Controller {
     // empty part of the strip, so it is off while the bar moves or is out (`settle` brings it
     // back once the bar is in).
     dwm::set_material(HWND(h as *mut _), "none");
-    self.clip_to_content(h);
+    self.shadowless(h);
   }
 
-  /// While a bar slides: clips the window to the part of the strip its content still covers,
-  /// so nothing tied to the window rectangle (DWM's shadow, stray pixels) shows around it.
-  /// Called on every frame of the slide.
-  pub fn clip_to_content(&self, h: isize) {
+  /// While a bar slides or is out: a window region the size of the whole window. It clips
+  /// nothing (the content keeps its whole slide) but a window with a region gets no DWM shadow
+  /// or frame, which would outline the empty part of the strip. Following the content with the
+  /// region instead lags the software renderer's frames and cut the slide out short.
+  fn shadowless(&self, h: isize) {
     let Some(slot) = self.slot_by_hwnd(h) else { return };
-    let win = slot.bar.window();
-    let size = win.size();
-    let (w, ht) = (size.width as i32, size.height as i32);
-    let slide = slot.bar.get_slide_pos().clamp(0.0, 1.0);
-    // The content moves by its length plus 2 logical px (bar.slint).
-    let pad = 2.0 * win.scale_factor();
-    let rect = match slot.bar.get_edge() {
-      0 => (0, 0, w - (slide * (w as f32 + pad)).ceil() as i32, ht),
-      2 => ((slide * (w as f32 + pad)).floor() as i32, 0, w, ht),
-      3 => (0, (slide * (ht as f32 + pad)).floor() as i32, w, ht),
-      _ => (0, 0, w, ht - (slide * (ht as f32 + pad)).ceil() as i32),
-    };
-    dwm::clip(HWND(h as *mut _), Some(rect));
+    let size = slot.bar.window().size();
+    dwm::clip(HWND(h as *mut _), Some((0, 0, size.width as i32, size.height as i32)));
   }
 
-  /// A bar finished sliding in: no clip, and its system backdrop back.
+  /// A bar finished sliding in: no region, and its system backdrop back.
   pub fn settle(&self, h: isize) {
     let Some(slot) = self.slot_by_hwnd(h) else { return };
     if slot.bar.get_hidden() {
