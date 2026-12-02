@@ -54,7 +54,7 @@ use choc_core::{launcher, powermenu, windows_list};
 pub enum Action {
   /// Exe, .lnk, `shell:AppsFolder\..`, file path, URL or `ms-settings:` URI.
   Launch(String),
-  /// Show the file in Explorer (Ctrl+Enter on a file).
+  /// Show the file in Explorer (Ctrl+Enter on a file, or on an app: its program).
   Reveal(String),
   /// A catalog entry (settings page or tool).
   Sys(SysAction),
@@ -84,7 +84,7 @@ pub fn run(action: &Action) -> Result<Outcome, String> {
   }
 }
 
-/// Action for an item ranked from the pool (`reveal` = Ctrl held; only files honour it).
+/// Action for a file (`reveal` = Ctrl held: show it in Explorer).
 pub fn file_action(path: &str, reveal: bool) -> Action {
   if reveal { Action::Reveal(path.to_string()) } else { Action::Launch(path.to_string()) }
 }

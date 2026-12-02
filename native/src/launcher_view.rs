@@ -708,12 +708,34 @@ impl View {
 
   /// Records the launch, runs the action on a worker and hides the launcher.
   fn activate(&self, idx: usize, ctrl: bool) {
+    // Ctrl on an app: show its program in Explorer (resolved here, it is quick). A Store app
+    // has no file: nothing happens, rather than opening the app the user did not ask for.
+    let app_target = {
+      let st = self.st.borrow();
+      st.entries.get(idx).and_then(|e| match (&e.action, &e.usage_id) {
+        (Action::Launch(t), Some(id)) if ctrl && e.file.is_none() && (id.starts_with("app:") || id.starts_with("pin:")) => {
+          Some(t.clone())
+        }
+        _ => None,
+      })
+    };
+    let reveal_app = match app_target {
+      Some(t) => match choc_core::launcher::file_location(&t) {
+        Some(p) => Some(file_action(&p, true)),
+        None => {
+          self.select(idx);
+          return;
+        }
+      },
+      None => None,
+    };
     let (action, history) = {
       let mut st = self.st.borrow_mut();
       let Some(e) = st.entries.get(idx).cloned() else { return };
       st.sel = idx;
-      let action = match (&e.file, ctrl) {
-        (Some(p), true) => file_action(p, true),
+      let action = match (&e.file, ctrl, reveal_app) {
+        (_, _, Some(a)) => a,
+        (Some(p), true, None) => file_action(p, true),
         _ => e.action.clone(),
       };
       let mut history = None;

@@ -21,7 +21,7 @@ use windows::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx, LockWorkStatio
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
-  BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
+  BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
   SIGDN_NORMALDISPLAY, SIGDN_DESKTOPABSOLUTEPARSING,
 };
 use windows::core::{BSTR, GUID, PCWSTR};
@@ -242,6 +242,33 @@ pub fn search_files(query: String, limit: u32) -> Vec<FileItem> {
   }
 }
 
+/// The file a launcher target stands for, for "show in folder": the target itself when it is a
+/// path, or for an app of the Apps folder (`shell:AppsFolder\<id>`) the program its shortcut
+/// starts (System.Link.TargetParsingPath, what Explorer's "Open file location" goes by). None
+/// for Store apps, URLs and settings pages, which have no file. Blocking (COM).
+pub fn file_location(target: &str) -> Option<String> {
+  let exists = |p: &str| (p.len() > 2 && std::path::Path::new(p).is_absolute() && std::path::Path::new(p).exists()).then(|| p.to_string());
+  let Some(id) = target.strip_prefix("shell:AppsFolder\\") else { return exists(target) };
+  if id.is_empty() {
+    return None;
+  }
+  com_init();
+  // System.Link.TargetParsingPath
+  const KEY: windows::Win32::Foundation::PROPERTYKEY = windows::Win32::Foundation::PROPERTYKEY {
+    fmtid: GUID::from_u128(0xB9B4B3FC_2B51_4A42_B5D8_324146AFCF25),
+    pid: 2,
+  };
+  let wide: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+  let path = unsafe {
+    let item: IShellItem2 = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None).ok()?;
+    let p = item.GetString(&KEY).ok()?;
+    let s = p.to_string().ok();
+    CoTaskMemFree(Some(p.0 as *const _));
+    s?
+  };
+  exists(&path)
+}
+
 pub fn reveal_path(path: String) -> Result<(), String> {
   let clean = path.replace('"', "");
   crate::allow_foreground();
@@ -298,5 +325,26 @@ pub fn power(action: String) -> Result<(), String> {
     "lock" => unsafe { LockWorkStation() }.map_err(|e| e.to_string()),
     "signout" => unsafe { ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0)) }.map_err(|e| e.to_string()),
     other => Err(format!("unknown power action: {other}")),
+  }
+}
+
+#[cfg(test)]
+mod file_location_tests {
+  /// Machine-dependent: `cargo test -- --ignored file_location` on a PC with Chrome.
+  #[test]
+  #[ignore]
+  fn file_location_resolves_desktop_apps_only() {
+    for t in [
+      r"shell:AppsFolder\Chrome",
+      r"shell:AppsFolder\Microsoft.Windows.Explorer",
+      r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+      r"shell:AppsFolder\http://support.steampowered.com/",
+      r"C:\Windows\notepad.exe",
+      "ms-settings:",
+    ] {
+      println!("{t} -> {:?}", super::file_location(t));
+    }
+    assert!(super::file_location(r"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App").is_none());
+    assert!(super::file_location("ms-settings:").is_none());
   }
 }
