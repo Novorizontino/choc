@@ -411,7 +411,9 @@ pub fn taskbar_hidden_changed(hidden: bool) {
 /// Choc, not the desktop). ABN_FULLSCREENAPP alone misses apps that were already fullscreen
 /// when the bar (re)started, and does not say which monitor.
 fn fullscreen_monitor() -> Option<isize> {
-  use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, IsZoomed};
+  use windows::Win32::UI::WindowsAndMessaging::{
+    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, IsZoomed, WS_CAPTION,
+  };
   unsafe {
     let fg = GetForegroundWindow();
     if fg.is_invalid() || choc_core::windows_list::is_own_window(fg) {
@@ -419,7 +421,10 @@ fn fullscreen_monitor() -> Option<isize> {
     }
     // A maximized window is not fullscreen: with auto-hide (no AppBar, so the work area is the
     // whole monitor) it covers the monitor too, and its bar must still slide in from the edge.
-    if IsZoomed(fg).as_bool() {
+    // A browser in fullscreen (F11) stays maximized but drops its caption (Chromium removes
+    // WS_CAPTION | WS_THICKFRAME), so only a maximized window that keeps its caption is let off.
+    let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+    if IsZoomed(fg).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 {
       return None;
     }
     let mut class = [0u16; 64];
