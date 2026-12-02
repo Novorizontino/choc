@@ -434,6 +434,14 @@ fn fullscreen_monitor() -> Option<isize> {
   }
 }
 
+/// A fullscreen app (a game, a video) covers this bar's monitor. Auto-hide then never reveals
+/// the bar from the screen edge, like the Windows taskbar: raising a topmost window over an
+/// exclusive-fullscreen game makes it lose focus (an unwanted Alt+Tab).
+pub fn fullscreen_covers(h: HWND) -> bool {
+  let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
+  fullscreen_monitor() == Some(mon.0 as isize)
+}
+
 /// Behind everything while a fullscreen app covers this bar's monitor (unless auto-hide slid it
 /// in on purpose), topmost otherwise.
 fn z_order(h: HWND) -> HWND {

@@ -126,8 +126,12 @@ fn tick() {
       right: g.bar.right + slack,
       bottom: g.bar.bottom + slack,
     };
-    let edge = touches_edge(&g, cursor);
-    let inside = contains(&zone, cursor);
+    // Over a fullscreen app (game, video, borderless window) the edge and the pointer do nothing,
+    // like the Windows taskbar; a revealed bar slides out. Only a popup (opened from the keyboard,
+    // so it is the foreground window and nothing is fullscreen anymore) brings it back.
+    let covered = appbar::fullscreen_covers(hw);
+    let edge = !covered && touches_edge(&g, cursor);
+    let inside = !covered && contains(&zone, cursor);
     // A popup of this bar is open. It is the foreground window then, so this never reveals over
     // a fullscreen app by itself.
     let popup = crate::bar_has_open_popup(device);
@@ -136,7 +140,7 @@ fn tick() {
     } else if st.revealed && st.away_since.is_none() {
       st.away_since = Some(now);
     }
-    let want = edge || popup || (st.revealed && st.away_since.is_none_or(|t| now - t < HIDE_DELAY));
+    let want = edge || popup || (!covered && st.revealed && st.away_since.is_none_or(|t| now - t < HIDE_DELAY));
     if want && !st.revealed {
       bar::with_ctl(|c| {
         c.park(*h, false);
