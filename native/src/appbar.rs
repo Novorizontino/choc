@@ -17,7 +17,11 @@
 //! plus the taskbar's edge; the tray host (core/src/tray.rs) answers other apps' ABM_GETSTATE
 //! without ABS_AUTOHIDE while the taskbar is hidden.
 //!
-//! Every bar window lives on the UI thread. No lock is held across SHAppBarMessage: the shell
+//! AppBar messages go through `choc_core::appbar_msg::send`, never `SHAppBarMessage`: in Choc's
+//! packaged process shell32 sends ABM_QUERYPOS / ABM_SETPOS in a form explorer cannot read, and
+//! the strip was never reserved (see that module).
+//!
+//! Every bar window lives on the UI thread. No lock is held across an AppBar message: the shell
 //! may send ABN_POSCHANGED re-entrantly while we wait for it.
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -33,7 +37,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
   ABM_ACTIVATE, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETAUTOHIDEBAREX, ABM_SETPOS,
-  ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, ABS_AUTOHIDE, APPBARDATA, DefSubclassProc, RemoveWindowSubclass, SHAppBarMessage, SetWindowSubclass,
+  ABM_WINDOWPOSCHANGED, ABN_FULLSCREENAPP, ABN_POSCHANGED, ABN_STATECHANGE, ABS_AUTOHIDE, APPBARDATA, DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
   GWL_EXSTYLE, GetClassNameW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTBORDER, HTBOTTOM,
@@ -210,7 +214,7 @@ pub fn detach(h: HWND) {
 fn register(h: HWND) -> bool {
   let mut data = abd(h);
   data.uCallbackMessage = WM_APPBAR_CALLBACK;
-  let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut data) != 0 };
+  let ok = choc_core::appbar_msg::send(ABM_NEW, &mut data) != 0;
   if ok {
     let v = hwnd_val(h);
     if !REGISTERED.iter().any(|s| s.load(Ordering::SeqCst) == v) {
@@ -226,9 +230,7 @@ fn unregister(h: HWND) {
     let _ = s.compare_exchange(v, 0, Ordering::SeqCst, Ordering::SeqCst);
   }
   let mut data = abd(h);
-  unsafe {
-    SHAppBarMessage(ABM_REMOVE, &mut data);
-  }
+  choc_core::appbar_msg::send(ABM_REMOVE, &mut data);
 }
 
 fn set_registered(h: HWND, value: bool) {
@@ -289,11 +291,9 @@ fn dock(h: HWND) {
     let mut data = abd(h);
     data.uEdge = edge;
     data.rc = rc;
-    unsafe {
-      SHAppBarMessage(ABM_QUERYPOS, &mut data);
-      data.rc = edge_rect(data.rc, edge, t);
-      SHAppBarMessage(ABM_SETPOS, &mut data);
-    }
+    choc_core::appbar_msg::send(ABM_QUERYPOS, &mut data);
+    data.rc = edge_rect(data.rc, edge, t);
+    choc_core::appbar_msg::send(ABM_SETPOS, &mut data);
     rc = data.rc;
   }
   unsafe {
@@ -361,7 +361,7 @@ pub fn release_taskbar_autohide() {
       let mut data = abd(HWND::default());
       data.uEdge = edge;
       data.rc = mrect;
-      let bar = HWND(unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) } as *mut _);
+      let bar = HWND(choc_core::appbar_msg::send(ABM_GETAUTOHIDEBAREX, &mut data) as *mut _);
       if bar.is_invalid() || !is_explorer_taskbar(bar) {
         continue;
       }
@@ -369,7 +369,7 @@ pub fn release_taskbar_autohide() {
       data.uEdge = edge;
       data.rc = mrect;
       data.lParam = LPARAM(0);
-      if unsafe { SHAppBarMessage(ABM_SETAUTOHIDEBAREX, &mut data) } != 0 && !RELEASED.swap(true, Ordering::SeqCst) {
+      if choc_core::appbar_msg::send(ABM_SETAUTOHIDEBAREX, &mut data) != 0 && !RELEASED.swap(true, Ordering::SeqCst) {
         RELEASED_EDGE.store(edge as isize, Ordering::SeqCst);
         for (slot, v) in RELEASED_RECT.iter().zip([mrect.left, mrect.top, mrect.right, mrect.bottom]) {
           slot.store(v as isize, Ordering::SeqCst);
@@ -387,7 +387,7 @@ fn give_back_taskbar_autohide() {
   }
   let Some(tray) = choc_core::taskbar::explorer_tray() else { return };
   let mut state = abd(tray);
-  if unsafe { SHAppBarMessage(ABM_GETSTATE, &mut state) } as u32 & ABS_AUTOHIDE == 0 {
+  if choc_core::appbar_msg::send(ABM_GETSTATE, &mut state) as u32 & ABS_AUTOHIDE == 0 {
     return;
   }
   let r = RELEASED_RECT.each_ref().map(|s| s.load(Ordering::SeqCst) as i32);
@@ -395,9 +395,7 @@ fn give_back_taskbar_autohide() {
   data.uEdge = RELEASED_EDGE.load(Ordering::SeqCst) as u32;
   data.rc = RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] };
   data.lParam = LPARAM(1);
-  unsafe {
-    SHAppBarMessage(ABM_SETAUTOHIDEBAREX, &mut data);
-  }
+  choc_core::appbar_msg::send(ABM_SETAUTOHIDEBAREX, &mut data);
 }
 
 /// The "hide the Windows taskbar" preference was applied. UI thread.
@@ -598,13 +596,13 @@ unsafe extern "system" fn subclass_proc(
       WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
       WM_ACTIVATE => {
         let mut data = abd(h);
-        SHAppBarMessage(ABM_ACTIVATE, &mut data);
+        choc_core::appbar_msg::send(ABM_ACTIVATE, &mut data);
       }
       WM_WINDOWPOSCHANGED => {
         let r = DefSubclassProc(h, msg, wparam, lparam);
         if bars().iter().any(|b| b.hwnd == hwnd_val(h) && b.registered) {
           let mut data = abd(h);
-          SHAppBarMessage(ABM_WINDOWPOSCHANGED, &mut data);
+          choc_core::appbar_msg::send(ABM_WINDOWPOSCHANGED, &mut data);
         }
         return r;
       }

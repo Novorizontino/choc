@@ -2,6 +2,7 @@
 //! No UI toolkit in here: state changes leave through `events` (see `Event`), and the few calls
 //! into the host app (popup state, appbar requests, hotkey actions) go through `host`.
 
+pub mod appbar_msg;
 pub mod audio;
 pub mod brightness;
 pub mod cast;
