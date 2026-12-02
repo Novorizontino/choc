@@ -422,9 +422,12 @@ fn fullscreen_monitor() -> Option<isize> {
     // A maximized window is not fullscreen: with auto-hide (no AppBar, so the work area is the
     // whole monitor) it covers the monitor too, and its bar must still slide in from the edge.
     // A browser in fullscreen (F11) stays maximized but drops its caption (Chromium removes
-    // WS_CAPTION | WS_THICKFRAME), so only a maximized window that keeps its caption is let off.
+    // WS_CAPTION | WS_THICKFRAME). Some keep it and look exactly like a maximized window (a
+    // Tauri 2 / tao app in fullscreen: same style, same rect) but mark themselves fullscreen with
+    // ITaskbarList2::MarkFullscreenWindow; Windows then reports QUNS_BUSY, which is what the
+    // Windows taskbar goes by. So a maximized window with a caption counts only if Windows says so.
     let style = GetWindowLongW(fg, GWL_STYLE) as u32;
-    if IsZoomed(fg).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 {
+    if IsZoomed(fg).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 && !windows_says_fullscreen() {
       return None;
     }
     let mut class = [0u16; 64];
@@ -442,6 +445,13 @@ fn fullscreen_monitor() -> Option<isize> {
     GetWindowRect(fg, &mut wr).ok()?;
     (wr.left <= m.left && wr.top <= m.top && wr.right >= m.right && wr.bottom >= m.bottom).then_some(mon.0 as isize)
   }
+}
+
+/// Windows' own verdict (the taskbar's): a fullscreen app is in front. Covers apps that mark
+/// themselves fullscreen without changing their window.
+fn windows_says_fullscreen() -> bool {
+  use windows::Win32::UI::Shell::{QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+  unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_BUSY || s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
 /// A fullscreen app (a game, a video) covers this bar's monitor. Auto-hide then never reveals
