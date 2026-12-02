@@ -1,7 +1,8 @@
 //! The tray flyout (src/TrayView.tsx): the notification-area icons the core's tray host collects,
 //! in a grid next to the bar button. Left, right and middle clicks and double clicks are forwarded
 //! to the icon's owner window (`choc_core::tray::tray_click`); `Event::TrayChanged` updates the
-//! icons. Escape closes it.
+//! icons. Escape closes it. Dragging an icon reorders them; the order is saved by the core
+//! (`tray::set_tray_order`, tray_order.rs) and kept across restarts.
 //!
 //! Where the app's menu opens: the click posts the icon's center (physical screen px) as the
 //! cursor point, the core answers `Shell_NotifyIconGetRect` with the icon's cell
@@ -71,6 +72,8 @@ pub fn cell_rect(index: usize, origin: (i32, i32), scale: f32) -> Area {
 /// A decoded tray icon, kept at source size until a scale is known.
 struct Item {
   id: String,
+  /// Stable key the saved order goes by (`TrayIcon::key`).
+  key: String,
   tooltip: String,
   /// (w, h, straight-alpha RGBA); `None` when the icon did not decode.
   pixels: Option<(u32, u32, Vec<u8>)>,
@@ -109,7 +112,7 @@ fn with_view<R>(f: impl FnOnce(&Rc<View>) -> R) -> Option<R> {
 fn decode(icons: Vec<TrayIcon>) -> Vec<Item> {
   icons
     .into_iter()
-    .map(|t| Item { pixels: decode_data_url(&t.icon), id: t.id, tooltip: t.tooltip })
+    .map(|t| Item { pixels: decode_data_url(&t.icon), id: t.id, key: t.key, tooltip: t.tooltip })
     .collect()
 }
 
@@ -158,6 +161,24 @@ impl View {
       })
       .collect();
     tray::set_icon_rects(rects);
+  }
+
+  /// The user dropped icon `from` on slot `to`: shows the new order at once and saves it (the
+  /// core sends the reordered list back, which changes nothing then).
+  fn reorder(&self, from: i32, to: i32) {
+    let keys = {
+      let mut items = self.items.borrow_mut();
+      let (from, to) = (from.max(0) as usize, to.max(0) as usize);
+      if from >= items.len() || to >= items.len() || from == to {
+        return;
+      }
+      let it = items.remove(from);
+      items.insert(to, it);
+      items.iter().map(|it| it.key.clone()).collect::<Vec<_>>()
+    };
+    self.refresh();
+    self.publish_rects();
+    tray::set_tray_order(keys);
   }
 
   fn click(&self, index: i32, button: &str, double: bool) {
@@ -238,6 +259,9 @@ pub fn install(win: &TrayWindow) {
     with_view(|v| v.click(i, "double", false));
   });
   win.on_escape(|| popups::hide(PopupKind::Tray, false));
+  win.on_reorder(|from, to| {
+    with_view(|v| v.reorder(from, to));
+  });
 }
 
 /// `Event::TrayChanged`: new icon list.

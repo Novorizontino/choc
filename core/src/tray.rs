@@ -38,6 +38,8 @@ use crate::{hwnd, hwnd_val};
 #[serde(rename_all = "camelCase")]
 pub struct TrayIcon {
   pub id: String,
+  /// Stable across restarts (`TrayItem::key`): what the saved order (tray_order.rs) goes by.
+  pub key: String,
   pub tooltip: String,
   pub icon: String,
 }
@@ -60,6 +62,19 @@ impl TrayItem {
       Some(g) => format!("{g:?}"),
       None => format!("{}:{}", self.owner, self.uid),
     }
+  }
+
+  /// The icon's GUID, or its app's executable name with the icon id: unlike `id`, the same
+  /// after the app or Windows restarts.
+  fn key(&self) -> String {
+    if let Some(g) = self.guid {
+      return format!("guid:{g:?}");
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(hwnd(self.owner), Some(&mut pid)) };
+    let exe = crate::windows_list::process_path(pid).unwrap_or_default();
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
+    format!("exe:{name}:{}", self.uid)
   }
 }
 
@@ -124,6 +139,7 @@ const NID_V2_SIZE: usize = 936;
 const NID_V3_SIZE: usize = 952;
 
 const WM_CHOC_QUIT: u32 = WM_APP + 0x201;
+const WM_CHOC_REEMIT: u32 = WM_APP + 0x202;
 const TIMER_TICK: usize = 1;
 const TIMER_EXPLORER_RESTART: usize = 2;
 const TIMER_EMIT: usize = 3;
@@ -142,13 +158,27 @@ thread_local! {
 }
 
 fn visible_icons() -> Vec<TrayIcon> {
-  ITEMS
+  let mut icons = ITEMS
     .lock()
     .unwrap()
     .iter()
     .filter(|i| !i.hidden)
-    .filter_map(|i| Some(TrayIcon { id: i.id(), tooltip: i.tooltip.clone(), icon: i.icon.clone()? }))
-    .collect()
+    .filter_map(|i| Some(TrayIcon { id: i.id(), key: i.key(), tooltip: i.tooltip.clone(), icon: i.icon.clone()? }))
+    .collect::<Vec<_>>();
+  crate::tray_order::sort_by_saved(&mut icons, &crate::tray_order::get(), |t| t.key.as_str());
+  icons
+}
+
+/// The user reordered the icons in the flyout: `keys` are the visible icons' keys in the new
+/// order. Saves it and sends the reordered list (`Event::TrayChanged`). Any thread.
+pub fn set_tray_order(keys: Vec<String>) {
+  crate::tray_order::set_visible(&keys);
+  let h = TRAY_HWND.load(Ordering::SeqCst);
+  if h != 0 {
+    unsafe {
+      let _ = PostMessageW(Some(hwnd(h)), WM_CHOC_REEMIT, WPARAM(0), LPARAM(0));
+    }
+  }
 }
 
 fn emit_if_changed() {
@@ -400,6 +430,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
           }
           _ => {}
         }
+        LRESULT(0)
+      }
+      WM_CHOC_REEMIT => {
+        emit_if_changed();
         LRESULT(0)
       }
       WM_CHOC_QUIT => {

@@ -26,6 +26,7 @@ pub mod shellexec;
 pub mod startguard;
 pub mod taskbar;
 pub mod tray;
+pub mod tray_order;
 pub mod windows_list;
 pub mod winrt;
 

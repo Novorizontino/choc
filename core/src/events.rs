@@ -127,9 +127,9 @@ mod tests {
     assert_eq!(ev.name(), "volume-changed");
     assert_eq!(ev.payload(), serde_json::json!({ "level": 0.25, "muted": true }));
 
-    let ev = Event::TrayChanged(vec![TrayIcon { id: "1:2".into(), tooltip: "t".into(), icon: "data:".into() }]);
+    let ev = Event::TrayChanged(vec![TrayIcon { id: "1:2".into(), key: "exe:a.exe:2".into(), tooltip: "t".into(), icon: "data:".into() }]);
     assert_eq!(ev.name(), "tray-changed");
-    assert_eq!(ev.payload(), serde_json::json!([{ "id": "1:2", "tooltip": "t", "icon": "data:" }]));
+    assert_eq!(ev.payload(), serde_json::json!([{ "id": "1:2", "key": "exe:a.exe:2", "tooltip": "t", "icon": "data:" }]));
   }
 
   #[test]

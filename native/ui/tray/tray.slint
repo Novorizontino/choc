@@ -5,22 +5,23 @@ import { TrayItem } from "types.slint";
 
 export { TrayItem }
 
-// One icon cell (.tray__cell): 34 px glass square with a 16 px icon (Windows 11 size). Every mouse button reports
-// on release (the web flyout forwards mouseup), a double click reports separately.
+// One icon cell (.tray__cell): 34 px glass square with a 16 px icon (Windows 11 size). Only the
+// look: the window's TouchArea for the cell stays on its slot while the cell is dragged.
 component TrayCell inherits Rectangle {
     in property <TrayItem> item;
-    // 0 left, 1 right, 2 middle
-    callback released(int);
-    callback double-clicked();
+    in property <bool> hovered;
+    in property <bool> pressed;
+    in property <bool> dragging;
     width: 34px;
     height: 34px;
+    opacity: root.dragging ? 0.85 : 1;
 
     GlassSurface {
         width: parent.width;
         height: parent.height;
         border-radius: 8px;
-        hovered: ta.has-hover;
-        pressed: ta.pressed;
+        hovered: root.hovered || root.dragging;
+        pressed: root.pressed;
     }
     if root.item.has-icon: Image {
         x: (parent.width - self.width) / 2;
@@ -29,20 +30,6 @@ component TrayCell inherits Rectangle {
         height: 16px;
         source: root.item.icon;
         image-fit: contain;
-    }
-    ta := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.up {
-                if e.button == PointerEventButton.left {
-                    root.released(0);
-                } else if e.button == PointerEventButton.right {
-                    root.released(1);
-                } else if e.button == PointerEventButton.middle {
-                    root.released(2);
-                }
-            }
-        }
-        double-clicked => { root.double-clicked(); }
     }
 }
 
@@ -63,10 +50,48 @@ export component TrayWindow inherits Window {
     in property <[TrayItem]> items;
     out property <float> content-opacity: content.opacity;
 
-    // The row index and the button (0 left, 1 right, 2 middle).
+    // The row index and the button (0 left, 1 right, 2 middle). Every button reports on
+    // release (the web flyout forwards mouseup); a double click reports separately.
     callback icon-click(int, int);
     callback icon-double(int);
     callback escape();
+    // Drag to reorder: a left press that travels past 4 px drags the icon over the grid, the
+    // others slide out of the way, and the release drops it (from, to). Esc snaps it back.
+    callback reorder(int, int);
+
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    property <length> drag-dx;
+    property <length> drag-dy;
+    property <bool> drag-cancelled;
+    property <int> rows: Math.ceil(root.items.length / 5);
+
+    function cancel-drag() {
+        root.drag-from = -1;
+        root.drag-to = -1;
+        root.drag-cancelled = true;
+    }
+    // Where icon `i` is shown while a drag moves `drag-from` to `drag-to`.
+    pure function shown(i: int) -> int {
+        if root.drag-from < 0 || i == root.drag-from {
+            return i;
+        }
+        if root.drag-from < i && i <= root.drag-to {
+            return i - 1;
+        }
+        if root.drag-to <= i && i < root.drag-from {
+            return i + 1;
+        }
+        return i;
+    }
+    // The slot under the dragged icon's center.
+    pure function target(from: int, dx: length, dy: length) -> int {
+        let cx = 8px + Math.mod(from, 5) * 38px + 17px + dx;
+        let cy = 8px + Math.floor(from / 5) * 38px + 17px + dy;
+        let col = max(0, min(4, Math.floor((cx - 6px) / 38px)));
+        let row = max(0, min(root.rows - 1, Math.floor((cy - 6px) / 38px)));
+        return min(root.items.length - 1, row * 5 + col);
+    }
 
     public function focus-panel() {
         fs.focus();
@@ -84,7 +109,11 @@ export component TrayWindow inherits Window {
     fs := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape {
-                root.escape();
+                if root.drag-from >= 0 {
+                    root.cancel-drag();
+                } else {
+                    root.escape();
+                }
                 return accept;
             }
             reject
@@ -112,12 +141,74 @@ export component TrayWindow inherits Window {
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            for item[i] in root.items: TrayCell {
-                x: 8px + Math.mod(i, 5) * 38px;
-                y: 8px + Math.floor(i / 5) * 38px;
-                item: item;
-                released(b) => { root.icon-click(i, b); }
-                double-clicked => { root.icon-double(i); }
+            for item[i] in root.items: Rectangle {
+                property <int> slot: root.shown(i);
+                property <bool> dragged: root.drag-from == i;
+                TrayCell {
+                    x: 8px + Math.mod(parent.slot, 5) * 38px + (parent.dragged ? root.drag-dx : 0px);
+                    y: 8px + Math.floor(parent.slot / 5) * 38px + (parent.dragged ? root.drag-dy : 0px);
+                    z: parent.dragged ? 10 : 0;
+                    item: item;
+                    hovered: ta.has-hover && root.drag-from < 0;
+                    pressed: ta.pressed && root.drag-from < 0 && !root.drag-cancelled;
+                    dragging: parent.dragged;
+                    animate x, y { duration: parent.dragged ? 0ms : 140ms; easing: ease-in-out; }
+                }
+                ta := TouchArea {
+                    x: 8px + Math.mod(i, 5) * 38px;
+                    y: 8px + Math.floor(i / 5) * 38px;
+                    width: 34px;
+                    height: 34px;
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                            root.drag-cancelled = false;
+                        } else if e.kind == PointerEventKind.up {
+                            if e.button == PointerEventButton.left {
+                                if root.drag-cancelled {
+                                    root.drag-cancelled = false;
+                                } else if root.drag-from == i {
+                                    if root.drag-to >= 0 && root.drag-to != i {
+                                        root.reorder(i, root.drag-to);
+                                    }
+                                    root.drag-from = -1;
+                                    root.drag-to = -1;
+                                } else {
+                                    root.icon-click(i, 0);
+                                }
+                            } else if e.button == PointerEventButton.right {
+                                root.icon-click(i, 1);
+                            } else if e.button == PointerEventButton.middle {
+                                root.icon-click(i, 2);
+                            }
+                        } else if e.kind == PointerEventKind.cancel {
+                            root.drag-from = -1;
+                            root.drag-to = -1;
+                        }
+                    }
+                    moved => {
+                        if !self.pressed || root.drag-cancelled {
+                            return;
+                        }
+                        let dx = self.mouse-x - self.pressed-x;
+                        let dy = self.mouse-y - self.pressed-y;
+                        if root.drag-from < 0 {
+                            if root.items.length < 2 || (abs(dx) <= 4px && abs(dy) <= 4px) {
+                                return;
+                            }
+                            root.drag-from = i;
+                        }
+                        if root.drag-from == i {
+                            root.drag-dx = dx;
+                            root.drag-dy = dy;
+                            root.drag-to = root.target(i, dx, dy);
+                        }
+                    }
+                    double-clicked => {
+                        if root.drag-from < 0 {
+                            root.icon-double(i);
+                        }
+                    }
+                }
             }
         }
     }
