@@ -357,6 +357,13 @@ impl View {
       crate::gel::set_recording(v);
       with_view(|view| view.win.global::<Ctl>().set_recording(crate::gel::recording()));
     });
+    // Start with Windows: the registry Run entry, read again on every open (Task Manager can change it).
+    ctl.on_autostart_changed(|v| {
+      if let Err(e) = choc_core::autostart::set_enabled(v) {
+        eprintln!("[settings] autostart: {e}");
+      }
+      with_view(|view| view.win.global::<Ctl>().set_autostart(choc_core::autostart::is_enabled()));
+    });
     ctl.on_unit_changed(|key, t| with_view(|view| view.edit(|s| apply_unit(s, &key, t), SLIDER_DELAY)));
     ctl.on_index_changed(|key, i| {
       with_view(|view| {
@@ -440,6 +447,7 @@ impl View {
     let ctl = self.win.global::<Ctl>();
     ctl.set_accent_text(s.accent.clone().into());
     ctl.set_accent_text_ok(true);
+    ctl.set_autostart(choc_core::autostart::is_enabled());
 
     let window = self.win.window();
     if !self.placed.get() {

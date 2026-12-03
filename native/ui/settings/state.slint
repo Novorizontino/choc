@@ -48,6 +48,8 @@ export global Ctl {
     in-out property <int> page: 0;
     // Recording mode (not saved): Choc shows in recordings, the gel glass holds still.
     in-out property <bool> recording;
+    // Start with Windows (not saved in settings.json: the registry Run entry is the state).
+    in-out property <bool> autostart;
     // Swatches of the accent picker (names: tooltips are not drawn, so only colours).
     in property <[color]> swatches;
     // The custom-colour field (Rust sets it when a swatch is picked, not while typing).
@@ -68,6 +70,7 @@ export global Ctl {
 
     callback bool-changed(string, bool);
     callback recording-changed(bool);
+    callback autostart-changed(bool);
     callback unit-changed(string, float);
     callback index-changed(string, int);
     callback accent-edited(string);

@@ -371,6 +371,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let event_rx = events::subscribe();
   install_host();
   settings::init();
+  choc_core::autostart::repair();
 
   let launcher = LauncherWindow::new()?;
   launcher_view::install(&launcher);

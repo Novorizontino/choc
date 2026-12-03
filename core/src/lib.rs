@@ -4,6 +4,7 @@
 
 pub mod appbar_msg;
 pub mod audio;
+pub mod autostart;
 pub mod brightness;
 pub mod cast;
 pub mod clipboard;

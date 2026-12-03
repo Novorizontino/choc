@@ -208,6 +208,15 @@ export component BarPage inherits VerticalLayout {
     Section {
         title: "Comportamento";
         Group {
+            SRow {
+                label: "Iniciar com o Windows";
+                hint: "Abre o Choc ao entrar na sua conta";
+                Toggle {
+                    checked: Ctl.autostart;
+                    toggled(v) => { Ctl.autostart-changed(v); }
+                }
+            }
+            Divider { }
             STog {
                 label: "Mostrar em todos os monitores";
                 key: "barAllMonitors";
