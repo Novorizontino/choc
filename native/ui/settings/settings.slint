@@ -4,6 +4,7 @@ import { CloseIcon } from "../widgets/icons.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { Ctl, SView } from "state.slint";
 import { AppearancePage, BarPage, ClockPage, ShortcutsPage, NotificationsPage, AboutPage } from "pages.slint";
+import { WelcomeView } from "welcome.slint";
 
 export { Ctl, SView }
 
@@ -79,9 +80,6 @@ export component SettingsWindow inherits Window {
     callback minimize();
     callback close();
 
-    // A page change starts at the top.
-    property <int> page: Ctl.page;
-    changed page => { flick.content-y = 0px; }
 
     property <[string]> nav: ["Aparência", "Barra", "Relógio", "Atalhos", "Notificações", "Sobre"];
 
@@ -112,7 +110,7 @@ export component SettingsWindow inherits Window {
                 }
                 Text {
                     x: 16px;
-                    text: "Configurações do Choc";
+                    text: Ctl.wizard >= 0 ? "Choc" : "Configurações do Choc";
                     color: Theme.text;
                     font-size: 13px;
                     font-weight: 600;
@@ -151,7 +149,9 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            HorizontalLayout {
+            if Ctl.wizard >= 0: WelcomeView { vertical-stretch: 1; }
+            if Ctl.wizard < 0: HorizontalLayout {
+                vertical-stretch: 1;
                 // Navigation
                 Rectangle {
                     width: 176px;
@@ -178,6 +178,9 @@ export component SettingsWindow inherits Window {
                     horizontal-stretch: 1;
                     clip: true;
                     flick := Flickable {
+                        // A page change starts at the top.
+                        property <int> page: Ctl.page;
+                        changed page => { self.content-y = 0px; }
                         x: 0px;
                         y: 0px;
                         width: parent.width;

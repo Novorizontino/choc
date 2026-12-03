@@ -271,6 +271,14 @@ pub fn open() {
   view.show();
 }
 
+/// Opens the settings window on the first-run tour (welcome.slint). UI thread.
+pub fn open_welcome() {
+  let existing = VIEW.with(|v| v.borrow().clone());
+  let Some(view) = existing.or_else(create) else { return };
+  view.win.global::<Ctl>().set_wizard(0);
+  view.show();
+}
+
 /// Hides the window if it was opened (quit path). UI thread.
 pub fn hide() {
   with_view(|v| {
@@ -364,6 +372,7 @@ impl View {
       }
       with_view(|view| view.win.global::<Ctl>().set_autostart(choc_core::autostart::is_enabled()));
     });
+    ctl.on_wizard_finish(|completed, autostart| with_view(|view| view.finish_wizard(completed, autostart)));
     ctl.on_unit_changed(|key, t| with_view(|view| view.edit(|s| apply_unit(s, &key, t), SLIDER_DELAY)));
     ctl.on_index_changed(|key, i| {
       with_view(|view| {
@@ -434,9 +443,31 @@ impl View {
     });
     win.on_close(|| {
       with_view(|v| {
-        let _ = v.win.hide();
+        // Closing the tour counts as skipping it.
+        if v.win.global::<Ctl>().get_wizard() >= 0 {
+          v.finish_wizard(false, false);
+        } else {
+          let _ = v.win.hide();
+        }
       })
     });
+  }
+
+  /// Ends the first-run tour: applies the start-with-Windows choice when it was completed, saves
+  /// settings.json (so the tour does not come back), and hides the window. A skipped tour leaves
+  /// autostart as it is.
+  fn finish_wizard(&self, completed: bool, autostart: bool) {
+    if completed && let Err(e) = choc_core::autostart::set_enabled(autostart) {
+      eprintln!("[settings] autostart: {e}");
+    }
+    if let Err(e) = settings::save_current() {
+      eprintln!("[settings] save failed: {e}");
+    }
+    let ctl = self.win.global::<Ctl>();
+    ctl.set_wizard(-1);
+    ctl.set_page(0);
+    ctl.set_autostart(choc_core::autostart::is_enabled());
+    let _ = self.win.hide();
   }
 
   /// Shows the window with the saved settings and brings it to the front.

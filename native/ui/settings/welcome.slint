@@ -1,0 +1,204 @@
+// First-run tour: a few steps with the basic settings, shown in the settings window instead of
+// the navigation and pages (Ctl.wizard >= 0). Every choice is applied at once through the same
+// keyed callbacks as the pages; only "start with Windows" waits for "Concluir".
+import { Theme } from "../theme.slint";
+import { Ctl } from "state.slint";
+import { SRow, STog, SSeg, SStack, Btn, Group, Divider } from "parts.slint";
+import { Toggle } from "../widgets/toggle.slint";
+import { OverlayScrollbar } from "../widgets/scrollbar.slint";
+import { MiniBar } from "minibar.slint";
+import { Dot } from "pages.slint";
+
+component StepDot inherits Rectangle {
+    in property <bool> current;
+    in property <bool> done;
+    width: root.current ? 18px : 6px;
+    height: 6px;
+    border-radius: 3px;
+    background: root.current ? Theme.accent : (root.done ? Theme.text.with-alpha(0.45) : Theme.text.with-alpha(0.18));
+    animate width, background { duration: Theme.dur-2; easing: ease-out; }
+}
+
+export component WelcomeView inherits Rectangle {
+    // Start with Windows, applied by "Concluir" (on by default: a taskbar is expected at sign-in).
+    in-out property <bool> autostart: true;
+    property <int> step: Ctl.wizard;
+    property <int> last: root.titles.length - 1;
+    property <[string]> titles: ["Bem-vindo ao Choc", "Onde fica a barra", "Cores", "Menu Iniciar e busca", "Tudo pronto"];
+    property <[string]> intros: [
+        "Uma barra de tarefas nova para o Windows 11. Vamos ajustar o básico em poucos passos; o resto fica em Configurações.",
+        "Escolha a borda da tela e onde os aplicativos ficam. A barra muda na hora.",
+        "Tema e cor de destaque da barra e dos painéis.",
+        "O Choc pode abrir o próprio lançador e a própria busca no lugar dos do Windows.",
+        "Dá para mudar tudo isso depois, clicando com o botão direito na barra e abrindo Configurações.",
+    ];
+    changed step => { flick.content-y = 0px; }
+
+    VerticalLayout {
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            flick := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                content-height: max(self.height, col.preferred-height + 48px);
+
+                col := VerticalLayout {
+                    x: 40px;
+                    y: 28px;
+                    width: parent.width - 80px;
+                    spacing: 16px;
+                    alignment: start;
+                    Text {
+                        text: root.titles[root.step];
+                        color: Theme.text;
+                        font-size: 24px;
+                        font-weight: 650;
+                    }
+                    Text {
+                        text: root.intros[root.step];
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if root.step <= 2: MiniBar { }
+                    if root.step == 1: Group {
+                        SSeg {
+                            label: "Posição da barra";
+                            key: "barPosition";
+                            options: ["Topo", "Embaixo", "Esquerda", "Direita"];
+                            current: Ctl.v.position;
+                        }
+                        Divider { }
+                        SSeg {
+                            label: "Alinhamento dos aplicativos";
+                            key: "appAlignment";
+                            options: ["Esquerda", "Centro"];
+                            current: Ctl.v.align;
+                        }
+                    }
+                    if root.step == 2: Group {
+                        SSeg {
+                            label: "Tema";
+                            key: "theme";
+                            options: ["Automático", "Escuro", "Claro"];
+                            current: Ctl.v.theme;
+                        }
+                        Divider { }
+                        SStack {
+                            label: "Cor de destaque";
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: start;
+                                for c[i] in Ctl.swatches: Dot {
+                                    c: c;
+                                    selected: Ctl.v.accent-idx == i;
+                                    transform-scale-x: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                                    transform-scale-y: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                                    animate transform-scale-x, transform-scale-y { duration: Theme.dur-2; easing: ease-out; }
+                                    sw := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { Ctl.index-changed("accent", i); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.step == 3: Group {
+                        STog {
+                            label: "Tecla Windows abre o Choc";
+                            hint: "Substitui o menu Iniciar pelo lançador do Choc";
+                            key: "replaceStartMenu";
+                            checked: Ctl.v.r-start;
+                        }
+                        Divider { }
+                        STog {
+                            label: "Win+S abre a busca do Choc";
+                            key: "replaceSearch";
+                            checked: Ctl.v.r-search;
+                        }
+                    }
+                    if root.step == 4: Group {
+                        SRow {
+                            label: "Iniciar com o Windows";
+                            hint: "Abre o Choc ao entrar na sua conta";
+                            Toggle {
+                                checked: root.autostart;
+                                toggled(v) => { root.autostart = v; }
+                            }
+                        }
+                    }
+                }
+            }
+            OverlayScrollbar {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-h: flick.content-height;
+                view-h: flick.height;
+                offset <=> flick.content-y;
+            }
+        }
+
+        // Footer: skip, progress, back / next.
+        Rectangle {
+            height: 64px;
+            Rectangle {
+                height: 1px;
+                y: 0px;
+                background: Theme.line;
+            }
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 8px;
+                alignment: space-between;
+                HorizontalLayout {
+                    alignment: start;
+                    width: 180px;
+                    if root.step < root.last: Btn {
+                        label: "Pular";
+                        clicked => { Ctl.wizard-finish(false, false); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        for t[i] in root.titles: StepDot {
+                            current: i == root.step;
+                            done: i < root.step;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    width: 180px;
+                    spacing: 8px;
+                    alignment: end;
+                    if root.step > 0: Btn {
+                        label: "Voltar";
+                        clicked => { Ctl.wizard = root.step - 1; }
+                    }
+                    Btn {
+                        strong: true;
+                        label: root.step == 0 ? "Começar" : (root.step == root.last ? "Concluir" : "Continuar");
+                        clicked => {
+                            if root.step == root.last {
+                                Ctl.wizard-finish(true, root.autostart);
+                            } else {
+                                Ctl.wizard = root.step + 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

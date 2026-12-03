@@ -227,7 +227,11 @@ fn path() -> std::path::PathBuf {
   crate::config_dir().join("settings.json")
 }
 
+/// settings.json did not exist when the settings were loaded (`is_first_run`).
+static NO_FILE_AT_LOAD: AtomicBool = AtomicBool::new(false);
+
 fn load() -> Settings {
+  NO_FILE_AT_LOAD.store(!path().exists(), Ordering::SeqCst);
   std::fs::read_to_string(path())
     .ok()
     .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
@@ -249,6 +253,17 @@ pub fn current() -> Settings {
 /// Forces the settings to load (and the atomics to be filled) at startup.
 pub fn init() {
   LazyLock::force(&SETTINGS);
+}
+
+/// First run of Choc for this user: there was no settings.json at startup (an update from the
+/// web version keeps its file) and nothing has been saved since. Call after `init`.
+pub fn is_first_run() -> bool {
+  NO_FILE_AT_LOAD.load(Ordering::SeqCst) && !path().exists()
+}
+
+/// Writes the current settings to settings.json (so the next start is not a first run).
+pub fn save_current() -> Result<(), String> {
+  save(&current())
 }
 
 pub fn replace_start() -> bool {

@@ -5,7 +5,7 @@ import { Toggle } from "../widgets/toggle.slint";
 import { MiniBar } from "minibar.slint";
 
 // A colour dot of the accent picker, with the selection ring around the current one.
-component Dot inherits Rectangle {
+export component Dot inherits Rectangle {
     in property <color> c;
     in property <bool> selected;
     width: 28px;

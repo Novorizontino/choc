@@ -372,6 +372,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   install_host();
   settings::init();
   choc_core::autostart::repair();
+  let first_run = settings::is_first_run();
 
   let launcher = LauncherWindow::new()?;
   launcher_view::install(&launcher);
@@ -531,6 +532,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   watch_show();
   updater::check_on_start();
 
+  if first_run {
+    // After the bars are up, so the tour's changes show on them right away.
+    slint::Timer::single_shot(std::time::Duration::from_millis(600), settings_view::open_welcome);
+  }
   slint::run_event_loop_until_quit()?;
   cleanup();
   eprintln!("[exit] clean");
