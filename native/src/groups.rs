@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use choc_core::pinned::PinnedApp;
-use choc_core::windows_list::AppWindow;
+use choc_core::windows_list::{AppWindow, is_web_app_id};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppGroup {
@@ -76,7 +76,13 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
       } else {
         ""
       };
-      if *app_id == p.app_id || (!pin_exe.is_empty() && !exe.is_empty() && base_name(exe) == base_name(pin_exe)) {
+      // A browser pin must not take its web apps (PWAs) by exe, nor a PWA pin the browser.
+      let by_exe = !pin_exe.is_empty()
+        && !exe.is_empty()
+        && base_name(exe) == base_name(pin_exe)
+        && !is_web_app_id(app_id)
+        && !is_web_app_id(&p.app_id);
+      if *app_id == p.app_id || by_exe {
         ws.extend(list.iter().cloned());
         used[i] = true;
       }
@@ -272,6 +278,21 @@ mod tests {
     let g = build_groups(&pins, &ws);
     assert_eq!(g.len(), 1);
     assert!(g[0].running);
+  }
+
+  #[test]
+  fn browser_pin_and_its_web_apps_stay_apart() {
+    let chrome = "c:\\program files\\google\\chrome\\application\\chrome.exe";
+    let pwa = "Chrome._crx_abcdef";
+    let pins = [pin("c", "Chrome", chrome)];
+    let ws = [win(1, "Chrome", chrome, false), win(2, pwa, chrome, false)];
+    let g = build_groups(&pins, &ws);
+    assert_eq!(g.len(), 2);
+    assert_eq!(g[0].windows.iter().map(|w| w.hwnd).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(g[1].key, format!("w:{pwa}"));
+    // A pinned PWA does not take the browser's windows either.
+    let g = build_groups(&[pin("p", pwa, chrome)], &ws);
+    assert_eq!(g[0].windows.iter().map(|w| w.hwnd).collect::<Vec<_>>(), vec![2]);
   }
 
   #[test]

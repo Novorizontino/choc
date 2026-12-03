@@ -51,6 +51,9 @@ pub struct AppInfo {
   pub aumid: Option<String>,
   pub app_id: String,
   pub app_name: String,
+  /// Icon file the window declares for itself (`RelaunchIconResource`, index stripped): Chromium
+  /// web apps (PWAs) point it at the app's own .ico.
+  pub relaunch_icon: Option<String>,
   /// True for UWP / packaged apps, which must be launched through shell:AppsFolder.
   pub packaged: bool,
 }
@@ -59,6 +62,33 @@ const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
   fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
   pid: 5,
 };
+const PKEY_APP_USER_MODEL_RELAUNCH_ICON: PROPERTYKEY = PROPERTYKEY {
+  fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+  pid: 3,
+};
+const PKEY_APP_USER_MODEL_RELAUNCH_NAME: PROPERTYKEY = PROPERTYKEY {
+  fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3),
+  pid: 4,
+};
+
+/// True for the AUMID of a Chromium web app (Chrome, Edge, Brave PWAs): `Chrome._crx_<id>...`.
+/// Such windows run from the browser's exe but are a separate app.
+pub fn is_web_app_id(app_id: &str) -> bool {
+  app_id.contains("_crx_")
+}
+
+/// `C:\x\app.ico,0` -> `C:\x\app.ico`; `@`-resource strings are not files.
+fn icon_file(resource: &str) -> Option<String> {
+  let r = resource.trim();
+  if r.is_empty() || r.starts_with('@') {
+    return None;
+  }
+  let path = match r.rsplit_once(',') {
+    Some((p, idx)) if idx.trim().parse::<i32>().is_ok() => p,
+    _ => r,
+  };
+  Some(path.trim().trim_matches('"').to_string()).filter(|p| !p.is_empty())
+}
 
 /// Last foreground window that does not belong to Choc.
 static LAST_FG: AtomicIsize = AtomicIsize::new(0);
@@ -177,17 +207,24 @@ fn uwp_child_pid(h: HWND, host_pid: u32) -> Option<u32> {
   (ctx.found != 0).then_some(ctx.found)
 }
 
-pub fn window_aumid(h: HWND) -> Option<String> {
+/// (AUMID, relaunch display name, relaunch icon file) a window declares.
+fn window_props(h: HWND) -> (Option<String>, Option<String>, Option<String>) {
   com_init();
   unsafe {
-    let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
-    read_aumid(&store)
+    let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(h) else { return (None, None, None) };
+    let name = read_string(&store, &PKEY_APP_USER_MODEL_RELAUNCH_NAME).filter(|n| !n.starts_with('@'));
+    let icon = read_string(&store, &PKEY_APP_USER_MODEL_RELAUNCH_ICON).and_then(|r| icon_file(&r));
+    (read_aumid(&store), name, icon)
   }
 }
 
 pub fn read_aumid(store: &IPropertyStore) -> Option<String> {
+  read_string(store, &PKEY_APP_USER_MODEL_ID)
+}
+
+fn read_string(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<String> {
   unsafe {
-    let mut pv = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
+    let mut pv = store.GetValue(key).ok()?;
     let s = PropVariantToStringAlloc(&pv).ok();
     let _ = PropVariantClear(&mut pv);
     let s = s?;
@@ -262,12 +299,17 @@ pub fn app_info(h: HWND) -> AppInfo {
   }
   // Explorer windows carry no explicit AUMID, but the shell (and the File Explorer pin) group
   // them under its implicit one; without this a pinned File Explorer gets a second icon.
-  let aumid = window_aumid(h).or_else(|| {
+  let (aumid, relaunch_name, relaunch_icon) = window_props(h);
+  let aumid = aumid.or_else(|| {
     exe_lower.ends_with(r"\windows\explorer.exe").then(|| "Microsoft.Windows.Explorer".to_string())
   });
   let app_id = aumid.clone().unwrap_or_else(|| exe_lower.clone());
-  let app_name = if exe.is_empty() { window_title(h) } else { app_name_for(&exe) };
-  AppInfo { exe: exe_lower, aumid, app_id, app_name, packaged }
+  let app_name = match relaunch_name {
+    Some(n) => n,
+    None if exe.is_empty() => window_title(h),
+    None => app_name_for(&exe),
+  };
+  AppInfo { exe: exe_lower, aumid, app_id, app_name, relaunch_icon, packaged }
 }
 
 fn own_exe() -> Option<String> {
@@ -287,6 +329,10 @@ pub fn icon_key_for(info: &AppInfo, window: Option<isize>) -> String {
   let mut parts = Vec::new();
   if let Some(a) = &info.aumid {
     parts.push(format!("aumid:{a}"));
+  }
+  // Before the exe: a PWA's exe is the browser, whose icon is not the app's.
+  if let Some(i) = &info.relaunch_icon {
+    parts.push(format!("path:{i}"));
   }
   if !info.exe.is_empty() && !info.packaged {
     parts.push(format!("path:{}", info.exe));
@@ -629,6 +675,20 @@ pub fn read_lnk(lnk: &str) -> Option<LnkInfo> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn icon_file_strips_the_index() {
+    assert_eq!(super::icon_file(r"C:\a b\app.ico,0").as_deref(), Some(r"C:\a b\app.ico"));
+    assert_eq!(super::icon_file(r"C:\x\app.ico").as_deref(), Some(r"C:\x\app.ico"));
+    assert_eq!(super::icon_file("@shell32.dll,-21"), None);
+    assert_eq!(super::icon_file(""), None);
+  }
+
+  #[test]
+  fn web_app_ids() {
+    assert!(super::is_web_app_id("Chrome._crx_abcdef.UserData.Profile1"));
+    assert!(!super::is_web_app_id("Chrome"));
+  }
+
   #[test]
   fn select_args_quotes_the_path() {
     assert_eq!(super::select_args(r"C:\Program Files\x.exe"), r#"/select,"C:\Program Files\x.exe""#);
