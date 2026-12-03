@@ -145,7 +145,11 @@ fn dock_ladder(rest: u32, max: f32, step: u32) -> Vec<u32> {
 fn icon_sizes(scale: f32) -> Vec<u32> {
   let style = settings::bar_style();
   let rest = icon_pixels_for(style, settings::bar_height(), scale);
-  if matches!(style, DOCK_STYLE | settings::MAC_STYLE) { dock_ladder(rest, DOCK_MAX, LADDER_STEP) } else { vec![rest] }
+  match style {
+    DOCK_STYLE => dock_ladder(rest, DOCK_MAX, LADDER_STEP),
+    settings::MAC_STYLE => dock_ladder(rest, settings::MAC_DOCK_MAG as f32, LADDER_STEP),
+    _ => vec![rest],
+  }
 }
 
 /// Key of one size of an icon in the cache.
@@ -540,6 +544,7 @@ impl Controller {
       bar.set_gap_out(spec.gaps.0 as f32);
       bar.set_gap_in(spec.gaps.1 as f32);
       bar.set_apps_only(spec.apps_only);
+      bar.set_dock_max(if spec.apps_only { settings::MAC_DOCK_MAG as f32 } else { DOCK_MAX });
       // The mac menu bar has no app buttons (they are the dock's).
       bar.set_hide_apps(slot.role == Role::MenuBar);
       bar.set_menu_bar(slot.role == Role::MenuBar);
@@ -1337,5 +1342,9 @@ mod tests {
     assert!(dock_ladder(150, 1.4, 2).iter().all(|&s| s <= ICON_MAX_PX + 1));
     assert_eq!(dock_ladder(ICON_MAX_PX, 1.4, 2), vec![ICON_MAX_PX]);
     assert_eq!(dock_ladder(20, 1.0, 2), vec![20]);
+    // The mac dock: 39 px at rest (56 * 0.7 at 100 %) up to 39 * 1.7 = 66.3 -> 66, in 2 px steps.
+    let m = dock_ladder(39, settings::MAC_DOCK_MAG as f32, 2);
+    assert_eq!((m[0], *m.last().unwrap(), m.len()), (39, 67, 15));
+    assert!(*m.last().unwrap() as f64 >= 39.0 * settings::MAC_DOCK_MAG - 1.0);
   }
 }

@@ -234,6 +234,8 @@ export component Bar inherits Window {
     // The mac style's windows: the dock shows only the app buttons (in its capsule look), the
     // menu bar none (they are the dock's).
     in property <bool> apps-only;
+    // Dock magnification under the pointer (1.4, the mac dock 1.7: settings::MAC_DOCK_MAG).
+    in property <float> dock-max: 1.4;
     in property <bool> hide-apps;
     // The mac menu bar's own layout: Choc logo, the app in front (`app-name`), its menus, and
     // the tray group on the right.
@@ -698,6 +700,8 @@ export component Bar inherits Window {
                 apps: root.apps;
                 look: cap.look;
                 packed: root.bar-style != 1;
+                dock-max: root.dock-max;
+                wide-gap: root.apps-only;
                 align-left: root.align-left;
                 window-extent: cap.ext;
                 vertical: root.vertical;

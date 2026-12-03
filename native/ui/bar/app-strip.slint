@@ -26,6 +26,9 @@ export component AppStrip inherits Rectangle {
     // their own), so they start at its first pixel instead of being centred.
     in property <int> look: 0;
     in property <bool> packed;
+    // Dock: magnification under the pointer, and wider spacing (the mac dock).
+    in property <float> dock-max: 1.4;
+    in property <bool> wide-gap;
     callback app-clicked(int, length, length);
     callback app-middle(int);
     // Right-click: the index and the button's centre (logical px in the window).
@@ -42,7 +45,7 @@ export component AppStrip inherits Rectangle {
     // Along-length and thickness of a button, and the gap between buttons.
     property <length> cell: root.look == 0 ? (root.vertical ? Theme.btn : Theme.app-w) : root.look == 1 ? BarLook.sq : BarLook.dock-ico;
     property <length> cell-t: root.look == 0 ? Theme.btn : root.look == 1 ? BarLook.sq : Theme.bar-h;
-    property <length> cell-gap: root.look == 0 ? 4px : root.look == 1 ? BarLook.sq-gap : BarLook.dock-gap;
+    property <length> cell-gap: root.look == 0 ? 4px : root.look == 1 ? BarLook.sq-gap : (root.wide-gap ? BarLook.dock-gap-mac : BarLook.dock-gap);
     out property <length> slot: root.cell + root.cell-gap;
     out property <length> content-len: root.apps.length * root.slot - root.cell-gap;
     property <length> extent: root.vertical ? root.height : root.width;
@@ -62,8 +65,9 @@ export component AppStrip inherits Rectangle {
     property <length> ptr: 0px;
 
     // The dock's icons overflow the capsule towards the screen interior: no clip, unless the
-    // apps do not fit and spill along the strip.
-    clip: root.look != 2 || root.content-len > root.extent;
+    // apps do not fit and spill along the strip (content-len does not depend on the magnification;
+    // 1 px of tolerance against rounding).
+    clip: root.look != 2 || root.content-len > root.extent + 1px;
 
     function cancel-drag() {
         root.drag-index = -1;
@@ -84,10 +88,10 @@ export component AppStrip inherits Rectangle {
 
     for app[i] in root.apps: Rectangle {
         // Visual offset along the strip while a drag is in progress.
-        // Dock: 1 .. BarLook.dock-max by the distance to the pointer (a cosine bump).
+        // Dock: 1 .. dock-max by the distance to the pointer (a cosine bump).
         property <length> dist: root.ptr - (root.origin + i * root.slot + root.cell / 2);
         property <float> mag: (root.look == 2 && root.hover-i >= 0 && root.drag-index < 0)
-            ? 1 + (BarLook.dock-max - 1) * 0.5 * (1 + Math.cos(min(1.0, Math.abs(self.dist) / (BarLook.dock-reach * root.slot)) * 180deg))
+            ? 1 + (root.dock-max - 1) * 0.5 * (1 + Math.cos(min(1.0, Math.abs(self.dist) / (BarLook.dock-reach * root.slot)) * 180deg))
             : 1;
         animate mag { duration: 90ms; easing: ease-out; }
         property <length> shift: root.drag-index < 0 ? 0px

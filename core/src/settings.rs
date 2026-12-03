@@ -87,6 +87,22 @@ pub const MAC_STYLE: usize = 6;
 pub const MENU_BAR_HEIGHT: f64 = 30.0;
 /// Logical height of the mac style's dock (fixed, whatever the bar height setting says).
 pub const MAC_DOCK_HEIGHT: f64 = 56.0;
+/// Magnification of the mac dock's icon under the pointer (the plain dock style uses 1.4).
+pub const MAC_DOCK_MAG: f64 = 1.7;
+/// Room kept above the largest magnified icon inside the dock window, logical px.
+const MAC_DOCK_OVERFLOW_MARGIN: f64 = 4.0;
+
+/// How far the fully magnified icon of the mac dock rises above its capsule, logical px: the
+/// icon (0.7 of the height, `BarLook.dock-ico`) times the magnification, plus its distance from
+/// the capsule's screen-side edge (0.17 of the height, `BarLook.dock-m`), minus the capsule.
+pub fn mac_dock_overflow() -> f64 {
+  MAC_DOCK_HEIGHT * (0.17 + 0.7 * MAC_DOCK_MAG - 1.0)
+}
+
+/// The mac dock's inner gap (capsule to the rest of the screen): holds the overflow plus a margin.
+pub fn mac_dock_gap_in() -> f64 {
+  mac_dock_overflow().ceil() + MAC_DOCK_OVERFLOW_MARGIN
+}
 
 /// What a bar window is. The mac style shows two windows per monitor, every other style one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -152,7 +168,7 @@ pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height
       edge: EDGE_BOTTOM,
       height: MAC_DOCK_HEIGHT,
       style: DOCK_STYLE,
-      gaps: bar_gaps("dock"),
+      gaps: (bar_gaps("dock").0, mac_dock_gap_in()),
       auto_hide: true,
       apps_only: true,
     },
@@ -542,8 +558,10 @@ mod tests {
         assert_eq!((m.edge, m.auto_hide, m.apps_only, m.style, m.gaps), (EDGE_TOP, false, false, 0, (0.0, 0.0)));
         assert_eq!(m.thickness(), MENU_BAR_HEIGHT);
         let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0);
-        assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, 10.0)));
-        assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 56.0 + 18.0));
+        assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, mac_dock_gap_in())));
+        assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 56.0 + 8.0 + 25.0));
+        // The magnified icon fits in the inner gap, with the margin to spare.
+        assert!(mac_dock_overflow() + 3.0 <= d.gaps.1);
       }
     }
   }

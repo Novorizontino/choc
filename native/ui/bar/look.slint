@@ -18,10 +18,13 @@ export global BarLook {
     // Dock: base icon, gap between icons, distance from the capsule's screen-side edge to the
     // icon, the dot under the icon, and the magnification of the icon under the pointer. The
     // magnified icon (dock-ico * dock-max) overflows the capsule towards the screen interior
-    // by m + ico * max - bar-h, which the inner gap of the window must hold: 0.15 of the bar, at
-    // 8.4 px at the mac dock's fixed 56 px (settings::MAC_DOCK_HEIGHT), the maximum, inside the dock's 10 px (settings::bar_gaps).
+    // by m + ico * max - bar-h, which the inner gap of the window must hold: 8.4 px at 56 px for the
+    // plain dock (inside its 10 px, settings::bar_gaps), 20.2 px for the mac dock at 1.7 (settings::mac_dock_gap_in).
     out property <length> dock-ico: Theme.bar-h * 0.7;
     out property <length> dock-gap: Theme.bar-h * 0.15;
+    // The mac dock spaces its icons wider (and magnifies up to Bar.dock-max, 1.7 there: its inner
+    // gap holds the overflow, see settings::mac_dock_gap_in).
+    out property <length> dock-gap-mac: Theme.bar-h * 0.26;
     out property <length> dock-m: Theme.bar-h * 0.17;
     out property <length> dock-dot: max(3px, Theme.bar-h * 0.08);
     out property <length> dock-dot-m: Theme.bar-h * 0.05;
