@@ -81,12 +81,17 @@ pub fn decode_data_url(url: &str) -> Option<(u32, u32, Vec<u8>)> {
 }
 
 /// Area-average (box filter) resize of a straight-alpha RGBA image to `dst` x `dst`, averaging in
-/// premultiplied space so transparent pixels don't bleed their colour. Upscales by nearest
-/// neighbour (icons are always drawn smaller than the 64 px source).
+/// premultiplied space so transparent pixels don't bleed their colour. A source smaller than
+/// `dst` (a 32 px window icon on a high-DPI bar) is upscaled bilinearly instead, as a box filter
+/// would make it blocky.
 pub fn resize_square(src_w: u32, src_h: u32, rgba: &[u8], dst: u32) -> Vec<u8> {
   let (sw, sh, d) = (src_w as usize, src_h as usize, dst as usize);
   let mut out = vec![0u8; d * d * 4];
   if sw == 0 || sh == 0 || d == 0 || rgba.len() < sw * sh * 4 {
+    return out;
+  }
+  if sw < d || sh < d {
+    bilinear(sw, sh, rgba, d, &mut out);
     return out;
   }
   for oy in 0..d {
@@ -118,6 +123,39 @@ pub fn resize_square(src_w: u32, src_h: u32, rgba: &[u8], dst: u32) -> Vec<u8> {
     }
   }
   out
+}
+
+/// Bilinear resize of a straight-alpha RGBA image to `d` x `d` into `out`, in premultiplied space
+/// (pixel centres aligned, edges clamped).
+fn bilinear(sw: usize, sh: usize, rgba: &[u8], d: usize, out: &mut [u8]) {
+  let px = |x: usize, y: usize| {
+    let i = (y * sw + x) * 4;
+    let a = rgba[i + 3] as f32 / 255.0;
+    [rgba[i] as f32 * a, rgba[i + 1] as f32 * a, rgba[i + 2] as f32 * a, a]
+  };
+  let coord = |o: usize, s: usize| {
+    let f = ((o as f32 + 0.5) * s as f32 / d as f32 - 0.5).clamp(0.0, (s - 1) as f32);
+    let i = f.floor() as usize;
+    (i, (i + 1).min(s - 1), f - i as f32)
+  };
+  for oy in 0..d {
+    let (y0, y1, ty) = coord(oy, sh);
+    for ox in 0..d {
+      let (x0, x1, tx) = coord(ox, sw);
+      let (a, b, c, e) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+      let mut v = [0f32; 4];
+      for k in 0..4 {
+        v[k] = (a[k] * (1.0 - tx) + b[k] * tx) * (1.0 - ty) + (c[k] * (1.0 - tx) + e[k] * tx) * ty;
+      }
+      let o = (oy * d + ox) * 4;
+      if v[3] > 0.0 {
+        for k in 0..3 {
+          out[o + k] = (v[k] / v[3]).round().clamp(0.0, 255.0) as u8;
+        }
+        out[o + 3] = (v[3] * 255.0).round().clamp(0.0, 255.0) as u8;
+      }
+    }
+  }
 }
 
 /// Loads and scales the icon behind `icon_key`. Blocking (Shell calls): run it on a worker.
@@ -168,6 +206,28 @@ mod tests {
     // a pixel straddling the edge stays red, not darkened by the transparent side
     let mid = ((16 / 2 - 1) * 4) as usize;
     assert_eq!(&out[mid..mid + 4], &[200, 10, 20, 255]);
+  }
+
+  #[test]
+  fn upscale_blends_instead_of_repeating_pixels() {
+    // 2x1: opaque black, opaque white.
+    let src = [0, 0, 0, 255, 255, 255, 255, 255];
+    let out = resize_square(2, 1, &src, 4);
+    let row: Vec<u8> = out[..16].chunks(4).map(|p| p[0]).collect();
+    // Ends keep their colour; the two middle pixels are blends, not copies.
+    assert_eq!((row[0], row[3]), (0, 255));
+    assert!(row[1] > 0 && row[1] < 128 && row[2] > 128 && row[2] < 255, "{row:?}");
+    assert!(out.chunks(4).all(|p| p[3] == 255));
+  }
+
+  #[test]
+  fn upscale_does_not_bleed_transparent_colour() {
+    // Opaque red next to transparent black: the blend fades the alpha, the colour stays red.
+    let src = [200, 10, 20, 255, 0, 0, 0, 0];
+    let out = resize_square(2, 1, &src, 4);
+    let p = &out[8..12];
+    assert_eq!(&p[..3], &[200, 10, 20]);
+    assert!(p[3] > 0 && p[3] < 255);
   }
 
   #[test]

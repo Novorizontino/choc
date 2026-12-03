@@ -5,7 +5,8 @@ export global Theme {
     in-out property <length> bar-h: 40px;
     out property <length> btn: bar-h * 0.82;
     out property <length> ico: bar-h * 0.6;
-    out property <length> ico-sm: bar-h * 0.4;
+    // Status icons: never under 16 px (the Windows tray size), whole pixels so the strokes stay crisp.
+    out property <length> ico-sm: max(16px, Math.round(bar-h * 0.4 / 1px) * 1px);
     out property <length> app-w: bar-h * 0.95;
     out property <length> pad: bar-h * 0.15;
 

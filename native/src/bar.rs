@@ -107,15 +107,25 @@ fn escape_down() -> bool {
   (unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) } as u16) & 0x8000 != 0
 }
 
-/// Physical pixels of an icon: the logical icon size times the display scale.
-/// The dock style draws its icons up to 0.83 of the bar height (magnified), so it renders them
-/// larger.
+/// Physical pixels of an icon: the logical size the bar style draws it at (app-button.slint:
+/// Theme.ico, BarLook.f-ico) times the display scale. The bar draws the bitmap 1:1 when it
+/// matches, as the software renderer scales images by nearest neighbour. The dock draws its icons
+/// up to 0.83 of the bar height (magnified), so it renders them larger.
 pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
-  let (factor, max) = if settings::bar_style() == DOCK_STYLE { (0.85, 80) } else { (0.6, 64) };
+  icon_pixels_for(settings::bar_style(), bar_h, scale)
+}
+
+fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
+  let (factor, max) = match style {
+    DOCK_STYLE => (0.85, 80),
+    FLOATING_STYLE => (0.44, 64),
+    _ => (0.6, 64),
+  };
   ((bar_h * factor * scale as f64).round() as u32).clamp(16, max)
 }
 
-/// Index of the dock in `settings::BAR_STYLES`.
+/// Indexes of the floating bar and the dock in `settings::BAR_STYLES`.
+const FLOATING_STYLE: usize = 1;
 const DOCK_STYLE: usize = 2;
 
 /// Creates the controller (it has no bars yet: `layout::apply_layout` adds one per monitor),
@@ -1113,4 +1123,19 @@ fn launch(target: String) {
       eprintln!("[bar] launch failed: {e}");
     }
   });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn icon_bitmap_matches_the_size_each_style_draws() {
+    // Classic draws Theme.ico (0.6), floating BarLook.f-ico (0.44): 1:1 at 40 px and 100 %.
+    assert_eq!(icon_pixels_for(0, 40.0, 1.0), 24);
+    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.0), 18);
+    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 26);
+    // The dock renders for its magnified size.
+    assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 34);
+  }
 }

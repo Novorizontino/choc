@@ -11,7 +11,7 @@ export component Clock inherits GlassButton {
     in property <string> date;
     in property <bool> stacked;
 
-    property <length> v-font: clamp(Theme.bar-h * 0.3, 11px, 14px);
+    property <length> v-font: clamp(Theme.bar-h * 0.33, 12px, 15px);
     property <length> pad: Theme.bar-h * 0.25;
 
     clip: true;
@@ -35,7 +35,7 @@ export component Clock inherits GlassButton {
         text: root.date;
         color: Theme.text;
         opacity: 0.8;
-        font-size: max(root.v-font * 0.85, 9px);
+        font-size: max(root.v-font * 0.85, 10.5px);
         font-weight: 500;
         horizontal-alignment: right;
     }

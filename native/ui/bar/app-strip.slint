@@ -110,13 +110,16 @@ export component AppStrip inherits Rectangle {
             animate x, y { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
         }
         ta := TouchArea {
-            // The dock's areas cover the gaps too, so the pointer is always over one.
-            property <length> lead-gap: root.look == 2 ? root.cell-gap / 2 : 0px;
-            property <length> along: root.look == 2 ? root.slot : root.cell;
-            x: root.vertical ? (root.width - root.cell-t) / 2 : root.origin + i * root.slot - self.lead-gap;
-            y: root.vertical ? root.origin + i * root.slot - self.lead-gap : (root.height - root.cell-t) / 2;
-            width: root.vertical ? root.cell-t : self.along;
-            height: root.vertical ? self.along : root.cell-t;
+            // The areas cover the gaps too, so the pointer between two buttons is always over
+            // one. Classic: they also span the bar's whole thickness, so a click on the screen's
+            // edge pixel hits the button (the strip is as thick as the bar there).
+            property <length> lead-gap: root.cell-gap / 2;
+            property <length> along: root.slot;
+            property <length> thick: root.look == 0 ? (root.vertical ? root.width : root.height) : root.cell-t;
+            x: root.vertical ? (root.width - self.thick) / 2 : root.origin + i * root.slot - self.lead-gap;
+            y: root.vertical ? root.origin + i * root.slot - self.lead-gap : (root.height - self.thick) / 2;
+            width: root.vertical ? self.thick : self.along;
+            height: root.vertical ? self.along : self.thick;
             property <length> delta: root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x;
             property <length> across: root.vertical ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y;
             pointer-event(e) => {

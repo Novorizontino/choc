@@ -9,11 +9,14 @@ export component GlassSurface inherits Rectangle {
     in property <bool> danger;
     // No hover / active fill (the caller draws its own).
     in property <bool> bare;
+    // Shrinks while pressed. Off where a bitmap is drawn: the software renderer scales images by
+    // nearest neighbour, so any scale other than 1 makes an app icon jagged.
+    in property <bool> press-scale: true;
     property <bool> lit: hovered || active;
 
     border-radius: self.height / 2;
-    transform-scale-x: pressed ? 0.94 : 1;
-    transform-scale-y: pressed ? 0.94 : 1;
+    transform-scale-x: pressed && press-scale ? 0.94 : 1;
+    transform-scale-y: pressed && press-scale ? 0.94 : 1;
     animate transform-scale-x, transform-scale-y { duration: pressed ? 60ms : Theme.dur-1; easing: ease-out; }
 
     Rectangle {
@@ -38,9 +41,16 @@ export component GlassButton inherits GlassSurface {
     callback clicked();
     callback pointer-event(event: PointerEvent);
     callback scrolled(event: PointerScrollEvent) -> EventResult;
+    // How far the clickable area reaches past each side of the pill. A classic bar sets the
+    // thickness left between the pill and the bar's ends, so a click on the screen's edge pixel
+    // still hits the button (Fitts' law, like the Windows taskbar).
+    in property <length> reach-l;
+    in property <length> reach-r;
+    in property <length> reach-t;
+    in property <length> reach-b;
     out property <bool> has-hover: ta.has-hover;
-    out property <length> mouse-x: ta.mouse-x;
-    out property <length> mouse-y: ta.mouse-y;
+    out property <length> mouse-x: ta.mouse-x - root.reach-l;
+    out property <length> mouse-y: ta.mouse-y - root.reach-t;
 
     height: Theme.btn;
     min-width: self.height;
@@ -48,6 +58,10 @@ export component GlassButton inherits GlassSurface {
     pressed: ta.pressed;
 
     ta := TouchArea {
+        x: -root.reach-l;
+        y: -root.reach-t;
+        width: root.width + root.reach-l + root.reach-r;
+        height: root.height + root.reach-t + root.reach-b;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
         pointer-event(e) => { root.pointer-event(e); }

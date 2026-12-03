@@ -21,6 +21,7 @@ export component AppButton inherits GlassSurface {
     height: root.look == 0 ? Theme.btn : root.look == 1 ? BarLook.sq : (vertical ? BarLook.dock-ico : Theme.bar-h);
     border-radius: root.look == 1 ? BarLook.sq * 0.31 : self.height / 2;
     bare: root.look != 0;
+    press-scale: false;
     active: item.active;
     opacity: dragging ? 0.9 : 1;
 
@@ -30,10 +31,24 @@ export component AppButton inherits GlassSurface {
         ? (root.item.running ? BarLook.dock-dot : 0px)
         : root.look == 1
         ? (!root.item.running ? 0px : root.item.active ? BarLook.f-ind-active : root.item.multi ? BarLook.f-ind-multi : BarLook.f-ind)
-        : (!root.item.running ? 0px : root.item.active ? 16px : root.item.multi ? 8px : 4px);
+        : (!root.item.running ? 0px : root.item.active ? 16px : root.item.multi ? 10px : 6px);
     // Its thickness.
     property <length> ind-t: root.look == 2 ? BarLook.dock-dot : root.look == 1 ? BarLook.f-ind-t : 3px;
     property <length> isize: root.look == 0 ? Theme.ico : root.look == 1 ? BarLook.f-ico : BarLook.dock-ico * root.mag;
+    // The software renderer scales images by nearest neighbour, so the icon is drawn at exactly
+    // its bitmap's size (Rust renders it for this size and the display scale) on whole physical
+    // pixels. The dock scales anyway (magnification); a bitmap made for another monitor's scale
+    // (one cache for all the bars) falls back to the logical size.
+    property <length> natural: root.item.icon.width * 1phx;
+    property <bool> exact: root.look != 2 && root.item.has-icon && Math.abs((root.natural - root.isize) / 1phx) <= 1.5;
+    property <length> box: root.exact ? root.natural : root.isize;
+    // `v` (relative to this button) moved to the nearest whole physical pixel of the window.
+    function snap-x(v: length) -> length {
+        Math.round((root.absolute-position.x + v) / 1phx) * 1phx - root.absolute-position.x
+    }
+    function snap-y(v: length) -> length {
+        Math.round((root.absolute-position.y + v) / 1phx) * 1phx - root.absolute-position.y
+    }
 
     // Floating: the fill behind the icon.
     if root.look == 1: Rectangle {
@@ -42,23 +57,23 @@ export component AppButton inherits GlassSurface {
         animate background { duration: Theme.dur-2; }
     }
 
-    // The icon lifts (towards the screen) and grows on hover (spring), and shrinks while pressed.
-    // Dock: it stays at its place on the screen side and grows towards the screen interior.
+    // The icon lifts towards the screen on hover (spring) and settles back while pressed; it is
+    // never scaled (see `exact`). Dock: it stays at its place on the screen side and grows towards
+    // the screen interior.
+    property <length> lift-anim: root.lift;
+    animate lift-anim {
+        duration: root.pressed ? 60ms : Theme.dur-2;
+        easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
+    }
     icon-box := Rectangle {
         x: root.look == 2
             ? (root.vertical ? (root.edge == 2 ? parent.width - BarLook.dock-m - self.width : BarLook.dock-m) : (parent.width - self.width) / 2)
-            : (parent.width - self.width) / 2 + (root.vertical ? (root.edge == 2 ? -root.lift : root.lift) : 0px);
+            : root.snap-x((parent.width - self.width) / 2 + (root.vertical ? (root.edge == 2 ? -root.lift-anim : root.lift-anim) : 0px));
         y: root.look == 2
             ? (root.vertical ? (parent.height - self.height) / 2 : (root.edge == 3 ? parent.height - BarLook.dock-m - self.height : BarLook.dock-m))
-            : (parent.height - self.height) / 2 + (root.vertical ? 0px : -root.lift);
-        width: root.isize;
-        height: root.isize;
-        transform-scale-x: root.pressed ? 0.92 : (root.hovered && root.look != 2) ? 1.06 : 1;
-        transform-scale-y: root.pressed ? 0.92 : (root.hovered && root.look != 2) ? 1.06 : 1;
-        animate x, y, transform-scale-x, transform-scale-y {
-            duration: root.look == 2 ? 0ms : root.pressed ? 60ms : Theme.dur-2;
-            easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
-        }
+            : root.snap-y((parent.height - self.height) / 2 + (root.vertical ? 0px : -root.lift-anim));
+        width: root.box;
+        height: root.box;
         if root.item.has-icon: Image {
             width: 100%;
             height: 100%;
