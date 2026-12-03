@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
   EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_UNCLOAKED,
   EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumChildWindows, EnumWindows,
   GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-  GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, KillTimer, MSG, PostMessageW, SW_MINIMIZE,
+  GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsZoomed, IsWindowVisible, KillTimer, MSG, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE,
   SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, SetTimer, ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT,
   WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_TIMER, WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
@@ -491,6 +491,29 @@ pub fn minimize_window(hwnd: isize) {
   }
 }
 
+/// Whether the window is maximized.
+pub fn is_maximized(hwnd: isize) -> bool {
+  unsafe { IsZoomed(crate::hwnd(hwnd)).as_bool() }
+}
+
+/// Maximizes the window, or restores it when it already is maximized.
+pub fn toggle_maximize(hwnd: isize) {
+  let cmd = if is_maximized(hwnd) { SW_RESTORE } else { SW_MAXIMIZE };
+  unsafe {
+    let _ = ShowWindowAsync(crate::hwnd(hwnd), cmd);
+  }
+}
+
+/// The arguments that make Explorer open the folder of `path` with the file selected.
+pub fn select_args(path: &str) -> String {
+  format!("/select,\"{path}\"")
+}
+
+/// Opens Explorer on the folder of `path` with the file selected. Blocking.
+pub fn reveal_in_folder(path: &str) -> Result<(), String> {
+  crate::shellexec::open("explorer.exe", Some(&select_args(path)), None).map_err(|e| e.to_string())
+}
+
 pub fn close_window(hwnd: isize) {
   unsafe {
     let _ = PostMessageW(Some(crate::hwnd(hwnd)), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -606,6 +629,11 @@ pub fn read_lnk(lnk: &str) -> Option<LnkInfo> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn select_args_quotes_the_path() {
+    assert_eq!(super::select_args(r"C:\Program Files\x.exe"), r#"/select,"C:\Program Files\x.exe""#);
+  }
+
   use super::*;
 
   fn lnk(path: &str, args: &str, dir: &str) -> Option<LnkInfo> {

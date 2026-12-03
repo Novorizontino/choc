@@ -26,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_A, VK_D, 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
 use crate::popups::{self, Anchor, PopupKind};
-use crate::{AppItem, Bar, Theme, appbar, clock, dwm, status, theme};
+use crate::{AppItem, Bar, Theme, appbar, clock, dwm, menu_bar, status, theme};
 
 const ICON_CACHE_CAP: usize = 160;
 const ICON_RETRY: Duration = Duration::from_secs(15);
@@ -416,6 +416,9 @@ impl Controller {
   fn push_state(&self, bar: &Bar) {
     let hidden = self.st.borrow().taskbar_hidden;
     bar.set_taskbar_hidden(hidden);
+    let groups = &self.st.borrow().groups;
+    bar.set_app_name(menu_bar::active_name(groups).into());
+    bar.set_has_app(menu_bar::active_group(groups).is_some());
     self.refresh_status();
   }
 
@@ -446,6 +449,10 @@ impl Controller {
     {
       let (c, dev) = (self.clone(), dev.clone());
       bar.on_app_clicked(move |i, x, y| c.app_clicked(i, &dev, role, x, y));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_menu_clicked(move |i, x, y| c.menu_bar_clicked(i, &dev, role, x, y));
     }
     on!(on_app_middle, |c, i| c.app_middle(i));
     {
@@ -505,6 +512,7 @@ impl Controller {
       bar.set_apps_only(spec.apps_only);
       // The mac menu bar has no app buttons (they are the dock's).
       bar.set_hide_apps(slot.role == Role::MenuBar);
+      bar.set_menu_bar(slot.role == Role::MenuBar);
       bar.set_show_search(s.show_search_button);
       bar.set_show_task_view(s.show_task_view_button);
       bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
@@ -708,7 +716,16 @@ impl Controller {
     } else {
       self.model.set_vec(items);
     }
+    let name: SharedString = menu_bar::active_name(&new_groups).into();
+    let has_app = menu_bar::active_group(&new_groups).is_some();
     self.st.borrow_mut().groups = new_groups;
+    // The menu bar names the app in front (is_active changes with every foreground event).
+    self.each(|bar| {
+      if bar.get_app_name() != name {
+        bar.set_app_name(name.clone());
+      }
+      bar.set_has_app(has_app);
+    });
     // The group of an open context menu may be gone (window closed, unpinned).
     let menu_gone = {
       let st = self.st.borrow();
@@ -876,6 +893,70 @@ impl Controller {
       on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_chosen(&key, id))),
     };
     crate::context_menu::show(menu, anchor);
+  }
+
+  /// Click on title `i` of the menu bar on `device` (centre `(x, y)` logical px): opens that menu
+  /// below it for the app in front, or closes it when it is the one open. The bar never takes
+  /// the activation, so the foreground window is still the target.
+  fn menu_bar_clicked(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
+    let Ok(menu_idx) = usize::try_from(i) else { return };
+    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
+    let (key, hwnd, exe) = {
+      let st = self.st.borrow();
+      let Some(g) = menu_bar::active_group(&st.groups) else { return };
+      let Some(w) = menu_bar::active_window(g) else { return };
+      (g.key.clone(), w.hwnd, w.exe.clone())
+    };
+    let items = menu_bar::items(menu_idx, windows_list::is_maximized(hwnd), !exe.is_empty());
+    {
+      let mut st = self.st.borrow_mut();
+      st.menu_key = Some(key.clone());
+      st.menu_bar = Some((device.to_string(), role));
+    }
+    let menu = crate::context_menu::Menu {
+      heading: String::new(),
+      icon: None,
+      items,
+      on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_bar_chosen(&key, hwnd, id))),
+    };
+    crate::context_menu::show_for(menu, anchor, &format!("menubar:{i}"));
+  }
+
+  /// An entry of a menu-bar menu was chosen: it acts on the window `hwnd` (the app in front when
+  /// the menu opened) or on every window of its group `key`.
+  fn menu_bar_chosen(&self, key: &str, hwnd: isize, id: &str) {
+    {
+      let mut st = self.st.borrow_mut();
+      st.menu_bar = None;
+      st.menu_key = None;
+    }
+    let Some(g) = self.st.borrow().groups.iter().find(|g| g.key == key).cloned() else { return };
+    match id {
+      menu_bar::NEW_WINDOW => {
+        if let Some(target) = groups::launch_target(&g) {
+          launch(target);
+        }
+      }
+      menu_bar::REVEAL => {
+        if let Some(w) = g.windows.iter().find(|w| w.hwnd == hwnd).filter(|w| !w.exe.is_empty()) {
+          let exe = w.exe.clone();
+          spawn("reveal", move || {
+            if let Err(e) = windows_list::reveal_in_folder(&exe) {
+              eprintln!("[bar] reveal failed: {e}");
+            }
+          });
+        }
+      }
+      menu_bar::CLOSE => windows_list::close_window(hwnd),
+      menu_bar::MINIMIZE => windows_list::minimize_window(hwnd),
+      menu_bar::MAXIMIZE => windows_list::toggle_maximize(hwnd),
+      menu_bar::CLOSE_ALL => {
+        for w in &g.windows {
+          windows_list::close_window(w.hwnd);
+        }
+      }
+      _ => {}
+    }
   }
 
   /// Hides the app context menu (another bar action, its group is gone, its bar removed).

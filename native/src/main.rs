@@ -25,6 +25,7 @@ mod icon_cache;
 mod launcher;
 mod launcher_view;
 mod layout;
+mod menu_bar;
 mod menus;
 mod popups;
 mod quick_view;
