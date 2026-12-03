@@ -271,6 +271,21 @@ pub fn open() {
   view.show();
 }
 
+/// The bar's gear: closes the window when it is on screen (not minimized), else opens it. UI thread.
+pub fn toggle() {
+  let h = hwnd();
+  let shown = h != 0 && {
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
+    let w = windows::Win32::Foundation::HWND(h as *mut _);
+    unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() }
+  };
+  if shown {
+    with_view(|v| v.close());
+  } else {
+    open();
+  }
+}
+
 /// Opens the settings window on the first-run tour (welcome.slint). UI thread.
 pub fn open_welcome() {
   let existing = VIEW.with(|v| v.borrow().clone());
@@ -441,16 +456,17 @@ impl View {
         v.win.window().with_winit_window(|w| w.set_minimized(true));
       })
     });
-    win.on_close(|| {
-      with_view(|v| {
-        // Closing the tour counts as skipping it.
-        if v.win.global::<Ctl>().get_wizard() >= 0 {
-          v.finish_wizard(false, false);
-        } else {
-          let _ = v.win.hide();
-        }
-      })
-    });
+    win.on_close(|| with_view(|v| v.close()));
+  }
+
+  /// The title bar's close button and the bar's gear: hides the window.
+  fn close(&self) {
+    // Closing the tour counts as skipping it.
+    if self.win.global::<Ctl>().get_wizard() >= 0 {
+      self.finish_wizard(false, false);
+    } else {
+      let _ = self.win.hide();
+    }
   }
 
   /// Ends the first-run tour: applies the start-with-Windows choice when it was completed, saves

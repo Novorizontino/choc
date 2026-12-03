@@ -450,7 +450,7 @@ impl Controller {
     }
     on!(on_gear_clicked, |c| {
       c.close_menu();
-      crate::settings_view::open();
+      crate::settings_view::toggle();
     });
     on!(on_taskbar_toggle_clicked, |c| c.taskbar_toggle());
     on!(on_sliver_clicked, |c| {
