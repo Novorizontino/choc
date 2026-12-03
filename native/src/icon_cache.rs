@@ -165,6 +165,13 @@ pub fn load(icon_key: &str, px: u32) -> Option<IconPixels> {
   Some(IconPixels { size: px, rgba: resize_square(w, h, &rgba, px) })
 }
 
+/// Like `load`, for several sizes of one icon (decoded once). Blocking: run it on a worker.
+pub fn load_many(icon_key: &str, sizes: &[u32]) -> Option<Vec<IconPixels>> {
+  let url = choc_core::icons::get_icon(icon_key.to_string())?;
+  let (w, h, rgba) = decode_data_url(&url)?;
+  Some(sizes.iter().map(|&px| IconPixels { size: px, rgba: resize_square(w, h, &rgba, px) }).collect())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

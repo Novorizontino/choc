@@ -4,6 +4,9 @@ export struct AppItem {
     name: string,
     tip: string,
     icon: image,
+    // Dock: the icon rendered at a ladder of sizes, smallest (= `icon`) first, BarLook.ico-step
+    // physical px apart; empty for the other styles.
+    icons: [image],
     has-icon: bool,
     running: bool,
     active: bool,

@@ -85,6 +85,8 @@ pub const MAC_STYLE: usize = 6;
 
 /// Logical thickness of the mac style's menu bar (it ignores `bar_height`).
 pub const MENU_BAR_HEIGHT: f64 = 30.0;
+/// Logical height of the mac style's dock (fixed, whatever the bar height setting says).
+pub const MAC_DOCK_HEIGHT: f64 = 56.0;
 
 /// What a bar window is. The mac style shows two windows per monitor, every other style one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,7 +150,7 @@ pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height
     },
     Role::Dock => BarSpec {
       edge: EDGE_BOTTOM,
-      height: bar_height,
+      height: MAC_DOCK_HEIGHT,
       style: DOCK_STYLE,
       gaps: bar_gaps("dock"),
       auto_hide: true,
@@ -541,7 +543,7 @@ mod tests {
         assert_eq!(m.thickness(), MENU_BAR_HEIGHT);
         let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0);
         assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, 10.0)));
-        assert_eq!(d.thickness(), 48.0 + 18.0);
+        assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 56.0 + 18.0));
       }
     }
   }

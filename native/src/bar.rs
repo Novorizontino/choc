@@ -28,7 +28,14 @@ use crate::icon_cache::{self, IconPixels, Lru};
 use crate::popups::{self, Anchor, PopupKind};
 use crate::{AppItem, Bar, Theme, appbar, clock, dwm, menu_bar, status, theme};
 
-const ICON_CACHE_CAP: usize = 160;
+/// Entries (one per icon and size): a dock keeps a ladder of sizes for each app.
+const ICON_CACHE_CAP: usize = 480;
+/// Largest bitmap ever rendered, in physical px.
+const ICON_MAX_PX: u32 = 160;
+/// Step of the dock's size ladder in physical px (BarLook.ico-step in look.slint).
+const LADDER_STEP: u32 = 2;
+/// Magnification of the dock's icon under the pointer (BarLook.dock-max in look.slint).
+const DOCK_MAX: f32 = 1.4;
 const ICON_RETRY: Duration = Duration::from_secs(15);
 /// Ids of the app context menu's entries.
 const MENU_PIN: &str = "pin";
@@ -79,8 +86,12 @@ pub struct Controller {
   icons: RefCell<Lru<Image>>,
   pending: RefCell<HashSet<String>>,
   failed: RefCell<HashMap<String, Instant>>,
+  /// Resting size of the icons in physical px (the first of `icon_sizes`).
   icon_px: Cell<u32>,
-  icon_tx: Sender<(String, u32)>,
+  /// Every size rendered for an icon: just the resting one, or the dock's ladder up to its
+  /// fully magnified size.
+  icon_sizes: RefCell<Vec<u32>>,
+  icon_tx: Sender<(String, Vec<u32>)>,
   clock_timer: Timer,
   /// Whether the bar windows keep a full-size window region (every style but classic).
   region: Cell<bool>,
@@ -111,19 +122,35 @@ fn escape_down() -> bool {
 /// Physical pixels of an icon: the logical size the bar style draws it at (app-button.slint:
 /// Theme.ico, BarLook.f-ico) times the display scale. The bar draws the bitmap 1:1 when it
 /// matches, as the software renderer scales images by nearest neighbour. The dock renders its
-/// resting size (BarLook.dock-ico): sharp at rest, scaled only while magnified.
-pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
-  icon_pixels_for(settings::bar_style(), bar_h, scale)
+/// resting size (BarLook.dock-ico) plus a ladder up to the magnified one (`dock_ladder`). The mac
+/// style's only icons are the dock's, which has a fixed height (`MAC_DOCK_HEIGHT`).
+fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
+  let (h, factor) = match style {
+    DOCK_STYLE => (bar_h, 0.7),
+    settings::MAC_STYLE => (settings::MAC_DOCK_HEIGHT, 0.7),
+    FLOATING_STYLE => (bar_h, 0.56),
+    _ => (bar_h, 0.6),
+  };
+  ((h * factor * scale as f64).round() as u32).clamp(16, ICON_MAX_PX)
 }
 
-fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
-  let factor = match style {
-    // The mac style's only icons are the dock's.
-    DOCK_STYLE | settings::MAC_STYLE => 0.7,
-    FLOATING_STYLE => 0.56,
-    _ => 0.6,
-  };
-  ((bar_h * factor * scale as f64).round() as u32).clamp(16, 80)
+/// Bitmap sizes of a dock icon: from its resting size to the fully magnified one in `step`
+/// physical px (the last one may overshoot by less than a step). Capped at `ICON_MAX_PX`.
+fn dock_ladder(rest: u32, max: f32, step: u32) -> Vec<u32> {
+  let top = ((rest as f32 * max).round() as u32).min(ICON_MAX_PX).max(rest);
+  (0..=(top - rest).div_ceil(step.max(1))).map(|i| rest + i * step.max(1)).collect()
+}
+
+/// Every bitmap size to render at a display scale for the current style.
+fn icon_sizes(scale: f32) -> Vec<u32> {
+  let style = settings::bar_style();
+  let rest = icon_pixels_for(style, settings::bar_height(), scale);
+  if matches!(style, DOCK_STYLE | settings::MAC_STYLE) { dock_ladder(rest, DOCK_MAX, LADDER_STEP) } else { vec![rest] }
+}
+
+/// Key of one size of an icon in the cache.
+fn size_key(key: &str, px: u32) -> String {
+  format!("{px}|{key}")
 }
 
 /// Indexes of the floating bar and the dock in `settings::BAR_STYLES`.
@@ -135,7 +162,8 @@ const DOCK_STYLE: usize = settings::DOCK_STYLE;
 /// from `choc_core::events::subscribe()`.
 pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
   let settings = settings::current();
-  let (icon_tx, icon_rx) = channel::<(String, u32)>();
+  let sizes = icon_sizes(1.0);
+  let (icon_tx, icon_rx) = channel::<(String, Vec<u32>)>();
   let ctl = Rc::new(Controller {
     bars: RefCell::new(Vec::new()),
     model: Rc::new(VecModel::default()),
@@ -160,7 +188,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     icons: RefCell::new(Lru::new(ICON_CACHE_CAP)),
     pending: RefCell::new(HashSet::new()),
     failed: RefCell::new(HashMap::new()),
-    icon_px: Cell::new(icon_pixels(settings::bar_height(), 1.0)),
+    icon_px: Cell::new(sizes[0]),
+    icon_sizes: RefCell::new(sizes),
     icon_tx,
     clock_timer: Timer::default(),
     region: Cell::new(false),
@@ -170,9 +199,9 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
   // Icon worker: Shell icon extraction is slow, so it runs on one background thread. The decoded
   // pixels (Send) come back to the UI thread, which builds the `slint::Image`.
   spawn("icons", move || {
-    for (key, px) in icon_rx {
-      let loaded = icon_cache::load(&key, px);
-      let _ = slint::invoke_from_event_loop(move || with_ctl(|c| c.icon_loaded(key, px, loaded)));
+    for (key, sizes) in icon_rx {
+      let loaded = icon_cache::load_many(&key, &sizes);
+      let _ = slint::invoke_from_event_loop(move || with_ctl(|c| c.icon_loaded(key, sizes, loaded)));
     }
   });
 
@@ -402,9 +431,10 @@ impl Controller {
   /// bar opens, moves between monitors or changes DPI.
   pub fn rescale(&self) {
     let scale = self.bars.borrow().iter().map(|s| s.bar.window().scale_factor()).fold(1.0f32, f32::max);
-    let px = icon_pixels(settings::bar_height(), scale);
-    if px != self.icon_px.get() {
-      self.icon_px.set(px);
+    let sizes = icon_sizes(scale);
+    if sizes != *self.icon_sizes.borrow() {
+      self.icon_px.set(sizes[0]);
+      *self.icon_sizes.borrow_mut() = sizes;
       self.icons.borrow_mut().clear();
       self.pending.borrow_mut().clear();
       self.failed.borrow_mut().clear();
@@ -651,29 +681,60 @@ impl Controller {
 
   // --- apps ------------------------------------------------------------------------------------------
 
+  /// The resting-size bitmap of an icon (what menus and the classic styles draw).
   fn icon(&self, key: &str) -> Option<Image> {
     if key.is_empty() {
       return None;
     }
-    if let Some(img) = self.icons.borrow_mut().get(key) {
-      return Some(img.clone());
+    let img = self.icons.borrow_mut().get(&size_key(key, self.icon_px.get())).cloned();
+    if img.is_none() {
+      self.request(key);
     }
-    let retry_later = self.failed.borrow().get(key).is_some_and(|t| t.elapsed() < ICON_RETRY);
-    if !retry_later && self.pending.borrow_mut().insert(key.to_string()) {
-      let _ = self.icon_tx.send((key.to_string(), self.icon_px.get()));
-    }
-    None
+    img
   }
 
-  fn icon_loaded(&self, key: String, px: u32, loaded: Option<IconPixels>) {
+  /// The dock's ladder of one icon, smallest first; empty unless the style has a ladder. A size
+  /// missing from the cache is filled with the resting bitmap (and the whole icon is requested).
+  fn ladder(&self, key: &str, rest: Option<&Image>) -> Vec<Image> {
+    let sizes = self.icon_sizes.borrow().clone();
+    let Some(rest) = rest.filter(|_| sizes.len() > 1) else { return Vec::new() };
+    let mut missing = false;
+    let ladder = sizes
+      .iter()
+      .map(|&px| {
+        self.icons.borrow_mut().get(&size_key(key, px)).cloned().unwrap_or_else(|| {
+          missing = true;
+          rest.clone()
+        })
+      })
+      .collect();
+    if missing {
+      self.request(key);
+    }
+    ladder
+  }
+
+  /// Asks the worker for every size of an icon, once.
+  fn request(&self, key: &str) {
+    let retry_later = self.failed.borrow().get(key).is_some_and(|t| t.elapsed() < ICON_RETRY);
+    if !retry_later && self.pending.borrow_mut().insert(key.to_string()) {
+      let _ = self.icon_tx.send((key.to_string(), self.icon_sizes.borrow().clone()));
+    }
+  }
+
+  fn icon_loaded(&self, key: String, sizes: Vec<u32>, loaded: Option<Vec<IconPixels>>) {
     self.pending.borrow_mut().remove(&key);
+    // A load requested before a scale or style change is stale: drop it.
+    let valid = *self.icon_sizes.borrow() == sizes;
     match loaded {
-      // A load requested before a scale change is stale: drop it.
-      Some(p) if px == self.icon_px.get() && p.size == px && p.rgba.len() == (px * px * 4) as usize => {
-        let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, px, px);
-        self.icons.borrow_mut().insert(key, Image::from_rgba8(buf));
+      Some(all) if valid && all.len() == sizes.len() && all.iter().zip(&sizes).all(|(p, &px)| p.size == px && p.rgba.len() == (px * px * 4) as usize) => {
+        for p in all {
+          let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&p.rgba, p.size, p.size);
+          self.icons.borrow_mut().insert(size_key(&key, p.size), Image::from_rgba8(buf));
+        }
         self.refresh_apps();
       }
+      Some(_) if !valid => {}
       _ => {
         self.failed.borrow_mut().insert(key, Instant::now());
       }
@@ -682,7 +743,9 @@ impl Controller {
 
   fn item_for(&self, g: &AppGroup) -> AppItem {
     let icon = self.icon(&g.icon_key);
+    let icons = ModelRc::new(VecModel::from(self.ladder(&g.icon_key, icon.as_ref())));
     AppItem {
+      icons,
       name: g.name.as_str().into(),
       tip: groups::tooltip(g).into(),
       has_icon: icon.is_some(),
@@ -708,8 +771,16 @@ impl Controller {
     };
     // Same buttons: update rows in place (no re-created buttons, hover and animations survive).
     if same_keys && self.model.row_count() == items.len() {
-      for (i, item) in items.into_iter().enumerate() {
-        if self.model.row_data(i).as_ref() != Some(&item) {
+      for (i, mut item) in items.into_iter().enumerate() {
+        let old = self.model.row_data(i);
+        // A fresh ladder model never equals the old one (ModelRc compares by pointer): keep the
+        // old model when it holds the same images, so a foreground change doesn't rewrite every row.
+        if let Some(old) = &old
+          && same_images(&old.icons, &item.icons)
+        {
+          item.icons = old.icons.clone();
+        }
+        if old.as_ref() != Some(&item) {
           self.model.set_row_data(i, item);
         }
       }
@@ -1220,6 +1291,11 @@ impl Controller {
   }
 }
 
+/// Whether two icon ladders hold the same images, in the same order.
+fn same_images(a: &ModelRc<Image>, b: &ModelRc<Image>) -> bool {
+  a.row_count() == b.row_count() && (0..a.row_count()).all(|i| a.row_data(i) == b.row_data(i))
+}
+
 fn launch(target: String) {
   spawn("launch", move || {
     if let Err(e) = windows_list::launch(target) {
@@ -1241,8 +1317,25 @@ mod tests {
     assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 34);
     assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 28);
     // The mac style's icons are the dock's.
-    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 40.0, 1.0), 28);
-    // Capped for the largest bar on a high-DPI screen.
-    assert_eq!(icon_pixels_for(DOCK_STYLE, 56.0, 2.5), 80);
+    // Fixed dock height (56 px), whatever the bar height says.
+    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 40.0, 1.0), 39);
+    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 20.0, 1.0), 39);
+    // The largest dock on a high-DPI screen is no longer cut at 80 px.
+    assert_eq!(icon_pixels_for(DOCK_STYLE, 56.0, 2.5), 98);
+    assert_eq!(icon_pixels_for(DOCK_STYLE, 300.0, 3.0), ICON_MAX_PX);
+    assert_eq!(icon_pixels_for(0, 4.0, 1.0), 16);
+  }
+
+  #[test]
+  fn dock_ladder_runs_from_rest_to_magnified_in_steps() {
+    assert_eq!(dock_ladder(28, 1.4, 2), vec![28, 30, 32, 34, 36, 38, 40]);
+    // 39 * 1.4 = 54.6 -> 55: the last step overshoots by one pixel.
+    let l = dock_ladder(39, 1.4, 2);
+    assert_eq!((l[0], *l.last().unwrap(), l.len()), (39, 55, 9));
+    assert!(l.windows(2).all(|w| w[1] - w[0] == 2));
+    // Never past the cap, and a rest size at the cap has a ladder of one.
+    assert!(dock_ladder(150, 1.4, 2).iter().all(|&s| s <= ICON_MAX_PX + 1));
+    assert_eq!(dock_ladder(ICON_MAX_PX, 1.4, 2), vec![ICON_MAX_PX]);
+    assert_eq!(dock_ladder(20, 1.0, 2), vec![20]);
   }
 }
