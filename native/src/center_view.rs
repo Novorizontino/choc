@@ -831,8 +831,22 @@ pub fn on_event(ev: &Event) {
   }
 }
 
-pub fn prepare(_ctx: &OpenCtx) {
+/// Share of the work area's height the center takes.
+const HEIGHT_FRAC: f32 = 0.9;
+/// The shortest the center gets (logical px), unless the work area itself is shorter.
+const MIN_H: f32 = 600.0;
+
+/// The center's logical height on a work area `work_h` logical px tall: `HEIGHT_FRAC` of it, at
+/// least `MIN_H`, and never more than the work area minus the flyout margins.
+fn panel_height(work_h: f32) -> f32 {
+  (work_h * HEIGHT_FRAC).max(MIN_H).min(work_h - 16.0).max(200.0)
+}
+
+pub fn prepare(ctx: &OpenCtx) {
   with_view(|v| {
+    if let Some(win) = v.win.upgrade() {
+      win.set_content_h(panel_height(ctx.work_h));
+    }
     let now = clock::now();
     let target = month_target(now.year as i32, now.month as u32);
     {
@@ -1034,6 +1048,14 @@ mod tests {
     let g = group_by_app(&l);
     assert_eq!(g, vec![("Mail".into(), vec![0, 2]), ("Chat".into(), vec![1, 3]), ("Zap".into(), vec![4])]);
     assert!(group_by_app(&[]).is_empty());
+  }
+
+  #[test]
+  fn panel_takes_most_of_the_work_area() {
+    assert_eq!(panel_height(1000.0), 900.0);
+    // Never shorter than 600 px, but always inside a short work area.
+    assert_eq!(panel_height(650.0), 600.0);
+    assert_eq!(panel_height(500.0), 484.0);
   }
 
   #[test]

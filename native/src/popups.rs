@@ -232,6 +232,8 @@ pub struct OpenCtx<'a> {
   pub scale: f32,
   /// Device name of that monitor.
   pub device: &'a str,
+  /// Height of that monitor's work area, in logical px.
+  pub work_h: f32,
 }
 
 /// What a popup kind does at the three moments of a show, plus its focus-loss policy.
@@ -636,7 +638,8 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   let mon = monitor_for_open(&p, &anchor);
   *p.device.borrow_mut() = mon.device.clone();
   // Fresh state and model first, so the first painted frame is already the right one.
-  (p.hooks.prepare)(&OpenCtx { arg, scale: mon.scale, device: &mon.device });
+  let work_h = mon.work.height() as f32 / mon.scale;
+  (p.hooks.prepare)(&OpenCtx { arg, scale: mon.scale, device: &mon.device, work_h });
   let (x, y) = position_for(&p, &anchor, &mon);
   *p.anchor.borrow_mut() = Some(anchor);
   p.win.window().set_position(PhysicalPosition::new(x, y));
