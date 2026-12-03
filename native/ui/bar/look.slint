@@ -5,10 +5,11 @@ import { Theme } from "../theme.slint";
 // they stay readable at the default 36 px bar.
 export global BarLook {
     // Floating: app buttons are rounded squares, Start is a tile.
-    out property <length> sq: Theme.bar-h * 0.72;
+    // The icon fills about 70 % of its square, like a macOS dock tile.
+    out property <length> sq: Theme.bar-h * 0.8;
     out property <length> sq-gap: Theme.bar-h * 0.1;
-    out property <length> f-ico: Theme.bar-h * 0.44;
-    out property <length> tile: Theme.bar-h * 0.6;
+    out property <length> f-ico: Theme.bar-h * 0.56;
+    out property <length> tile: Theme.bar-h * 0.8;
     // Running indicators: dot, several windows, active; their thickness.
     out property <length> f-ind: Theme.bar-h * 0.11;
     out property <length> f-ind-multi: Theme.bar-h * 0.17;
@@ -17,13 +18,14 @@ export global BarLook {
     // Dock: base icon, gap between icons, distance from the capsule's screen-side edge to the
     // icon, the dot under the icon, and the magnification of the icon under the pointer. The
     // magnified icon (dock-ico * dock-max) overflows the capsule towards the screen interior
-    // by m + ico * max - bar-h, which the inner gap of the window must hold.
-    out property <length> dock-ico: Theme.bar-h * 0.55;
+    // by m + ico * max - bar-h, which the inner gap of the window must hold: 0.15 of the bar, at
+    // most 8.4 px at the 56 px maximum, inside the dock's 10 px (settings::bar_gaps).
+    out property <length> dock-ico: Theme.bar-h * 0.7;
     out property <length> dock-gap: Theme.bar-h * 0.15;
-    out property <length> dock-m: Theme.bar-h * 0.2;
+    out property <length> dock-m: Theme.bar-h * 0.17;
     out property <length> dock-dot: max(3px, Theme.bar-h * 0.08);
-    out property <length> dock-dot-m: Theme.bar-h * 0.06;
-    out property <float> dock-max: 1.5;
+    out property <length> dock-dot-m: Theme.bar-h * 0.05;
+    out property <float> dock-max: 1.4;
     // Pointer influence: distance (in icon slots) at which the magnification is gone.
     out property <float> dock-reach: 1.8;
 }

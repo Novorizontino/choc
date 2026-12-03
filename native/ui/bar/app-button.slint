@@ -37,10 +37,11 @@ export component AppButton inherits GlassSurface {
     property <length> isize: root.look == 0 ? Theme.ico : root.look == 1 ? BarLook.f-ico : BarLook.dock-ico * root.mag;
     // The software renderer scales images by nearest neighbour, so the icon is drawn at exactly
     // its bitmap's size (Rust renders it for this size and the display scale) on whole physical
-    // pixels. The dock scales anyway (magnification); a bitmap made for another monitor's scale
-    // (one cache for all the bars) falls back to the logical size.
+    // pixels. The dock's bitmap is its resting size: sharp at rest, scaled only while magnified. A
+    // bitmap made for another monitor's scale (one cache for all the bars) falls back to the
+    // logical size.
     property <length> natural: root.item.icon.width * 1phx;
-    property <bool> exact: root.look != 2 && root.item.has-icon && Math.abs((root.natural - root.isize) / 1phx) <= 1.5;
+    property <bool> exact: root.item.has-icon && Math.abs((root.natural - root.isize) / 1phx) <= 1.5;
     property <length> box: root.exact ? root.natural : root.isize;
     // `v` (relative to this button) moved to the nearest whole physical pixel of the window.
     function snap-x(v: length) -> length {
@@ -67,10 +68,10 @@ export component AppButton inherits GlassSurface {
     }
     icon-box := Rectangle {
         x: root.look == 2
-            ? (root.vertical ? (root.edge == 2 ? parent.width - BarLook.dock-m - self.width : BarLook.dock-m) : (parent.width - self.width) / 2)
+            ? root.snap-x(root.vertical ? (root.edge == 2 ? parent.width - BarLook.dock-m - self.width : BarLook.dock-m) : (parent.width - self.width) / 2)
             : root.snap-x((parent.width - self.width) / 2 + (root.vertical ? (root.edge == 2 ? -root.lift-anim : root.lift-anim) : 0px));
         y: root.look == 2
-            ? (root.vertical ? (parent.height - self.height) / 2 : (root.edge == 3 ? parent.height - BarLook.dock-m - self.height : BarLook.dock-m))
+            ? root.snap-y(root.vertical ? (parent.height - self.height) / 2 : (root.edge == 3 ? parent.height - BarLook.dock-m - self.height : BarLook.dock-m))
             : root.snap-y((parent.height - self.height) / 2 + (root.vertical ? 0px : -root.lift-anim));
         width: root.box;
         height: root.box;

@@ -109,19 +109,19 @@ fn escape_down() -> bool {
 
 /// Physical pixels of an icon: the logical size the bar style draws it at (app-button.slint:
 /// Theme.ico, BarLook.f-ico) times the display scale. The bar draws the bitmap 1:1 when it
-/// matches, as the software renderer scales images by nearest neighbour. The dock draws its icons
-/// up to 0.83 of the bar height (magnified), so it renders them larger.
+/// matches, as the software renderer scales images by nearest neighbour. The dock renders its
+/// resting size (BarLook.dock-ico): sharp at rest, scaled only while magnified.
 pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
   icon_pixels_for(settings::bar_style(), bar_h, scale)
 }
 
 fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
-  let (factor, max) = match style {
-    DOCK_STYLE => (0.85, 80),
-    FLOATING_STYLE => (0.44, 64),
-    _ => (0.6, 64),
+  let factor = match style {
+    DOCK_STYLE => 0.7,
+    FLOATING_STYLE => 0.56,
+    _ => 0.6,
   };
-  ((bar_h * factor * scale as f64).round() as u32).clamp(16, max)
+  ((bar_h * factor * scale as f64).round() as u32).clamp(16, 80)
 }
 
 /// Indexes of the floating bar and the dock in `settings::BAR_STYLES`.
@@ -1131,11 +1131,13 @@ mod tests {
 
   #[test]
   fn icon_bitmap_matches_the_size_each_style_draws() {
-    // Classic draws Theme.ico (0.6), floating BarLook.f-ico (0.44): 1:1 at 40 px and 100 %.
+    // Classic draws Theme.ico (0.6), floating BarLook.f-ico (0.56), the dock at rest
+    // BarLook.dock-ico (0.7): 1:1 at 40 px and 100 %.
     assert_eq!(icon_pixels_for(0, 40.0, 1.0), 24);
-    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.0), 18);
-    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 26);
-    // The dock renders for its magnified size.
-    assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 34);
+    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.0), 22);
+    assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 34);
+    assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 28);
+    // Capped for the largest bar on a high-DPI screen.
+    assert_eq!(icon_pixels_for(DOCK_STYLE, 56.0, 2.5), 80);
   }
 }
