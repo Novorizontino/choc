@@ -27,7 +27,7 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-use choc_core::settings::{self, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
+use choc_core::settings::{self, BarSpec, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, Role};
 use choc_core::{hwnd, hwnd_val};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -59,6 +59,8 @@ struct Bar {
   hwnd: isize,
   /// Device name of the monitor the bar belongs to.
   device: String,
+  /// What the window is: it resolves its own edge, thickness and auto-hide (`settings::bar_spec`).
+  role: Role,
   /// Registered with the shell (ABM_NEW sent, ABM_REMOVE not yet).
   registered: bool,
   docking: bool,
@@ -124,14 +126,14 @@ fn bar_monitor(device: &str) -> Option<HMONITOR> {
   monitors().into_iter().find(|m| m.device == device).map(|m| HMONITOR(m.handle as *mut _))
 }
 
-/// Physical thickness of the bar window and its strip on a monitor: the bar plus the gaps of
-/// the bar style (zero for classic).
-fn thickness(mon: HMONITOR) -> i32 {
+/// Physical thickness of a bar window and its strip on a monitor: the bar plus the gaps of its
+/// look (zero for classic).
+fn thickness(mon: HMONITOR, spec: &BarSpec) -> i32 {
   let (mut dx, mut dy) = (96u32, 96u32);
   if unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) }.is_err() {
     dy = 96;
   }
-  thickness_px(settings::bar_thickness(), dy)
+  thickness_px(spec.thickness(), dy)
 }
 
 /// `height` logical px at `dpi`, in whole physical px (at least 1). The reserved strip and the
@@ -152,12 +154,13 @@ fn edge_rect(rc: RECT, edge: u32, t: i32) -> RECT {
   }
 }
 
-/// Where a new bar for `device` would sit (physical px), to place its window before the first
-/// dock.
-pub fn initial_rect(device: &str) -> Option<RECT> {
+/// Where a new bar of `role` for `device` would sit (physical px), to place its window before
+/// the first dock.
+pub fn initial_rect(device: &str, role: Role) -> Option<RECT> {
   let mon = bar_monitor(device)?;
   let (m, _) = monitor_rect(mon)?;
-  Some(edge_rect(m, settings::bar_edge(), thickness(mon)))
+  let spec = settings::bar_spec(role);
+  Some(edge_rect(m, spec.edge, thickness(mon, &spec)))
 }
 
 // --- Registration and docking -----------------------------------------------------------------
@@ -175,9 +178,9 @@ pub fn make_tool_window(h: HWND, no_activate: bool) {
   }
 }
 
-/// Starts managing a bar window of the monitor `device`: tool window, window procedure hook,
-/// registration and first dock. UI thread.
-pub fn attach(h: HWND, device: &str) -> Result<(), String> {
+/// Starts managing a bar window of `role` on the monitor `device`: tool window, window procedure
+/// hook, registration and first dock. UI thread.
+pub fn attach(h: HWND, device: &str, role: Role) -> Result<(), String> {
   make_tool_window(h, true);
   unsafe {
     if !SetWindowSubclass(h, Some(subclass_proc), SUBCLASS_ID, 0).as_bool() {
@@ -187,6 +190,7 @@ pub fn attach(h: HWND, device: &str) -> Result<(), String> {
   bars().push(Bar {
     hwnd: hwnd_val(h),
     device: device.to_string(),
+    role,
     registered: false,
     docking: false,
     edge: NO_EDGE,
@@ -242,14 +246,14 @@ fn set_registered(h: HWND, value: bool) {
 /// Docks one bar to the configured edge of its monitor: reserves the strip (unless auto-hide)
 /// and moves the window into it. UI thread.
 fn dock(h: HWND) {
-  let (device, mut registered, last_edge) = {
+  let (device, role, mut registered, last_edge) = {
     let mut list = bars();
     let Some(b) = list.iter_mut().find(|b| b.hwnd == hwnd_val(h)) else { return };
     if b.docking {
       return;
     }
     b.docking = true;
-    (b.device.clone(), b.registered, b.edge)
+    (b.device.clone(), b.role, b.registered, b.edge)
   };
   let finish = |edge: u32| {
     if let Some(b) = bars().iter_mut().find(|b| b.hwnd == hwnd_val(h)) {
@@ -265,10 +269,11 @@ fn dock(h: HWND) {
     finish(last_edge);
     return;
   };
-  let edge = settings::bar_edge();
-  let t = thickness(mon);
+  let spec = settings::bar_spec(role);
+  let edge = spec.edge;
+  let t = thickness(mon, &spec);
   let mut rc = edge_rect(mrect, edge, t);
-  if settings::bar_auto_hide() {
+  if spec.auto_hide {
     if registered {
       set_registered(h, false);
       unregister(h);
@@ -463,10 +468,13 @@ pub fn fullscreen_covers(h: HWND) -> bool {
 /// Behind everything while a fullscreen app covers this bar's monitor (unless auto-hide slid it
 /// in on purpose), topmost otherwise.
 fn z_order(h: HWND) -> HWND {
-  let revealed = bars().iter().find(|b| b.hwnd == hwnd_val(h)).is_none_or(|b| b.revealed);
+  let (revealed, auto_hide) = bars()
+    .iter()
+    .find(|b| b.hwnd == hwnd_val(h))
+    .map_or((true, settings::bar_auto_hide()), |b| (b.revealed, settings::bar_spec(b.role).auto_hide));
   let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
   let covered = fullscreen_monitor() == Some(mon.0 as isize);
-  if covered && !(revealed && settings::bar_auto_hide()) { HWND_BOTTOM } else { HWND_TOPMOST }
+  if covered && !(revealed && auto_hide) { HWND_BOTTOM } else { HWND_TOPMOST }
 }
 
 /// Auto-hide: records whether a bar is slid in and re-evaluates its z-order. UI thread.
@@ -527,9 +535,27 @@ pub fn remove() {
 
 // --- Queries (UI thread) ----------------------------------------------------------------------
 
-/// HWNDs and monitor device names of every bar.
-pub fn list() -> Vec<(isize, String)> {
-  bars().iter().map(|b| (b.hwnd, b.device.clone())).collect()
+/// A bar window as the auto-hide timer and the controller see it.
+#[derive(Clone, Debug)]
+pub struct BarInfo {
+  pub hwnd: isize,
+  /// Device name of its monitor.
+  pub device: String,
+  /// It slides away (its role's spec).
+  pub auto_hide: bool,
+}
+
+/// Every bar.
+pub fn list() -> Vec<BarInfo> {
+  bars()
+    .iter()
+    .map(|b| BarInfo { hwnd: b.hwnd, device: b.device.clone(), auto_hide: settings::bar_spec(b.role).auto_hide })
+    .collect()
+}
+
+/// Whether any bar slides away.
+pub fn any_auto_hide() -> bool {
+  settings::current_roles().iter().any(|r| settings::bar_spec(*r).auto_hide)
 }
 
 /// Where a bar is, in physical screen px.
@@ -544,13 +570,14 @@ pub struct BarGeom {
 }
 
 pub fn geom(h: HWND) -> Option<BarGeom> {
+  let role = bars().iter().find(|b| b.hwnd == hwnd_val(h)).map_or(Role::Main, |b| b.role);
   unsafe {
     let mut bar = RECT::default();
     GetWindowRect(h, &mut bar).ok()?;
     let (monitor, _) = monitor_rect(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST))?;
     let dpi = GetDpiForWindow(h);
     let scale = if dpi == 0 { 1.0 } else { dpi as f64 / 96.0 };
-    Some(BarGeom { edge: settings::bar_edge(), bar, monitor, scale })
+    Some(BarGeom { edge: settings::bar_spec(role).edge, bar, monitor, scale })
   }
 }
 

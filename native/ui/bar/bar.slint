@@ -199,7 +199,8 @@ export component Bar inherits Window {
     // Gel material: the filtered capture of what is behind the bar (gel/ in Rust).
     in property <image> gel-backdrop;
 
-    // Bar style: 0 classic, 1 floating, 2 dock, 3 islands, 4 compact, 5 transparent. The window is
+    // Bar look: 0 classic, 1 floating, 2 dock, 3 islands, 4 compact, 5 transparent (the mac style
+    // draws its menu bar as 0 and its dock as 2). The window is
     // Theme.bar-h thick plus `gap-out` between the screen edge and the capsules and `gap-in`
     // between them and the rest of the screen (both 0 for classic and transparent, which are the
     // full-width strip). Rust sets them from the one table in the core (settings::bar_gaps).
@@ -213,6 +214,11 @@ export component Bar inherits Window {
     property <length> edge-reach: (Theme.bar-h - Theme.btn) / 2;
     // Where the capsules start across the bar: after the gap on the screen-edge side.
     property <length> band: (root.edge == 0 || root.edge == 1) ? root.gap-out : root.gap-in;
+
+    // The mac style's windows: the dock shows only the app buttons (in its capsule look), the
+    // menu bar none (they are the dock's).
+    in property <bool> apps-only;
+    in property <bool> hide-apps;
 
     // Settings.
     in property <bool> show-search;
@@ -338,7 +344,7 @@ export component Bar inherits Window {
                 horizontal-stretch: 1;
                 cross-axis-self-alignment: stretch;
                 clip: true;
-                AppStrip {
+                if !root.hide-apps: AppStrip {
                     apps: root.apps;
                     align-left: root.align-left;
                     window-extent: root.width;
@@ -411,7 +417,7 @@ export component Bar inherits Window {
                 vertical-stretch: 1;
                 cross-axis-self-alignment: stretch;
                 clip: true;
-                AppStrip {
+                if !root.hide-apps: AppStrip {
                     apps: root.apps;
                     align-left: root.align-left;
                     window-extent: root.height;
@@ -503,8 +509,8 @@ export component Bar inherits Window {
             property <length> sc-l: cap.pad + cap.ls + cap.pad;
             property <length> tc-l: cap.pad + cap.lt;
             property <length> tc-a: cap.ext - cap.em - cap.tc-l;
-            property <length> room-a: cap.em + cap.sc-l + cap.cg;
-            property <length> room-b: cap.tc-a - cap.cg;
+            property <length> room-a: root.apps-only ? cap.em : cap.em + cap.sc-l + cap.cg;
+            property <length> room-b: root.apps-only ? cap.ext - cap.em : cap.tc-a - cap.cg;
             property <length> ac-l: max(0px, min(cap.la + 2 * cap.ap, cap.room-b - cap.room-a));
             property <length> ac-a: root.align-left ? cap.room-a : max(cap.room-a, min((cap.ext - cap.ac-l) / 2, cap.room-b - cap.ac-l));
             // Where the groups and the apps start along the bar.
@@ -537,7 +543,7 @@ export component Bar inherits Window {
                 ox: content.x;
                 oy: content.y;
             }
-            if !cap.one: Capsule {
+            if !cap.one && !root.apps-only: Capsule {
                 vertical: root.vertical;
                 a: cap.em;
                 l: cap.sc-l;
@@ -563,7 +569,7 @@ export component Bar inherits Window {
                 ox: content.x;
                 oy: content.y;
             }
-            if !cap.one: Capsule {
+            if !cap.one && !root.apps-only: Capsule {
                 vertical: root.vertical;
                 a: cap.tc-a;
                 l: cap.tc-l;
@@ -578,7 +584,7 @@ export component Bar inherits Window {
             }
 
             // Start group.
-            StartButton {
+            if !root.apps-only: StartButton {
                 tile: cap.look == 1;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.s0;
                 y: root.vertical ? cap.s0 : root.band + (Theme.bar-h - self.height) / 2;
@@ -587,12 +593,12 @@ export component Bar inherits Window {
                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
                 }
             }
-            if root.show-search: SearchButton {
+            if root.show-search && !root.apps-only: SearchButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-search;
                 y: root.vertical ? cap.p-search : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.search-clicked(); }
             }
-            if root.show-task-view: TaskViewButton {
+            if root.show-task-view && !root.apps-only: TaskViewButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-tv;
                 y: root.vertical ? cap.p-tv : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.task-view-clicked(); }
@@ -622,7 +628,7 @@ export component Bar inherits Window {
             }
 
             // Tray group.
-            TrayButton {
+            if !root.apps-only: TrayButton {
                 edge: root.edge;
                 open: root.tray-open;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.t0;
@@ -630,6 +636,7 @@ export component Bar inherits Window {
                 clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             status := StatusGroup {
+                visible: !root.apps-only;
                 vertical: root.vertical;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-status;
                 y: root.vertical ? cap.p-status : root.band + (Theme.bar-h - self.height) / 2;
@@ -646,6 +653,7 @@ export component Bar inherits Window {
                 wheel(d) => { root.status-wheel(d); }
             }
             clk := Clock {
+                visible: !root.apps-only;
                 vertical: root.vertical;
                 time: root.time;
                 hours: root.hours;
@@ -656,12 +664,12 @@ export component Bar inherits Window {
                 y: root.vertical ? cap.p-clock : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
-            GearButton {
+            if !root.apps-only: GearButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-gear;
                 y: root.vertical ? cap.p-gear : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.gear-clicked(); }
             }
-            if root.show-taskbar-toggle: TaskbarToggleButton {
+            if root.show-taskbar-toggle && !root.apps-only: TaskbarToggleButton {
                 taskbar-hidden: root.taskbar-hidden;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-toggle;
                 y: root.vertical ? cap.p-toggle : root.band + (Theme.bar-h - self.height) / 2;
@@ -669,7 +677,7 @@ export component Bar inherits Window {
             }
             // Show-desktop sliver: at the end of the last capsule, shorter than the capsule so
             // its hover fill stays inside the rounded end.
-            Sliver {
+            if !root.apps-only: Sliver {
                 vertical: root.vertical;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-sliver;
                 y: root.vertical ? cap.p-sliver : root.band + (Theme.bar-h - self.height) / 2;

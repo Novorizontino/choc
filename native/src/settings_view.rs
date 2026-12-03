@@ -31,7 +31,7 @@ const MIN_SIZE: (f32, f32) = (640.0, 420.0);
 const MATERIALS: [&str; 5] = ["acrylic", "mica", "blur", "gel", "none"];
 const THEMES: [&str; 3] = ["auto", "dark", "light"];
 const POSITIONS: [&str; 4] = ["top", "bottom", "left", "right"];
-const STYLES: [&str; 6] = choc_core::settings::BAR_STYLES;
+const STYLES: [&str; 7] = choc_core::settings::BAR_STYLES;
 const ALIGNS: [&str; 2] = ["left", "center"];
 const ENGINES: [&str; 3] = ["google", "bing", "duckduckgo"];
 /// The accent presets (src/settings/Sections.tsx SWATCHES; the names were tooltips).

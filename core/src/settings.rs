@@ -77,7 +77,95 @@ impl Default for Settings {
 }
 
 /// The bar styles, in the order of the Slint `bar-style` index (see `bar_style_index`).
-pub const BAR_STYLES: [&str; 6] = ["classic", "floating", "dock", "islands", "compact", "transparent"];
+pub const BAR_STYLES: [&str; 7] = ["classic", "floating", "dock", "islands", "compact", "transparent", "mac"];
+
+/// Indexes in `BAR_STYLES` of the dock and of the mac style.
+pub const DOCK_STYLE: usize = 2;
+pub const MAC_STYLE: usize = 6;
+
+/// Logical thickness of the mac style's menu bar (it ignores `bar_height`).
+pub const MENU_BAR_HEIGHT: f64 = 30.0;
+
+/// What a bar window is. The mac style shows two windows per monitor, every other style one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+  /// The one bar of every style but mac, laid out by the global settings.
+  Main,
+  /// Mac: the menu bar on the top edge. A registered AppBar that never auto-hides.
+  MenuBar,
+  /// Mac: the dock on the bottom edge. Apps only, always auto-hides.
+  Dock,
+}
+
+/// How one bar window is laid out: each role resolves its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarSpec {
+  /// `EDGE_*`.
+  pub edge: u32,
+  /// Logical height of the bar proper (Slint `Theme.bar-h`).
+  pub height: f64,
+  /// Index in `BAR_STYLES` of the look the Slint bar draws (the placeholder classic one for the
+  /// menu bar, the dock's for the dock).
+  pub style: usize,
+  /// (screen edge -> capsule, capsule -> the rest of the screen) in logical px.
+  pub gaps: (f64, f64),
+  pub auto_hide: bool,
+  /// Shows only the app buttons (the dock).
+  pub apps_only: bool,
+}
+
+impl BarSpec {
+  /// Logical thickness of the window and of the strip it reserves.
+  pub fn thickness(&self) -> f64 {
+    self.height + self.gaps.0 + self.gaps.1
+  }
+}
+
+/// The roles a style shows on each monitor.
+pub fn roles_for(style: usize) -> &'static [Role] {
+  if style == MAC_STYLE { &[Role::MenuBar, Role::Dock] } else { &[Role::Main] }
+}
+
+/// The spec of `role` for a style index, edge, auto-hide state and bar height (the global
+/// settings). `Main` is exactly what those say.
+pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height: f64) -> BarSpec {
+  match role {
+    Role::Main => BarSpec {
+      edge,
+      height: bar_height,
+      style,
+      gaps: bar_gaps(BAR_STYLES[style.min(BAR_STYLES.len() - 1)]),
+      auto_hide,
+      apps_only: false,
+    },
+    Role::MenuBar => BarSpec {
+      edge: EDGE_TOP,
+      height: MENU_BAR_HEIGHT,
+      style: 0,
+      gaps: (0.0, 0.0),
+      auto_hide: false,
+      apps_only: false,
+    },
+    Role::Dock => BarSpec {
+      edge: EDGE_BOTTOM,
+      height: bar_height,
+      style: DOCK_STYLE,
+      gaps: bar_gaps("dock"),
+      auto_hide: true,
+      apps_only: true,
+    },
+  }
+}
+
+/// The spec of `role` for the current settings (lock-free, any thread).
+pub fn bar_spec(role: Role) -> BarSpec {
+  spec_for(role, bar_style(), bar_edge(), bar_auto_hide(), bar_height())
+}
+
+/// The roles of the current style.
+pub fn current_roles() -> &'static [Role] {
+  roles_for(bar_style())
+}
 
 /// (screen edge -> capsule, capsule -> the rest of the screen) in logical px for a style: the
 /// room a bar adds around its `bar_height` thickness. The single source for the Slint layout, the
@@ -104,7 +192,8 @@ fn unit(v: f64, fallback: f64) -> f64 {
 }
 
 impl Settings {
-  /// Every style but classic and transparent draws capsules.
+  /// Every style but classic and transparent draws capsules (the mac style counts: its windows
+/// use the gel material and keep a full-size region).
   pub fn is_shaped(&self) -> bool {
     !matches!(self.bar_style.as_str(), "classic" | "transparent")
   }
@@ -357,7 +446,7 @@ mod tests {
   fn native_materials_become_gel_unless_classic() {
     for m in ["acrylic", "mica", "blur"] {
       assert_eq!(with("classic", m).effective_material(), m);
-      for st in ["floating", "dock", "islands", "compact", "transparent"] {
+      for st in ["floating", "dock", "islands", "compact", "transparent", "mac"] {
         assert_eq!(with(st, m).effective_material(), "gel");
       }
     }
@@ -397,12 +486,63 @@ mod tests {
   #[test]
   fn dock_and_compact_force_auto_hide() {
     for (style, forced) in
-      [("classic", false), ("floating", false), ("dock", true), ("islands", false), ("compact", true), ("transparent", false)]
+      [
+        ("classic", false),
+        ("floating", false),
+        ("dock", true),
+        ("islands", false),
+        ("compact", true),
+        ("transparent", false),
+        ("mac", false),
+      ]
     {
       let s = Settings { bar_style: style.into(), bar_auto_hide: false, ..Settings::default() };
       assert_eq!(s.effective_auto_hide(), forced, "{style}");
       let on = Settings { bar_auto_hide: true, ..s };
       assert!(on.effective_auto_hide(), "{style} with the toggle on");
+    }
+  }
+
+  #[test]
+  fn mac_is_the_seventh_shaped_style() {
+    assert_eq!(BAR_STYLES.len(), 7);
+    assert_eq!(bar_style_index("mac"), MAC_STYLE);
+    assert_eq!(BAR_STYLES[DOCK_STYLE], "dock");
+    assert_eq!(with("mac", "gel").sanitized().bar_style, "mac");
+    let s = with("mac", "acrylic");
+    assert!(s.is_shaped() && s.keeps_region());
+    assert_eq!(s.bar_material(), "gel");
+    assert_eq!(bar_gaps("mac"), (0.0, 0.0));
+  }
+
+  #[test]
+  fn roles_per_style() {
+    for style in 0..MAC_STYLE {
+      assert_eq!(roles_for(style), &[Role::Main]);
+    }
+    assert_eq!(roles_for(MAC_STYLE), &[Role::MenuBar, Role::Dock]);
+  }
+
+  #[test]
+  fn main_spec_follows_the_global_settings() {
+    let s = spec_for(Role::Main, 2, EDGE_LEFT, true, 44.0);
+    assert_eq!((s.edge, s.height, s.style, s.gaps, s.auto_hide, s.apps_only), (EDGE_LEFT, 44.0, 2, (8.0, 10.0), true, false));
+    assert_eq!(s.thickness(), 62.0);
+    let c = spec_for(Role::Main, 0, EDGE_BOTTOM, false, 40.0);
+    assert_eq!((c.gaps, c.auto_hide, c.thickness()), ((0.0, 0.0), false, 40.0));
+  }
+
+  #[test]
+  fn mac_specs_ignore_position_and_the_toggle() {
+    for edge in [EDGE_LEFT, EDGE_TOP, EDGE_RIGHT, EDGE_BOTTOM] {
+      for hide in [false, true] {
+        let m = spec_for(Role::MenuBar, MAC_STYLE, edge, hide, 48.0);
+        assert_eq!((m.edge, m.auto_hide, m.apps_only, m.style, m.gaps), (EDGE_TOP, false, false, 0, (0.0, 0.0)));
+        assert_eq!(m.thickness(), MENU_BAR_HEIGHT);
+        let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0);
+        assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, 10.0)));
+        assert_eq!(d.thickness(), 48.0 + 18.0);
+      }
     }
   }
 }

@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use choc_core::{hwnd, settings};
+use choc_core::hwnd;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
@@ -55,10 +55,21 @@ thread_local! {
   static TIMER: slint::Timer = slint::Timer::default();
 }
 
-/// Starts or stops the polling to match `barAutoHide`; with it off every bar is brought back.
-/// UI thread.
+/// Starts or stops the polling: it runs while any bar auto-hides (`barAutoHide`, a style that
+/// forces it, the mac dock). Bars that do not auto-hide are brought back. UI thread.
 pub fn update() {
-  if settings::bar_auto_hide() {
+  let bars = appbar::list();
+  for b in bars.iter().filter(|b| !b.auto_hide) {
+    // Forget what the bar was doing; a bar that never slid is already in.
+    forget(b.hwnd);
+    bar::with_ctl(|c| {
+      c.park(b.hwnd, false);
+      c.slide(b.hwnd, false);
+      c.settle(b.hwnd);
+    });
+    appbar::set_revealed(hwnd(b.hwnd), true);
+  }
+  if appbar::any_auto_hide() {
     TIMER.with(|t| {
       if !t.running() {
         t.start(slint::TimerMode::Repeated, TICK, tick);
@@ -67,14 +78,6 @@ pub fn update() {
   } else {
     TIMER.with(|t| t.stop());
     STATES.with(|s| s.borrow_mut().clear());
-    for (h, _) in appbar::list() {
-      bar::with_ctl(|c| {
-        c.park(h, false);
-        c.slide(h, false);
-        c.settle(h);
-      });
-      appbar::set_revealed(hwnd(h), true);
-    }
   }
 }
 
@@ -101,7 +104,7 @@ fn touches_edge(g: &BarGeom, p: POINT) -> bool {
 }
 
 fn tick() {
-  if !settings::bar_auto_hide() {
+  if !appbar::any_auto_hide() {
     return;
   }
   let mut cursor = POINT::default();
@@ -109,12 +112,14 @@ fn tick() {
     // Secure desktop or similar: keep the current states.
     return;
   }
-  let bars = appbar::list();
+  // Only the bars that slide away (the mac menu bar stays put next to its dock).
+  let bars: Vec<_> = appbar::list().into_iter().filter(|b| b.auto_hide).collect();
   // Taken out so the callbacks below can't hit a borrowed map.
   let mut states = STATES.with(|s| std::mem::take(&mut *s.borrow_mut()));
-  states.retain(|h, _| bars.iter().any(|(b, _)| b == h));
+  states.retain(|h, _| bars.iter().any(|b| b.hwnd == *h));
   let now = Instant::now();
-  for (h, device) in &bars {
+  for info in &bars {
+    let (h, device) = (&info.hwnd, &info.device);
     let hw = hwnd(*h);
     let Some(g) = appbar::geom(hw) else { continue };
     // A bar seen for the first time starts revealed and slides out once the pointer is away.

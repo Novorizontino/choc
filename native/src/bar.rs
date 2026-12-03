@@ -12,7 +12,7 @@ use choc_core::media::{self, VolumeInfo};
 use choc_core::network::NetworkStatus;
 use choc_core::pinned::{self, PinnedApp};
 use choc_core::power::{self, BatteryStatus};
-use choc_core::settings::{self, Settings};
+use choc_core::settings::{self, Role, Settings};
 use choc_core::windows_list::{self, AppWindow};
 use choc_core::{Event, keyhook, network, taskbar};
 use slint::winit_030::WinitWindowAccessor;
@@ -47,8 +47,8 @@ struct State {
   groups: Vec<AppGroup>,
   /// Group key of the open app context menu.
   menu_key: Option<String>,
-  /// Device of the bar the app context menu was opened from.
-  menu_bar: Option<String>,
+  /// The bar (monitor device, role) the app context menu was opened from.
+  menu_bar: Option<(String, Role)>,
   /// The user's order of the app buttons (app keys, see `groups::order_key`), shared by every bar.
   order: Vec<String>,
   /// Group key of the button being dragged (indices may shift if apps open or close meanwhile).
@@ -61,10 +61,11 @@ struct State {
   clock_gen: u32,
 }
 
-/// One bar window (one per monitor).
+/// One bar window: one per monitor, or two (menu bar and dock) in the mac style.
 struct Slot {
   /// Device name of its monitor.
   device: String,
+  role: Role,
   bar: Bar,
   /// 0 until the window exists.
   hwnd: Cell<isize>,
@@ -117,7 +118,8 @@ pub fn icon_pixels(bar_h: f64, scale: f32) -> u32 {
 
 fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
   let factor = match style {
-    DOCK_STYLE => 0.7,
+    // The mac style's only icons are the dock's.
+    DOCK_STYLE | settings::MAC_STYLE => 0.7,
     FLOATING_STYLE => 0.56,
     _ => 0.6,
   };
@@ -126,7 +128,7 @@ fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
 
 /// Indexes of the floating bar and the dock in `settings::BAR_STYLES`.
 const FLOATING_STYLE: usize = 1;
-const DOCK_STYLE: usize = 2;
+const DOCK_STYLE: usize = settings::DOCK_STYLE;
 
 /// Creates the controller (it has no bars yet: `layout::apply_layout` adds one per monitor),
 /// loads the initial state in the background and starts draining the core's events. `rx` comes
@@ -209,64 +211,78 @@ impl Controller {
     }
   }
 
+  fn slot_of(&self, device: &str, role: Role) -> Option<Rc<Slot>> {
+    self.bars.borrow().iter().find(|s| s.device == device && s.role == role).cloned()
+  }
+
   fn slot_by_hwnd(&self, h: isize) -> Option<Rc<Slot>> {
     self.bars.borrow().iter().find(|s| s.hwnd.get() == h).cloned()
   }
 
   // --- bars (one per monitor) -------------------------------------------------------------------
 
-  /// Adds and removes bars so there is exactly one per monitor in `wanted`. UI thread.
+  /// Adds and removes bars so there is exactly one per (monitor in `wanted`, role of the style).
+  /// UI thread.
   pub fn sync_bars(self: &Rc<Self>, wanted: &[appbar::Monitor]) {
-    let gone: Vec<String> = self
+    let roles = settings::current_roles();
+    let wanted_here = |device: &str, role: Role| roles.contains(&role) && wanted.iter().any(|m| m.device == device);
+    let gone: Vec<(String, Role)> = self
       .bars
       .borrow()
       .iter()
-      .filter(|s| !wanted.iter().any(|m| m.device == s.device))
-      .map(|s| s.device.clone())
+      .filter(|s| !wanted_here(&s.device, s.role))
+      .map(|s| (s.device.clone(), s.role))
       .collect();
-    for d in gone {
-      self.remove_bar(&d);
+    for (d, role) in gone {
+      self.remove_bar(&d, role);
     }
     for m in wanted {
-      if !self.bars.borrow().iter().any(|s| s.device == m.device) {
-        self.add_bar(&m.device);
+      for &role in roles {
+        if self.slot_of(&m.device, role).is_none() {
+          self.add_bar(&m.device, role);
+        }
       }
     }
   }
 
-  fn add_bar(self: &Rc<Self>, device: &str) {
+  fn add_bar(self: &Rc<Self>, device: &str, role: Role) {
     let bar = match Bar::new() {
       Ok(b) => b,
       Err(e) => {
-        eprintln!("[bar] could not create a bar for {device}: {e}");
+        eprintln!("[bar] could not create a {role:?} bar for {device}: {e}");
         return;
       }
     };
     // Place it on its monitor before the first show, so it opens with that monitor's scale.
-    if let Some(rc) = appbar::initial_rect(device) {
+    if let Some(rc) = appbar::initial_rect(device, role) {
       bar.window().set_position(PhysicalPosition::new(rc.left, rc.top));
       bar.window().set_size(PhysicalSize::new((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32));
     }
     bar.set_apps(ModelRc::from(self.model.clone()));
-    self.wire(&bar, device);
-    self.bars.borrow_mut().push(Rc::new(Slot { device: device.to_string(), bar: bar.clone_strong(), hwnd: Cell::new(0) }));
+    self.wire(&bar, device, role);
+    self.bars.borrow_mut().push(Rc::new(Slot {
+      device: device.to_string(),
+      role,
+      bar: bar.clone_strong(),
+      hwnd: Cell::new(0),
+    }));
     self.apply_settings();
     self.push_state(&bar);
     if let Err(e) = bar.show() {
       eprintln!("[bar] show failed on {device}: {e}");
     }
     let device = device.to_string();
-    Timer::single_shot(Duration::ZERO, move || with_ctl(|c| c.finish_bar(device, 0)));
+    Timer::single_shot(Duration::ZERO, move || with_ctl(|c| c.finish_bar(device, role, 0)));
   }
 
   /// Once the bar's window exists: material, AppBar registration and dock.
-  fn finish_bar(self: &Rc<Self>, device: String, tries: u32) {
-    let Some(slot) = self.bars.borrow().iter().find(|s| s.device == device).cloned() else { return };
+  fn finish_bar(self: &Rc<Self>, device: String, role: Role, tries: u32) {
+    let Some(slot) = self.slot_of(&device, role) else { return };
     let Some(h) = crate::hwnd_of(slot.bar.window()) else {
       if tries < 200 {
-        Timer::single_shot(Duration::from_millis(16), move || with_ctl(|c| c.finish_bar(device, tries + 1)));
+        Timer::single_shot(Duration::from_millis(16), move || with_ctl(|c| c.finish_bar(device, role, tries + 1)));
       } else {
-        eprintln!("[bar] no window for the bar on {device}");
+        eprintln!("[bar] no window for the {role:?} bar on {device}");
       }
       return;
     };
@@ -274,20 +290,20 @@ impl Controller {
     let s = settings::current();
     dwm::backdrop(h, false, &s.bar_material(), theme::is_dark(&s.theme, theme::system_prefers_dark()));
     dwm::no_border(h);
-    if let Err(e) = appbar::attach(h, &device) {
+    if let Err(e) = appbar::attach(h, &device, role) {
       eprintln!("[appbar] {e}");
     }
     crate::gel::update_targets();
     self.rescale();
   }
 
-  fn remove_bar(&self, device: &str) {
+  fn remove_bar(&self, device: &str, role: Role) {
     let slot = {
       let mut bars = self.bars.borrow_mut();
-      let Some(i) = bars.iter().position(|s| s.device == device) else { return };
+      let Some(i) = bars.iter().position(|s| s.device == device && s.role == role) else { return };
       bars.remove(i)
     };
-    if self.st.borrow().menu_bar.as_deref() == Some(device) {
+    if self.st.borrow().menu_bar.as_ref().is_some_and(|(d, r)| d == device && *r == role) {
       self.close_menu();
     }
     let h = slot.hwnd.get();
@@ -403,7 +419,7 @@ impl Controller {
     self.refresh_status();
   }
 
-  fn wire(self: &Rc<Self>, bar: &Bar, device: &str) {
+  fn wire(self: &Rc<Self>, bar: &Bar, device: &str, role: Role) {
     macro_rules! on {
       ($setter:ident, |$c:ident $(, $a:ident)*| $body:expr) => {{
         let $c = self.clone();
@@ -429,12 +445,12 @@ impl Controller {
     });
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_app_clicked(move |i, x, y| c.app_clicked(i, &dev, x, y));
+      bar.on_app_clicked(move |i, x, y| c.app_clicked(i, &dev, role, x, y));
     }
     on!(on_app_middle, |c, i| c.app_middle(i));
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_app_menu(move |i, x, y| c.open_menu(i, &dev, x, y));
+      bar.on_app_menu(move |i, x, y| c.open_menu(i, &dev, role, x, y));
     }
     on!(on_reorder, |c, from, to| c.reorder(from, to));
     on!(on_drag_begin, |c, i, along, across| c.drag_begin(i, along, across));
@@ -447,16 +463,16 @@ impl Controller {
     });
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_tray_clicked(move |x, y| c.tray_clicked(&dev, x, y));
+      bar.on_tray_clicked(move |x, y| c.tray_clicked(&dev, role, x, y));
     }
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_status_clicked(move |x, y| c.status_clicked(&dev, x, y));
+      bar.on_status_clicked(move |x, y| c.status_clicked(&dev, role, x, y));
     }
     on!(on_status_wheel, |c, d| c.status_wheel(d));
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_clock_clicked(move |x, y| c.clock_clicked(&dev, x, y));
+      bar.on_clock_clicked(move |x, y| c.clock_clicked(&dev, role, x, y));
     }
     on!(on_gear_clicked, |c| {
       c.close_menu();
@@ -476,23 +492,26 @@ impl Controller {
     let s = settings::current();
     let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
     let colors = theme::derive(&s, dark);
-    let edge = settings::bar_edge() as i32;
-    let style = settings::bar_style() as i32;
-    let (gap_out, gap_in) = settings::bar_gaps(&s.bar_style);
-    self.each(|bar| {
-      theme::apply_colors!(bar, Theme, &colors, s.bar_height as f32);
-      bar.set_edge(edge);
-      bar.set_bar_style(style);
-      bar.set_gap_out(gap_out as f32);
-      bar.set_gap_in(gap_in as f32);
+    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    // Each bar takes the edge, look and gaps its role resolves.
+    for slot in &slots {
+      let spec = settings::bar_spec(slot.role);
+      let bar = &slot.bar;
+      theme::apply_colors!(bar, Theme, &colors, spec.height as f32);
+      bar.set_edge(spec.edge as i32);
+      bar.set_bar_style(spec.style as i32);
+      bar.set_gap_out(spec.gaps.0 as f32);
+      bar.set_gap_in(spec.gaps.1 as f32);
+      bar.set_apps_only(spec.apps_only);
+      // The mac menu bar has no app buttons (they are the dock's).
+      bar.set_hide_apps(slot.role == Role::MenuBar);
       bar.set_show_search(s.show_search_button);
       bar.set_show_task_view(s.show_task_view_button);
       bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
-      bar.set_align_left(s.app_alignment == "left");
+      bar.set_align_left(s.app_alignment == "left" && !spec.apps_only);
       bar.set_show_percent(s.show_battery_percent);
-    });
+    }
     // A changed material applies to the windows that exist (hidden auto-hide bars keep none).
-    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
     let material = s.bar_material();
     let region = s.keeps_region();
     let region_changed = self.region.replace(region) != region;
@@ -706,11 +725,11 @@ impl Controller {
 
   /// Left click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
   /// that bar's window.
-  fn app_clicked(&self, i: i32, device: &str, x: f32, y: f32) {
+  fn app_clicked(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
     let Some(g) = self.group(i) else { return };
     let action = groups::click_action(&g);
     if action == ClickAction::Pick {
-      self.open_picker(&g, device, x, y);
+      self.open_picker(&g, device, role, x, y);
       return;
     }
     self.close_menu();
@@ -726,12 +745,12 @@ impl Controller {
   /// The window picker of a group with several windows: one row per window (its title), then
   /// "Nova janela". Opens next to the button like the context menu; a second click on the same
   /// button closes it.
-  fn open_picker(&self, g: &AppGroup, device: &str, x: f32, y: f32) {
-    let Some(anchor) = self.bar_anchor(device, x, y) else { return };
+  fn open_picker(&self, g: &AppGroup, device: &str, role: Role, x: f32, y: f32) {
+    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
     {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(g.key.clone());
-      st.menu_bar = Some(device.to_string());
+      st.menu_bar = Some((device.to_string(), role));
     }
     let mut items: Vec<_> =
       g.windows.iter().map(|w| crate::context_menu::Item::new(PICK_WINDOW, groups::window_label(g, w), "")).collect();
@@ -833,13 +852,13 @@ impl Controller {
 
   /// Right-click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
   /// that bar's window: the context menu (crate::context_menu) opens next to the button.
-  fn open_menu(&self, i: i32, device: &str, x: f32, y: f32) {
+  fn open_menu(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
     let Some(g) = self.group(i) else { return };
-    let Some(anchor) = self.bar_anchor(device, x, y) else { return };
+    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
     {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(g.key.clone());
-      st.menu_bar = Some(device.to_string());
+      st.menu_bar = Some((device.to_string(), role));
     }
     let mut items = vec![
       crate::context_menu::Item::new(MENU_PIN, if g.pinned.is_some() { "Desafixar" } else { "Fixar" }, "pin"),
@@ -953,9 +972,10 @@ impl Controller {
     }
   }
 
-  /// The anchor of a button whose center is `(x, y)` logical px in the bar window of `device`.
-  fn bar_anchor(&self, device: &str, x: f32, y: f32) -> Option<Anchor> {
-    let slot = self.bars.borrow().iter().find(|s| s.device == device).cloned()?;
+  /// The anchor of a button whose center is `(x, y)` logical px in the `role` bar window of
+  /// `device`.
+  fn bar_anchor(&self, device: &str, role: Role, x: f32, y: f32) -> Option<Anchor> {
+    let slot = self.slot_of(device, role)?;
     let hwnd = slot.hwnd.get();
     let g = appbar::geom(HWND(hwnd as *mut _))?;
     let scale = slot.bar.window().scale_factor();
@@ -964,9 +984,9 @@ impl Controller {
   }
 
   /// The tray button's center is `(x, y)` logical px in the bar window of `device`.
-  fn tray_clicked(&self, device: &str, x: f32, y: f32) {
+  fn tray_clicked(&self, device: &str, role: Role, x: f32, y: f32) {
     self.close_menu();
-    if let Some(anchor) = self.bar_anchor(device, x, y) {
+    if let Some(anchor) = self.bar_anchor(device, role, x, y) {
       popups::toggle(PopupKind::Tray, anchor, "");
     }
   }
@@ -1014,7 +1034,9 @@ impl Controller {
       Some(d) => Some(d.to_string()),
       None => appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device),
     };
-    let slot = primary.and_then(|d| self.bars.borrow().iter().find(|s| s.device == d).cloned());
+    // In the mac style the status popups open under the menu bar, not the dock.
+    let slot = primary
+      .and_then(|d| self.bars.borrow().iter().find(|s| s.device == d && s.role != Role::Dock).cloned());
     let anchor = slot.and_then(|slot| {
       let hwnd = slot.hwnd.get();
       let g = appbar::geom(HWND(hwnd as *mut _))?;
@@ -1042,10 +1064,10 @@ impl Controller {
   }
 
   /// The status button's center is `(x, y)` logical px in the bar window of `device`.
-  fn status_clicked(&self, device: &str, x: f32, y: f32) {
+  fn status_clicked(&self, device: &str, role: Role, x: f32, y: f32) {
     self.close_menu();
     if settings::replace_quick() {
-      if let Some(anchor) = self.bar_anchor(device, x, y) {
+      if let Some(anchor) = self.bar_anchor(device, role, x, y) {
         popups::toggle(PopupKind::Quick, anchor, "");
       }
     } else {
@@ -1054,10 +1076,10 @@ impl Controller {
   }
 
   /// The clock's center is `(x, y)` logical px in the bar window of `device`.
-  fn clock_clicked(&self, device: &str, x: f32, y: f32) {
+  fn clock_clicked(&self, device: &str, role: Role, x: f32, y: f32) {
     self.close_menu();
     if settings::replace_notifications() {
-      if let Some(anchor) = self.bar_anchor(device, x, y) {
+      if let Some(anchor) = self.bar_anchor(device, role, x, y) {
         popups::toggle(PopupKind::Center, anchor, "");
       }
     } else {
@@ -1137,6 +1159,8 @@ mod tests {
     assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.0), 22);
     assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 34);
     assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 28);
+    // The mac style's icons are the dock's.
+    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 40.0, 1.0), 28);
     // Capped for the largest bar on a high-DPI screen.
     assert_eq!(icon_pixels_for(DOCK_STYLE, 56.0, 2.5), 80);
   }
