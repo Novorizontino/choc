@@ -328,10 +328,11 @@ export component Bar inherits Window {
             oy: content.y;
         }
         // Glass: the DWM backdrop shows through; Slint draws the tint, the highlight on the
-        // outer edge and the hairline on the edge facing the screen.
+        // outer edge and the hairline on the edge facing the screen. A bar on top (the mac menu
+        // bar among them) has no outer highlight: it showed as a white line along the screen's top.
         if root.bar-style == 0: Rectangle {
             background: Theme.tint;
-            Rectangle {
+            if root.edge != 1: Rectangle {
                 x: root.edge == 2 ? parent.width - 1px : 0px;
                 y: root.edge == 3 ? parent.height - 1px : 0px;
                 width: root.vertical ? 1px : parent.width;
