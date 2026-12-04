@@ -9,6 +9,7 @@ use serde::Serialize;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, PROPERTYKEY, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Threading::{
@@ -18,7 +19,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
   BringWindowToTop, DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
   EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_UNCLOAKED,
@@ -283,14 +284,54 @@ fn file_description(exe: &str) -> Option<String> {
   }
 }
 
+/// AUMID of a packaged process, from its package identity; `None` for an unpackaged one.
+fn process_aumid(pid: u32) -> Option<String> {
+  unsafe {
+    let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let r = GetApplicationUserModelId(proc, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+    let _ = CloseHandle(proc);
+    if r.is_err() {
+      return None;
+    }
+    Some(from_wide(&buf)).filter(|s| !s.is_empty())
+  }
+}
+
+static APPS_FOLDER_NAMES: LazyLock<Mutex<HashMap<String, Option<String>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Display name of `shell:AppsFolder\<aumid>`, `None` when the shell knows no such app. Cached.
+pub fn apps_folder_name(aumid: &str) -> Option<String> {
+  if let Some(hit) = APPS_FOLDER_NAMES.lock().unwrap().get(aumid) {
+    return hit.clone();
+  }
+  com_init();
+  let name = unsafe {
+    let w = wide(&format!("shell:AppsFolder\\{aumid}"));
+    SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(w.as_ptr()), None).ok().and_then(|item| {
+      let p = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+      let s = p.to_string().ok();
+      CoTaskMemFree(Some(p.0 as *const _));
+      s
+    })
+  };
+  APPS_FOLDER_NAMES.lock().unwrap().insert(aumid.to_string(), name.clone());
+  name
+}
+
 pub fn app_info(h: HWND) -> AppInfo {
   let host_pid = window_pid(h);
+  let mut app_pid = host_pid;
   let mut exe = process_path(host_pid).unwrap_or_default();
   let mut packaged = false;
   if exe.to_lowercase().ends_with("\\applicationframehost.exe") {
     packaged = true;
-    if let Some(p) = uwp_child_pid(h, host_pid).and_then(process_path) {
-      exe = p;
+    if let Some(pid) = uwp_child_pid(h, host_pid) {
+      app_pid = pid;
+      if let Some(p) = process_path(pid) {
+        exe = p;
+      }
     }
   }
   let exe_lower = exe.to_lowercase();
@@ -303,11 +344,21 @@ pub fn app_info(h: HWND) -> AppInfo {
   let aumid = aumid.or_else(|| {
     exe_lower.ends_with(r"\windows\explorer.exe").then(|| "Microsoft.Windows.Explorer".to_string())
   });
+  // Packaged apps often declare no AUMID on their windows (Windows Terminal, WhatsApp, Apple
+  // Music), or one of their own that the shell does not know (Electron apps in MSIX). Their
+  // package AUMID is what shell:AppsFolder knows: what gives a pin its icon and launches it.
+  let aumid = match (aumid, packaged.then(|| process_aumid(app_pid)).flatten()) {
+    (Some(a), Some(p)) if a != p && apps_folder_name(&a).is_none() => Some(p),
+    (a, p) => a.or(p),
+  };
   let app_id = aumid.clone().unwrap_or_else(|| exe_lower.clone());
   let app_name = match relaunch_name {
     Some(n) => n,
-    None if exe.is_empty() => window_title(h),
-    None => app_name_for(&exe),
+    None => match aumid.as_deref().filter(|_| packaged).and_then(apps_folder_name) {
+      Some(n) => n,
+      None if exe.is_empty() => window_title(h),
+      None => app_name_for(&exe),
+    },
   };
   AppInfo { exe: exe_lower, aumid, app_id, app_name, relaunch_icon, packaged }
 }
@@ -341,6 +392,10 @@ pub fn icon_key_for(info: &AppInfo, window: Option<isize>) -> String {
     && (parts.is_empty() || info.packaged) {
       parts.push(format!("hwnd:{h}"));
     }
+  // Last resort for a packaged app whose AUMID the shell cannot draw: its exe's own icon.
+  if !info.exe.is_empty() && info.packaged {
+    parts.push(format!("path:{}", info.exe));
+  }
   parts.join("|")
 }
 

@@ -87,7 +87,13 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
         used[i] = true;
       }
     }
-    groups.push(make(format!("p:{}", p.id), &p.name, &p.icon_key, Some(p), ws));
+    // Pins saved before packaged apps got their package AUMID have no icon source: borrow the
+    // running window's.
+    let icon_key = match ws.first() {
+      Some(w) if p.icon_key.is_empty() => w.icon_key.clone(),
+      _ => p.icon_key.clone(),
+    };
+    groups.push(make(format!("p:{}", p.id), &p.name, &icon_key, Some(p), ws));
   }
   for (i, (app_id, ws)) in by_app.iter().enumerate() {
     if !used[i] {
@@ -268,6 +274,16 @@ mod tests {
     assert!(g[1].running && g[1].active);
     assert_eq!(g[2].windows.len(), 2);
     assert!(g[2].pinned.is_none());
+  }
+
+  #[test]
+  fn pin_without_icon_borrows_its_window_icon() {
+    let mut p = pin("t", "c:\\program files\\windowsapps\\term\\term.exe", "c:\\program files\\windowsapps\\term\\term.exe");
+    p.icon_key = String::new();
+    let g = build_groups(std::slice::from_ref(&p), &[]);
+    assert_eq!(g[0].icon_key, "");
+    let g = build_groups(&[p], &[win(7, "c:\\program files\\windowsapps\\term\\term.exe", "c:\\program files\\windowsapps\\term\\term.exe", false)]);
+    assert_eq!(g[0].icon_key, "hwnd:7");
   }
 
   #[test]
