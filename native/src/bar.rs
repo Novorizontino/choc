@@ -544,14 +544,18 @@ impl Controller {
       bar.set_gap_out(spec.gaps.0 as f32);
       bar.set_gap_in(spec.gaps.1 as f32);
       bar.set_apps_only(spec.apps_only);
-      bar.set_dock_max(if spec.apps_only { settings::MAC_DOCK_MAG as f32 } else { DOCK_MAX });
-      // The mac menu bar has no app buttons (they are the dock's).
+      // Only the mac dock spaces and magnifies its icons its own way; the main bar of the menu
+      // bar option keeps its style's look.
+      let mac_dock = slot.role == Role::Dock;
+      bar.set_mac_dock(mac_dock);
+      bar.set_dock_max(if mac_dock { settings::MAC_DOCK_MAG as f32 } else { DOCK_MAX });
+      // The menu bar has no app buttons (they are the other bar's).
       bar.set_hide_apps(slot.role == Role::MenuBar);
       bar.set_menu_bar(slot.role == Role::MenuBar);
       bar.set_show_search(s.show_search_button);
       bar.set_show_task_view(s.show_task_view_button);
       bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
-      bar.set_align_left(s.app_alignment == "left" && !spec.apps_only);
+      bar.set_align_left(s.app_alignment == "left" && !mac_dock);
       bar.set_show_percent(s.show_battery_percent);
     }
     // A changed material applies to the windows that exist (hidden auto-hide bars keep none).
@@ -1191,9 +1195,13 @@ impl Controller {
       Some(d) => Some(d.to_string()),
       None => appbar::monitors().into_iter().find(|m| m.primary).map(|m| m.device),
     };
-    // In the mac style the status popups open under the menu bar, not the dock.
-    let slot = primary
-      .and_then(|d| self.bars.borrow().iter().find(|s| s.device == d && s.role != Role::Dock).cloned());
+    // With a menu bar (mac, or the option) the status popups open under it, not under the dock
+    // or the apps-only bar.
+    let slot = primary.and_then(|d| {
+      let bars = self.bars.borrow();
+      let mut here = bars.iter().filter(|s| s.device == d && s.role != Role::Dock);
+      here.clone().find(|s| s.role == Role::MenuBar).or_else(|| here.next()).cloned()
+    });
     let anchor = slot.and_then(|slot| {
       let hwnd = slot.hwnd.get();
       let g = appbar::geom(HWND(hwnd as *mut _))?;

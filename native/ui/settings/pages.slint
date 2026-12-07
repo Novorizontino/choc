@@ -189,6 +189,18 @@ export component BarPage inherits VerticalLayout {
                 current: Ctl.v.style;
             }
             Divider { }
+            STog {
+                // The mac style (6) always has its menu bar.
+                property <bool> forced: Ctl.v.style == 6;
+                label: "Barra de menus no topo";
+                hint: self.forced
+                    ? "Sempre ligada no estilo Mac"
+                    : "Leva relógio, bandeja e ícones de status para uma barra no topo da tela; a barra de baixo fica só com os apps.";
+                key: "menuBar";
+                checked: Ctl.v.menu-bar || self.forced;
+                enabled: !self.forced;
+            }
+            Divider { }
             SSlider {
                 label: "Espessura da barra";
                 value: "\{Ctl.v.bar-height} px";

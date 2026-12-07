@@ -223,6 +223,7 @@ pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Se
       || p.bar_all_monitors != s.bar_all_monitors
       || p.effective_auto_hide() != s.effective_auto_hide()
       || p.bar_style != s.bar_style
+      || p.menu_bar != s.menu_bar
   });
   if relayout {
     layout::apply_layout();

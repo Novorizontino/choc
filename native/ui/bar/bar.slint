@@ -231,9 +231,11 @@ export component Bar inherits Window {
     // Where the capsules start across the bar: after the gap on the screen-edge side.
     property <length> band: (root.edge == 0 || root.edge == 1) ? root.gap-out : root.gap-in;
 
-    // The mac style's windows: the dock shows only the app buttons (in its capsule look), the
-    // menu bar none (they are the dock's).
+    // The bar shows only the app buttons: the mac dock, or the main bar when the menu bar
+    // option is on (the status area is then the menu bar's). The menu bar shows none of them.
     in property <bool> apps-only;
+    // The mac dock: wide icon spacing (the other apps-only bar keeps its style's).
+    in property <bool> mac-dock;
     // Dock magnification under the pointer (1.4, the mac dock 1.7: settings::MAC_DOCK_MAG).
     in property <float> dock-max: 1.4;
     in property <bool> hide-apps;
@@ -415,7 +417,7 @@ export component Bar inherits Window {
             spacing: 3px;
             cross-axis-alignment: center;
 
-            HorizontalLayout {
+            if !root.apps-only: HorizontalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
                 StartButton { reach-t: root.edge-reach; reach-b: root.edge-reach; reach-l: Theme.pad;
@@ -448,7 +450,7 @@ export component Bar inherits Window {
                 }
             }
 
-            HorizontalLayout {
+            if !root.apps-only: HorizontalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
                 TrayButton { reach-t: root.edge-reach; reach-b: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
@@ -488,7 +490,7 @@ export component Bar inherits Window {
             spacing: 3px;
             cross-axis-alignment: center;
 
-            VerticalLayout {
+            if !root.apps-only: VerticalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
                 StartButton { reach-l: root.edge-reach; reach-r: root.edge-reach; reach-t: Theme.pad;
@@ -522,7 +524,7 @@ export component Bar inherits Window {
                 }
             }
 
-            VerticalLayout {
+            if !root.apps-only: VerticalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
                 TrayButton { reach-l: root.edge-reach; reach-r: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
@@ -577,21 +579,21 @@ export component Bar inherits Window {
             property <length> pad: root.bar-style == 1 ? Theme.bar-h * 0.25 : Theme.pad;
             property <length> ap: root.bar-style == 2 ? Theme.bar-h * 0.24 : Theme.pad;
             property <length> sp: 3px;
-            property <length> gg: Theme.bar-h * 0.25;
+            property <length> gg: root.apps-only ? 0px : Theme.bar-h * 0.25;
             property <length> cg: Theme.bar-h * 0.18;
             property <length> btn: Theme.btn;
             property <length> sl-t: Theme.bar-h * 0.5;
             // Lengths along the bar of the start group, the tray group and the apps.
             property <length> s-len: cap.look == 1 ? BarLook.tile : cap.btn;
-            property <length> ls: cap.s-len + (root.show-search ? cap.sp + cap.btn : 0px) + (root.show-task-view ? cap.sp + cap.btn : 0px);
+            property <length> ls: root.apps-only ? 0px : cap.s-len + (root.show-search ? cap.sp + cap.btn : 0px) + (root.show-task-view ? cap.sp + cap.btn : 0px);
             property <length> stl: root.vertical ? status.height : status.width;
             property <length> cll: root.vertical ? clk.height : clk.width;
-            property <length> lt: cap.btn + cap.sp + cap.stl + cap.sp + cap.cll + cap.sp + cap.btn + (root.show-taskbar-toggle ? cap.sp + cap.btn : 0px) + cap.sp + 12px;
+            property <length> lt: root.apps-only ? cap.pad : cap.btn + cap.sp + cap.stl + cap.sp + cap.cll + cap.sp + cap.btn + (root.show-taskbar-toggle ? cap.sp + cap.btn : 0px) + cap.sp + 12px;
             property <length> la: max(0px, strip.content-len);
             // One capsule (floating, compact).
             property <bool> one: root.bar-style == 1 || root.bar-style == 4;
-            property <length> one-l: root.bar-style == 1 ? cap.ext - 2 * cap.em : min(cap.ext - 2 * cap.em, cap.pad + cap.ls + cap.gg + cap.la + cap.gg + cap.lt);
-            property <length> one-a: root.bar-style == 1 ? cap.em : (cap.ext - cap.one-l) / 2;
+            property <length> one-l: root.bar-style == 1 && !root.apps-only ? cap.ext - 2 * cap.em : min(cap.ext - 2 * cap.em, cap.pad + cap.ls + cap.gg + cap.la + cap.gg + cap.lt);
+            property <length> one-a: root.bar-style == 1 && !root.apps-only ? cap.em : (cap.ext - cap.one-l) / 2;
             // Three capsules (islands, dock): the apps one is as long as its apps, or as the room
             // between the other two.
             property <length> sc-l: cap.pad + cap.ls + cap.pad;
@@ -605,7 +607,7 @@ export component Bar inherits Window {
             property <length> s0: cap.one ? cap.one-a + cap.pad : cap.em + cap.pad;
             property <length> t0: cap.one ? cap.one-a + cap.one-l - cap.lt : cap.tc-a + cap.pad;
             property <length> strip-a: root.bar-style == 1 || root.bar-style == 4 ? cap.s0 + cap.ls + cap.gg : cap.ac-a + cap.ap;
-            property <length> strip-l: root.bar-style == 1 ? max(0px, cap.t0 - cap.gg - cap.strip-a) : root.bar-style == 4 ? cap.la : max(0px, cap.ac-l - 2 * cap.ap);
+            property <length> strip-l: root.bar-style == 1 && !root.apps-only ? max(0px, cap.t0 - cap.gg - cap.strip-a) : root.bar-style == 4 || root.bar-style == 1 ? cap.la : max(0px, cap.ac-l - 2 * cap.ap);
             property <length> p-search: cap.s0 + cap.s-len + cap.sp;
             property <length> p-tv: cap.p-search + (root.show-search ? cap.btn + cap.sp : 0px);
             property <length> p-status: cap.t0 + cap.btn + cap.sp;
@@ -702,7 +704,7 @@ export component Bar inherits Window {
                 look: cap.look;
                 packed: root.bar-style != 1;
                 dock-max: root.dock-max;
-                wide-gap: root.apps-only;
+                wide-gap: root.mac-dock;
                 align-left: root.align-left;
                 window-extent: cap.ext;
                 vertical: root.vertical;

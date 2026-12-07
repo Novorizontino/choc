@@ -6,7 +6,7 @@ Uma barra de tarefas nova para o Windows 11, com o visual de vidro Gel. O Choc s
 
 ## O que ele faz
 
-- **Barra no topo ou embaixo**, em todos os monitores, com ocultação automática se você quiser. Também tem um estilo parecido com o do Mac, com barra de menus em cima e dock embaixo.
+- **Barra no topo ou embaixo**, em todos os monitores, com ocultação automática se você quiser. Também tem um estilo parecido com o do Mac, com barra de menus em cima e dock embaixo, e uma opção para ter essa barra de menus no topo em qualquer estilo (a de baixo fica só com os apps).
 - **Iniciar e busca próprios:** a tecla Windows abre o iniciador do Choc, que acha aplicativos, configurações e pesquisa na web.
 - **Controles rápidos:** Wi-Fi, Bluetooth, som, brilho, bateria e mídia em reprodução.
 - **Central de notificações**, com as notificações do Windows.

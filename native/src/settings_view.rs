@@ -106,6 +106,7 @@ fn apply_bool(s: &mut Settings, key: &str, v: bool) -> bool {
   match key {
     "barAllMonitors" => s.bar_all_monitors = v,
     "barAutoHide" => s.bar_auto_hide = v,
+    "menuBar" => s.menu_bar = v,
     "showSearchButton" => s.show_search_button = v,
     "showTaskViewButton" => s.show_task_view_button = v,
     "showTaskbarToggle" => s.show_taskbar_toggle = v,
@@ -228,6 +229,7 @@ fn to_view(s: &Settings) -> SView {
     style: index_of(&STYLES, &s.bar_style),
     all_monitors: s.bar_all_monitors,
     auto_hide: s.bar_auto_hide,
+    menu_bar: s.menu_bar,
     bar_height: s.bar_height.round() as i32,
     bar_height_t: height_to_t(s.bar_height),
     align: index_of(&ALIGNS, &s.app_alignment),
@@ -688,7 +690,7 @@ mod tests {
   fn every_bool_key_of_the_ui_is_known() {
     let mut s = Settings::default();
     for key in [
-      "barAllMonitors", "barAutoHide", "showSearchButton", "showTaskViewButton", "showTaskbarToggle", "showBatteryPercent",
+      "barAllMonitors", "barAutoHide", "menuBar", "showSearchButton", "showTaskViewButton", "showTaskbarToggle", "showBatteryPercent",
       "clock24h", "clockSeconds", "replaceStartMenu", "replaceSearch", "replaceNotifications",
       "replaceQuickSettings", "replaceProjectMenu", "replaceCastMenu", "replaceClipboard", "replacePowerMenu",
     ] {

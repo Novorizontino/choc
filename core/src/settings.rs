@@ -38,6 +38,9 @@ pub struct Settings {
   pub bar_all_monitors: bool,
   pub bar_auto_hide: bool,
   pub bar_style: String,
+  /// Every style but mac: also show the mac style's menu bar on the top edge (it takes the
+  /// status area); the style's own bar then shows only the apps. The mac style always has it.
+  pub menu_bar: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +75,7 @@ impl Default for Settings {
       bar_all_monitors: true,
       bar_auto_hide: false,
       bar_style: "classic".into(),
+      menu_bar: false,
     }
   }
 }
@@ -104,12 +108,15 @@ pub fn mac_dock_gap_in() -> f64 {
   mac_dock_overflow().ceil() + MAC_DOCK_OVERFLOW_MARGIN
 }
 
-/// What a bar window is. The mac style shows two windows per monitor, every other style one.
+/// What a bar window is. The mac style (and any style with the menu bar option) shows two windows
+/// per monitor, every other style one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
-  /// The one bar of every style but mac, laid out by the global settings.
+  /// The bar of every style but mac, laid out by the global settings (apps only when the menu
+  /// bar option is on).
   Main,
-  /// Mac: the menu bar on the top edge. A registered AppBar that never auto-hides.
+  /// The menu bar on the top edge (mac, or the menu bar option). A registered AppBar that never
+  /// auto-hides.
   MenuBar,
   /// Mac: the dock on the bottom edge. Apps only, always auto-hides.
   Dock,
@@ -128,7 +135,7 @@ pub struct BarSpec {
   /// (screen edge -> capsule, capsule -> the rest of the screen) in logical px.
   pub gaps: (f64, f64),
   pub auto_hide: bool,
-  /// Shows only the app buttons (the dock).
+  /// Shows only the app buttons (the mac dock, or the main bar when the menu bar option is on).
   pub apps_only: bool,
 }
 
@@ -139,23 +146,34 @@ impl BarSpec {
   }
 }
 
-/// The roles a style shows on each monitor.
-pub fn roles_for(style: usize) -> &'static [Role] {
-  if style == MAC_STYLE { &[Role::MenuBar, Role::Dock] } else { &[Role::Main] }
+/// The roles a style shows on each monitor: the mac style always has its menu bar and dock; any
+/// other style has its main bar, plus the menu bar when `menu_bar` (the option) is on.
+pub fn roles_for(style: usize, menu_bar: bool) -> &'static [Role] {
+  if style == MAC_STYLE {
+    &[Role::MenuBar, Role::Dock]
+  } else if menu_bar {
+    &[Role::MenuBar, Role::Main]
+  } else {
+    &[Role::Main]
+  }
 }
 
-/// The spec of `role` for a style index, edge, auto-hide state and bar height (the global
-/// settings). `Main` is exactly what those say.
-pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height: f64) -> BarSpec {
+/// The spec of `role` for a style index, edge, auto-hide state, bar height and menu bar option
+/// (the global settings). `Main` is what those say, except with the menu bar option on (and a
+/// style other than mac): it shows only the apps, and leaves the top edge to the menu bar.
+pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height: f64, menu_bar: bool) -> BarSpec {
   match role {
-    Role::Main => BarSpec {
-      edge,
-      height: bar_height,
-      style,
-      gaps: bar_gaps(BAR_STYLES[style.min(BAR_STYLES.len() - 1)]),
-      auto_hide,
-      apps_only: false,
-    },
+    Role::Main => {
+      let with_menu = menu_bar && style != MAC_STYLE;
+      BarSpec {
+        edge: if with_menu && edge == EDGE_TOP { EDGE_BOTTOM } else { edge },
+        height: bar_height,
+        style,
+        gaps: bar_gaps(BAR_STYLES[style.min(BAR_STYLES.len() - 1)]),
+        auto_hide,
+        apps_only: with_menu,
+      }
+    }
     Role::MenuBar => BarSpec {
       edge: EDGE_TOP,
       height: MENU_BAR_HEIGHT,
@@ -177,12 +195,12 @@ pub fn spec_for(role: Role, style: usize, edge: u32, auto_hide: bool, bar_height
 
 /// The spec of `role` for the current settings (lock-free, any thread).
 pub fn bar_spec(role: Role) -> BarSpec {
-  spec_for(role, bar_style(), bar_edge(), bar_auto_hide(), bar_height())
+  spec_for(role, bar_style(), bar_edge(), bar_auto_hide(), bar_height(), menu_bar())
 }
 
-/// The roles of the current style.
+/// The roles of the current style and menu bar option.
 pub fn current_roles() -> &'static [Role] {
-  roles_for(bar_style())
+  roles_for(bar_style(), menu_bar())
 }
 
 /// (screen edge -> capsule, capsule -> the rest of the screen) in logical px for a style: the
@@ -298,6 +316,7 @@ static BAR_EDGE: AtomicU32 = AtomicU32::new(EDGE_TOP);
 static BAR_ALL_MONITORS: AtomicBool = AtomicBool::new(false);
 static BAR_AUTO_HIDE: AtomicBool = AtomicBool::new(false);
 static BAR_STYLE: AtomicU32 = AtomicU32::new(0);
+static MENU_BAR: AtomicBool = AtomicBool::new(false);
 
 /// Screen edges, with the values of the shell's ABE_* constants.
 pub const EDGE_LEFT: u32 = 0;
@@ -328,6 +347,7 @@ fn publish_flags(s: &Settings) {
   BAR_ALL_MONITORS.store(s.bar_all_monitors, Ordering::SeqCst);
   BAR_AUTO_HIDE.store(s.effective_auto_hide(), Ordering::SeqCst);
   BAR_STYLE.store(bar_style_index(&s.bar_style) as u32, Ordering::SeqCst);
+  MENU_BAR.store(s.menu_bar, Ordering::SeqCst);
 }
 
 fn path() -> std::path::PathBuf {
@@ -411,6 +431,11 @@ pub fn bar_all_monitors() -> bool {
 }
 pub fn bar_auto_hide() -> bool {
   BAR_AUTO_HIDE.load(Ordering::SeqCst)
+}
+
+/// The menu bar option (the mac style has its menu bar whatever this says: see `current_roles`).
+pub fn menu_bar() -> bool {
+  MENU_BAR.load(Ordering::SeqCst)
 }
 
 /// Index of the current bar style in `BAR_STYLES`.
@@ -536,17 +561,20 @@ mod tests {
   #[test]
   fn roles_per_style() {
     for style in 0..MAC_STYLE {
-      assert_eq!(roles_for(style), &[Role::Main]);
+      assert_eq!(roles_for(style, false), &[Role::Main]);
+      assert_eq!(roles_for(style, true), &[Role::MenuBar, Role::Main]);
     }
-    assert_eq!(roles_for(MAC_STYLE), &[Role::MenuBar, Role::Dock]);
+    for on in [false, true] {
+      assert_eq!(roles_for(MAC_STYLE, on), &[Role::MenuBar, Role::Dock]);
+    }
   }
 
   #[test]
   fn main_spec_follows_the_global_settings() {
-    let s = spec_for(Role::Main, 2, EDGE_LEFT, true, 44.0);
+    let s = spec_for(Role::Main, 2, EDGE_LEFT, true, 44.0, false);
     assert_eq!((s.edge, s.height, s.style, s.gaps, s.auto_hide, s.apps_only), (EDGE_LEFT, 44.0, 2, (8.0, 10.0), true, false));
     assert_eq!(s.thickness(), 62.0);
-    let c = spec_for(Role::Main, 0, EDGE_BOTTOM, false, 40.0);
+    let c = spec_for(Role::Main, 0, EDGE_BOTTOM, false, 40.0, false);
     assert_eq!((c.gaps, c.auto_hide, c.thickness()), ((0.0, 0.0), false, 40.0));
   }
 
@@ -554,15 +582,46 @@ mod tests {
   fn mac_specs_ignore_position_and_the_toggle() {
     for edge in [EDGE_LEFT, EDGE_TOP, EDGE_RIGHT, EDGE_BOTTOM] {
       for hide in [false, true] {
-        let m = spec_for(Role::MenuBar, MAC_STYLE, edge, hide, 48.0);
+        let m = spec_for(Role::MenuBar, MAC_STYLE, edge, hide, 48.0, false);
         assert_eq!((m.edge, m.auto_hide, m.apps_only, m.style, m.gaps), (EDGE_TOP, false, false, 0, (0.0, 0.0)));
         assert_eq!(m.thickness(), MENU_BAR_HEIGHT);
-        let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0);
+        let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0, false);
         assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, mac_dock_gap_in())));
         assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 56.0 + 8.0 + 25.0));
         // The magnified icon fits in the inner gap, with the margin to spare.
         assert!(mac_dock_overflow() + 3.0 <= d.gaps.1);
       }
     }
+  }
+
+  #[test]
+  fn menu_bar_option_makes_the_main_bar_apps_only() {
+    for style in 0..MAC_STYLE {
+      let off = spec_for(Role::Main, style, EDGE_BOTTOM, true, 44.0, false);
+      let on = spec_for(Role::Main, style, EDGE_BOTTOM, true, 44.0, true);
+      assert!(!off.apps_only && on.apps_only, "{style}");
+      // Everything else stays as the style says.
+      assert_eq!(BarSpec { apps_only: false, ..on }, off, "{style}");
+      // The menu bar is the same whatever the style.
+      let m = spec_for(Role::MenuBar, style, EDGE_BOTTOM, true, 44.0, true);
+      assert_eq!((m.edge, m.auto_hide, m.apps_only, m.height), (EDGE_TOP, false, false, MENU_BAR_HEIGHT));
+    }
+  }
+
+  #[test]
+  fn menu_bar_option_frees_the_top_edge() {
+    for (edge, expected) in [(EDGE_LEFT, EDGE_LEFT), (EDGE_TOP, EDGE_BOTTOM), (EDGE_RIGHT, EDGE_RIGHT), (EDGE_BOTTOM, EDGE_BOTTOM)] {
+      assert_eq!(spec_for(Role::Main, 0, edge, false, 40.0, true).edge, expected);
+      assert_eq!(spec_for(Role::Main, 0, edge, false, 40.0, false).edge, edge);
+    }
+  }
+
+  #[test]
+  fn menu_bar_option_is_off_by_default_and_persisted() {
+    assert!(!Settings::default().menu_bar);
+    let json = serde_json::to_string(&Settings { menu_bar: true, ..Settings::default() }).unwrap();
+    assert!(json.contains("\"menuBar\":true"));
+    assert!(serde_json::from_str::<Settings>(&json).unwrap().menu_bar);
+    assert!(!serde_json::from_str::<Settings>("{}").unwrap().menu_bar);
   }
 }
