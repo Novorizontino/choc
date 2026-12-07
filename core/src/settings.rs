@@ -37,6 +37,9 @@ pub struct Settings {
   pub bar_position: String,
   pub bar_all_monitors: bool,
   pub bar_auto_hide: bool,
+  /// How long the pointer must rest on the screen edge before an auto-hide bar comes back:
+  /// "fast", "normal" or "slow" (`REVEAL_DELAYS`).
+  pub bar_reveal_delay: String,
   pub bar_style: String,
   /// Every style but mac: also show the mac style's menu bar on the top edge (it takes the
   /// status area); the style's own bar then shows only the apps. The mac style always has it.
@@ -74,11 +77,15 @@ impl Default for Settings {
       bar_position: "top".into(),
       bar_all_monitors: true,
       bar_auto_hide: false,
+      bar_reveal_delay: "normal".into(),
       bar_style: "classic".into(),
       menu_bar: false,
     }
   }
 }
+
+/// The reveal delays of the auto-hide bars, with their dwell time on the edge in ms.
+pub const REVEAL_DELAYS: [(&str, u32); 3] = [("fast", 100), ("normal", 250), ("slow", 500)];
 
 /// The bar styles, in the order of the Slint `bar-style` index (see `bar_style_index`).
 pub const BAR_STYLES: [&str; 7] = ["classic", "floating", "dock", "islands", "compact", "transparent", "mac"];
@@ -291,6 +298,8 @@ impl Settings {
     self.app_alignment = one_of(&self.app_alignment, &["left", "center"], &d.app_alignment);
     self.bar_position = one_of(&self.bar_position, &["top", "bottom", "left", "right"], &d.bar_position);
     self.bar_style = one_of(&self.bar_style, &BAR_STYLES, &d.bar_style);
+    let delays: Vec<&str> = REVEAL_DELAYS.iter().map(|(n, _)| *n).collect();
+    self.bar_reveal_delay = one_of(&self.bar_reveal_delay, &delays, &d.bar_reveal_delay);
     self.web_search = one_of(&self.web_search, &["google", "bing", "duckduckgo"], &d.web_search);
     self
   }
@@ -315,6 +324,7 @@ static BAR_HEIGHT: AtomicU32 = AtomicU32::new(40);
 static BAR_EDGE: AtomicU32 = AtomicU32::new(EDGE_TOP);
 static BAR_ALL_MONITORS: AtomicBool = AtomicBool::new(false);
 static BAR_AUTO_HIDE: AtomicBool = AtomicBool::new(false);
+static BAR_REVEAL_MS: AtomicU32 = AtomicU32::new(250);
 static BAR_STYLE: AtomicU32 = AtomicU32::new(0);
 static MENU_BAR: AtomicBool = AtomicBool::new(false);
 
@@ -346,6 +356,8 @@ fn publish_flags(s: &Settings) {
   BAR_EDGE.store(edge_of(&s.bar_position), Ordering::SeqCst);
   BAR_ALL_MONITORS.store(s.bar_all_monitors, Ordering::SeqCst);
   BAR_AUTO_HIDE.store(s.effective_auto_hide(), Ordering::SeqCst);
+  let reveal = REVEAL_DELAYS.iter().find(|(n, _)| *n == s.bar_reveal_delay).map_or(250, |(_, ms)| *ms);
+  BAR_REVEAL_MS.store(reveal, Ordering::SeqCst);
   BAR_STYLE.store(bar_style_index(&s.bar_style) as u32, Ordering::SeqCst);
   MENU_BAR.store(s.menu_bar, Ordering::SeqCst);
 }
@@ -432,6 +444,10 @@ pub fn bar_all_monitors() -> bool {
 pub fn bar_auto_hide() -> bool {
   BAR_AUTO_HIDE.load(Ordering::SeqCst)
 }
+/// How long (ms) the pointer must rest on the screen edge before an auto-hide bar comes back.
+pub fn bar_reveal_ms() -> u32 {
+  BAR_REVEAL_MS.load(Ordering::SeqCst)
+}
 
 /// The menu bar option (the mac style has its menu bar whatever this says: see `current_roles`).
 pub fn menu_bar() -> bool {
@@ -476,6 +492,14 @@ mod tests {
 
   fn with(style: &str, material: &str) -> Settings {
     Settings { bar_style: style.into(), material: material.into(), ..Settings::default() }
+  }
+
+  #[test]
+  fn sanitize_resets_an_unknown_reveal_delay() {
+    let s = Settings { bar_reveal_delay: "instant".into(), ..Settings::default() }.sanitized();
+    assert_eq!(s.bar_reveal_delay, "normal");
+    let s = Settings { bar_reveal_delay: "slow".into(), ..Settings::default() }.sanitized();
+    assert_eq!(s.bar_reveal_delay, "slow");
   }
 
   #[test]

@@ -20,6 +20,8 @@ export struct SView {
     style: int,
     all-monitors: bool,
     auto-hide: bool,
+    // Wait on the edge before an auto-hide bar comes back: 0 fast, 1 normal, 2 slow
+    reveal: int,
     menu-bar: bool,
     bar-height: int,
     // The bar-height slider position (0..1 over 32..56).

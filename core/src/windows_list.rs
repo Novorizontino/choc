@@ -438,6 +438,28 @@ pub fn monitor_of(hwnd: isize) -> isize {
   unsafe { MonitorFromWindow(crate::hwnd(hwnd), MONITOR_DEFAULTTONEAREST) }.0 as isize
 }
 
+/// HMONITORs that show a maximized app window (visible, not minimized, not cloaked, so windows
+/// of other virtual desktops don't count; same filter as the taskbar list, minus Choc's own).
+/// One EnumWindows pass for all monitors.
+pub fn maximized_monitors() -> Vec<isize> {
+  unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+    let out = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
+    // is_taskbar_window already drops tool windows, the desktop and the taskbar (no title or tool style).
+    if unsafe { IsZoomed(h).as_bool() && !IsIconic(h).as_bool() } && !is_ours(h) && is_taskbar_window(h) {
+      let m = monitor_of(hwnd_val(h));
+      if !out.contains(&m) {
+        out.push(m);
+      }
+    }
+    BOOL(1)
+  }
+  let mut out: Vec<isize> = Vec::new();
+  unsafe {
+    let _ = EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize));
+  }
+  out
+}
+
 pub fn snapshot() -> Vec<AppWindow> {
   unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
     let list = unsafe { &mut *(lp.0 as *mut Vec<HWND>) };

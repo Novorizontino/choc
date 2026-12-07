@@ -6,6 +6,16 @@
 //! out it is parked (click-through and cloaked, see `BarCtl::park`), and once slid in it is
 //! settled (no region, backdrop back, `BarCtl::settle`).
 //!
+//! A hidden bar comes back only when the pointer rests on the edge strip for the reveal delay
+//! (`settings::bar_reveal_ms`), so passing over the edge on the way to a maximized window's
+//! scroll bar or status bar does nothing; with a mouse button down (a drag, a selection, a
+//! scroll bar) it takes `BUTTON_REVEAL` instead, which still lets a file be dragged onto the bar.
+//!
+//! Smart: a bar only auto-hides while a maximized window (visible, not minimized, not cloaked)
+//! is on its monitor, found by one EnumWindows pass at most every 250 ms. With the desktop or
+//! only non-maximized windows there it stays in, as if auto-hide were off. Over a fullscreen app
+//! it is hidden and the edge does nothing.
+//!
 //! Auto-hide bars are not registered as AppBars (see appbar.rs), so they reserve no space.
 
 use std::cell::RefCell;
@@ -14,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use choc_core::hwnd;
 use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
@@ -28,13 +39,17 @@ const SLIDE_TIME: Duration = Duration::from_millis(300);
 const HIDE_DELAY: Duration = Duration::from_millis(400);
 /// Time given to the slide-out (a 320 ms animation in bar.slint) before the window is parked.
 const CLICK_THROUGH_DELAY: Duration = Duration::from_millis(360);
-/// Width of the screen-edge strip that reveals the bar (physical px).
-const EDGE_STRIP: i32 = 2;
+/// Width of the screen-edge strip that reveals the bar (physical px): the row the cursor stops on.
+const EDGE_STRIP: i32 = 1;
+/// The least time on the edge strip that reveals the bar while a mouse button is down.
+const BUTTON_REVEAL: Duration = Duration::from_millis(1000);
 /// Extra room around the bar the pointer may wander into without hiding it (logical px).
 const SLACK: f64 = 16.0;
 
 struct State {
   revealed: bool,
+  /// Since when the pointer rests on the edge strip (while not covered by a fullscreen app).
+  edge_since: Option<Instant>,
   /// When the pointer left the bar (while revealed).
   away_since: Option<Instant>,
   /// When to park the window (while slid out).
@@ -46,7 +61,7 @@ struct State {
 
 impl State {
   fn new() -> Self {
-    State { revealed: true, away_since: None, click_through_at: None, click_through: false, moving_until: None }
+    State { revealed: true, edge_since: None, away_since: None, click_through_at: None, click_through: false, moving_until: None }
   }
 }
 
@@ -78,6 +93,7 @@ pub fn update() {
   } else {
     TIMER.with(|t| t.stop());
     STATES.with(|s| s.borrow_mut().clear());
+    MAXIMIZED.with(|c| *c.borrow_mut() = None);
   }
 }
 
@@ -103,6 +119,71 @@ fn touches_edge(g: &BarGeom, p: POINT) -> bool {
   }
 }
 
+/// A mouse button is down (physical state, read without hooks).
+fn button_down() -> bool {
+  [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|k| (unsafe { GetAsyncKeyState(k.0 as i32) } as u16) & 0x8000 != 0)
+}
+
+/// How long the pointer must rest on the edge strip before the bar comes back.
+fn reveal_delay(button: bool) -> Duration {
+  let d = Duration::from_millis(choc_core::settings::bar_reveal_ms() as u64);
+  if button { d.max(BUTTON_REVEAL) } else { d }
+}
+
+/// How long the list of monitors with a maximized window is reused (an EnumWindows pass is too
+/// much for every 40 ms tick).
+const MAXIMIZED_TTL: Duration = Duration::from_millis(250);
+
+thread_local! {
+  static MAXIMIZED: RefCell<Option<(Instant, Vec<isize>)>> = const { RefCell::new(None) };
+}
+
+/// HMONITORs showing a maximized window, refreshed at most every `MAXIMIZED_TTL`.
+fn maximized_monitors(now: Instant) -> Vec<isize> {
+  MAXIMIZED.with(|c| {
+    let mut c = c.borrow_mut();
+    match &*c {
+      Some((at, v)) if now.duration_since(*at) < MAXIMIZED_TTL => v.clone(),
+      _ => {
+        let v = choc_core::windows_list::maximized_monitors();
+        *c = Some((now, v.clone()));
+        v
+      }
+    }
+  })
+}
+
+fn monitor_of(h: windows::Win32::Foundation::HWND) -> isize {
+  use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+  unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
+struct Inputs {
+  /// A fullscreen app covers the monitor.
+  covered: bool,
+  /// A maximized window is on the monitor.
+  has_max: bool,
+  /// The pointer rested on the edge for the reveal delay.
+  edge: bool,
+  /// A popup of the bar is open.
+  popup: bool,
+  revealed: bool,
+  /// How long the pointer has been away from the revealed bar.
+  away_for: Option<Duration>,
+}
+
+/// Whether the bar should be slid in.
+fn wants_revealed(i: Inputs) -> bool {
+  if i.edge || i.popup {
+    return true;
+  }
+  if i.covered {
+    return false;
+  }
+  // Nothing maximized: the bar stays in. Otherwise it hides once the pointer has been away.
+  !i.has_max || (i.revealed && i.away_for.is_none_or(|t| t < HIDE_DELAY))
+}
+
 fn tick() {
   if !appbar::any_auto_hide() {
     return;
@@ -118,6 +199,8 @@ fn tick() {
   let mut states = STATES.with(|s| std::mem::take(&mut *s.borrow_mut()));
   states.retain(|h, _| bars.iter().any(|b| b.hwnd == *h));
   let now = Instant::now();
+  let delay = reveal_delay(button_down());
+  let maximized = maximized_monitors(now);
   for info in &bars {
     let (h, device) = (&info.hwnd, &info.device);
     let hw = hwnd(*h);
@@ -135,17 +218,26 @@ fn tick() {
     // like the Windows taskbar; a revealed bar slides out. Only a popup (opened from the keyboard,
     // so it is the foreground window and nothing is fullscreen anymore) brings it back.
     let covered = appbar::fullscreen_covers(hw);
-    let edge = !covered && touches_edge(&g, cursor);
+    // The edge counts once the pointer has rested on it for the reveal delay.
+    if !covered && touches_edge(&g, cursor) {
+      st.edge_since.get_or_insert(now);
+    } else {
+      st.edge_since = None;
+    }
+    let edge = st.edge_since.is_some_and(|t| now - t >= delay);
     let inside = !covered && contains(&zone, cursor);
     // A popup of this bar is open. It is the foreground window then, so this never reveals over
     // a fullscreen app by itself.
     let popup = crate::bar_has_open_popup(device);
-    if inside || popup || edge {
+    // Smart auto-hide: with no maximized window on the bar's monitor the bar just stays in.
+    let has_max = maximized.contains(&monitor_of(hw));
+    if inside || popup || edge || !has_max {
       st.away_since = None;
     } else if st.revealed && st.away_since.is_none() {
       st.away_since = Some(now);
     }
-    let want = edge || popup || (!covered && st.revealed && st.away_since.is_none_or(|t| now - t < HIDE_DELAY));
+    let away_for = st.away_since.map(|t| now - t);
+    let want = wants_revealed(Inputs { covered, has_max, edge, popup, revealed: st.revealed, away_for });
     if want && !st.revealed {
       bar::with_ctl(|c| {
         c.park(*h, false);
@@ -174,4 +266,40 @@ fn tick() {
     }
   }
   STATES.with(|s| *s.borrow_mut() = states);
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn base() -> Inputs {
+    Inputs { covered: false, has_max: true, edge: false, popup: false, revealed: true, away_for: None }
+  }
+  const LONG: Option<Duration> = Some(Duration::from_millis(500));
+
+  #[test]
+  fn stays_in_without_maximized_window() {
+    assert!(wants_revealed(Inputs { has_max: false, away_for: LONG, ..base() }));
+    assert!(wants_revealed(Inputs { has_max: false, revealed: false, ..base() }));
+  }
+
+  #[test]
+  fn hides_over_maximized_after_delay() {
+    assert!(wants_revealed(Inputs { away_for: Some(Duration::from_millis(100)), ..base() }));
+    assert!(!wants_revealed(Inputs { away_for: LONG, ..base() }));
+    assert!(!wants_revealed(Inputs { revealed: false, ..base() }));
+  }
+
+  #[test]
+  fn edge_and_popup_reveal() {
+    assert!(wants_revealed(Inputs { edge: true, revealed: false, ..base() }));
+    assert!(wants_revealed(Inputs { popup: true, revealed: false, away_for: LONG, ..base() }));
+  }
+
+  #[test]
+  fn fullscreen_hides_and_ignores_the_rest() {
+    assert!(!wants_revealed(Inputs { covered: true, has_max: false, ..base() }));
+    assert!(!wants_revealed(Inputs { covered: true, ..base() }));
+    assert!(wants_revealed(Inputs { covered: true, popup: true, ..base() }));
+  }
 }

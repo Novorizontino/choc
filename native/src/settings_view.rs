@@ -34,6 +34,7 @@ const POSITIONS: [&str; 4] = ["top", "bottom", "left", "right"];
 const STYLES: [&str; 7] = choc_core::settings::BAR_STYLES;
 const ALIGNS: [&str; 2] = ["left", "center"];
 const ENGINES: [&str; 3] = ["google", "bing", "duckduckgo"];
+const REVEALS: [&str; 3] = ["fast", "normal", "slow"];
 /// The accent presets (src/settings/Sections.tsx SWATCHES; the names were tooltips).
 const SWATCHES: [&str; 11] = [
   "#8e8e93", "#3b82f6", "#2f6bff", "#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#f59e0b", "#22c55e", "#14b8a6", "#64748b",
@@ -154,6 +155,7 @@ fn apply_index(s: &mut Settings, key: &str, i: i32) -> bool {
     "barStyle" => pick(&STYLES, i).map(|v| s.bar_style = v),
     "appAlignment" => pick(&ALIGNS, i).map(|v| s.app_alignment = v),
     "webSearch" => pick(&ENGINES, i).map(|v| s.web_search = v),
+    "barRevealDelay" => pick(&REVEALS, i).map(|v| s.bar_reveal_delay = v),
     "accent" => pick(&SWATCHES, i).map(|v| s.accent = v),
     _ => None,
   }
@@ -229,6 +231,7 @@ fn to_view(s: &Settings) -> SView {
     style: index_of(&STYLES, &s.bar_style),
     all_monitors: s.bar_all_monitors,
     auto_hide: s.bar_auto_hide,
+    reveal: index_of(&REVEALS, &s.bar_reveal_delay),
     menu_bar: s.menu_bar,
     bar_height: s.bar_height.round() as i32,
     bar_height_t: height_to_t(s.bar_height),
@@ -738,7 +741,7 @@ mod tests {
   #[test]
   fn option_lists_round_trip_and_stay_valid() {
     // Every option the UI offers is accepted by the core's validation.
-    for (key, list) in [("material", &MATERIALS[..]), ("theme", &THEMES[..]), ("barPosition", &POSITIONS[..]), ("barStyle", &STYLES[..]), ("webSearch", &ENGINES[..])] {
+    for (key, list) in [("material", &MATERIALS[..]), ("theme", &THEMES[..]), ("barPosition", &POSITIONS[..]), ("barStyle", &STYLES[..]), ("webSearch", &ENGINES[..]), ("barRevealDelay", &REVEALS[..])] {
       for (i, v) in list.iter().enumerate() {
         let mut s = Settings::default();
         assert!(apply_index(&mut s, key, i as i32));

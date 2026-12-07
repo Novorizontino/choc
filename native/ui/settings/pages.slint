@@ -241,10 +241,18 @@ export component BarPage inherits VerticalLayout {
                 label: "Ocultar automaticamente";
                 hint: self.forced
                     ? "Sempre ligado nos estilos Dock e Compacta"
-                    : "A barra some e volta quando o mouse encosta na borda";
+                    : "A barra some sobre janelas maximizadas e volta quando o mouse encosta na borda";
                 key: "barAutoHide";
                 checked: Ctl.v.auto-hide || self.forced;
                 enabled: !self.forced;
+            }
+            if Ctl.v.auto-hide || Ctl.v.style == 2 || Ctl.v.style == 4 || Ctl.v.style == 6: Divider { }
+            if Ctl.v.auto-hide || Ctl.v.style == 2 || Ctl.v.style == 4 || Ctl.v.style == 6: SSeg {
+                label: "Tempo para a barra aparecer";
+                hint: "Quanto tempo o mouse fica na borda antes de a barra voltar";
+                key: "barRevealDelay";
+                options: ["Rápido", "Normal", "Lento"];
+                current: Ctl.v.reveal;
             }
         }
     }
