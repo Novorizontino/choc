@@ -280,6 +280,9 @@ pub fn prepare(ctx: &OpenCtx) {
   with_view(|v| {
     v.scale.set(ctx.scale);
     *v.device.borrow_mut() = ctx.device.to_string();
+    if let Some(win) = v.win.upgrade() {
+      win.invoke_reset_drag();
+    }
     v.refresh();
   });
   tray::clear_last_click();
@@ -299,6 +302,11 @@ pub fn after_show() {
 
 pub fn hidden() {
   set_bar_open(None);
+  with_view(|v| {
+    if let Some(win) = v.win.upgrade() {
+      win.invoke_reset_drag();
+    }
+  });
 }
 
 fn window_pid(h: HWND) -> u32 {

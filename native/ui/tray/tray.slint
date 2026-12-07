@@ -84,6 +84,22 @@ export component TrayWindow inherits Window {
         }
         return i;
     }
+    // Back to rest, with no drag in progress. Called when the flyout opens and closes: a drag cut
+    // short there (released outside the flyout, the flyout closed mid-drag) left drag-from set,
+    // and every icon stayed shifted and without hover until Choc restarted.
+    public function reset-drag() {
+        root.drag-from = -1;
+        root.drag-to = -1;
+        root.drag-dx = 0px;
+        root.drag-dy = 0px;
+        root.drag-cancelled = false;
+    }
+    // The dragged icon's center is still over the flyout (a drop outside snaps it back).
+    pure function over-panel(from: int, dx: length, dy: length) -> bool {
+        let cx = 8px + Math.mod(from, 5) * 38px + 17px + dx;
+        let cy = 8px + Math.floor(from / 5) * 38px + 17px + dy;
+        return cx >= 0px && cy >= 0px && cx <= root.width && cy <= root.height;
+    }
     // The slot under the dragged icon's center.
     pure function target(from: int, dx: length, dy: length) -> int {
         let cx = 8px + Math.mod(from, 5) * 38px + 17px + dx;
@@ -167,11 +183,10 @@ export component TrayWindow inherits Window {
                                 if root.drag-cancelled {
                                     root.drag-cancelled = false;
                                 } else if root.drag-from == i {
-                                    if root.drag-to >= 0 && root.drag-to != i {
+                                    if root.drag-to >= 0 && root.drag-to != i && root.over-panel(i, root.drag-dx, root.drag-dy) {
                                         root.reorder(i, root.drag-to);
                                     }
-                                    root.drag-from = -1;
-                                    root.drag-to = -1;
+                                    root.reset-drag();
                                 } else {
                                     root.icon-click(i, 0);
                                 }
@@ -181,8 +196,14 @@ export component TrayWindow inherits Window {
                                 root.icon-click(i, 2);
                             }
                         } else if e.kind == PointerEventKind.cancel {
-                            root.drag-from = -1;
-                            root.drag-to = -1;
+                            root.reset-drag();
+                        }
+                    }
+                    // The press ended without an up here (the pointer left the window, capture
+                    // lost): end the drag where it started.
+                    changed pressed => {
+                        if !self.pressed && root.drag-from == i {
+                            root.reset-drag();
                         }
                     }
                     moved => {
