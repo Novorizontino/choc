@@ -19,14 +19,6 @@ component StartButton inherits GlassButton {
     if root.tile: Rectangle {
         border-radius: root.border-radius;
         background: Theme.text.with-alpha(0.14);
-        Rectangle {
-            x: parent.border-radius * 0.5;
-            y: 1px;
-            width: parent.width - parent.border-radius;
-            height: 1px;
-            background: Theme.edge;
-            opacity: 0.6;
-        }
     }
     StartIcon { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
 }
@@ -144,7 +136,8 @@ component Sliver inherits Rectangle {
 
 // One capsule of the bar styles with a shape: the part of the window-sized gel image behind it
 // (the window-sized image is placed at minus the capsule's own position, and the capsule clips
-// it to its rounded shape), the tint, a highlight along the top and a hairline border. It sits
+// it to its rounded shape), the tint and a hairline border. No highlight along the top: a 1 px
+// light line stopped short of the rounded corners and read as a stray white dash. It sits
 // behind the buttons, which are its siblings, so the dock's icons can grow past its edge.
 // `a` is the position along the bar, `c` across it, `l` the length and `t` the thickness.
 component Capsule inherits Rectangle {
@@ -180,14 +173,6 @@ component Capsule inherits Rectangle {
     }
     Rectangle {
         background: Theme.tint;
-    }
-    Rectangle {
-        x: root.radius * 0.6;
-        y: 1px;
-        width: parent.width - root.radius * 1.2;
-        height: 1px;
-        background: Theme.edge;
-        opacity: 0.6;
     }
     Rectangle {
         border-radius: root.radius;
