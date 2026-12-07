@@ -318,7 +318,7 @@ fn launch(path: &std::path::Path) {
   use windows::core::{HSTRING, w};
 
   crate::shutdown();
-  let current: Vec<String> = std::env::args().skip(1).collect();
+  let current = crate::watchdog::strip_crash_args(&std::env::args().skip(1).collect::<Vec<_>>());
   let file = HSTRING::from(path.as_os_str());
   let params = HSTRING::from(installer_args(&current));
   let r = unsafe { ShellExecuteW(None, w!("open"), &file, &params, None, SW_SHOW) };

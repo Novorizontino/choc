@@ -7,6 +7,9 @@
 //! Flags: `--restore-taskbar` (gives the Windows taskbar back after a crash), `--quit` (asks a
 //! running instance to exit cleanly), `--diag` (logs raw-input registrations and memory every
 //! 10 s), `--renderer <femtovg|skia|software>` (or env CHOC_RENDERER; software is the default).
+//! Internal flags of the crash watchdog (watchdog.rs): `--watchdog <pid>` (runs as the watchdog of
+//! that process), `--after-crash`, `--restarts <n>`, `--since <unix_secs>` (set by the watchdog
+//! when it restarts Choc). Env `CHOC_WATCHDOG=0|1` turns the watchdog off/on.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -35,6 +38,7 @@ mod theme;
 mod tray_menu_fix;
 mod tray_view;
 mod updater;
+mod watchdog;
 #[cfg(test)]
 mod gear_render_test;
 
@@ -57,7 +61,7 @@ slint::include_modules!();
 
 const QUIT_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeQuit");
 /// Held for the life of the process: one Choc per user session.
-const INSTANCE_MUTEX: windows::core::PCWSTR = w!("Local\\ChocNativeInstance");
+pub(crate) const INSTANCE_MUTEX: windows::core::PCWSTR = w!("Local\\ChocNativeInstance");
 /// Set by a second launch: the running instance opens its settings window.
 const SHOW_EVENT: windows::core::PCWSTR = w!("Local\\ChocNativeShowSettings");
 
@@ -328,12 +332,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     signal_quit();
     return Ok(());
   }
+  let cli = watchdog::parse_args(&args);
+  if let Some(pid) = cli.watch_pid {
+    watchdog::run(pid, &cli);
+    return Ok(());
+  }
   if !claim_instance() {
     // Like opening an app that is already open: bring up its settings.
     println!("already running{}", if signal(SHOW_EVENT) { ": settings shown" } else { "" });
     return Ok(());
   }
   choc_core::logfile::init(env!("CARGO_PKG_VERSION"));
+  if cli.after_crash {
+    log::info!("restarted after a crash ({})", cli.restarts.unwrap_or(1));
+  }
+  watchdog::spawn_for_self(&cli);
   if args.iter().any(|a| a == "--diag") {
     diag::enable();
   }
