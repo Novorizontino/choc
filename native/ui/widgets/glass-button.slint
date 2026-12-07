@@ -40,6 +40,8 @@ export component GlassSurface inherits Rectangle {
 export component GlassButton inherits GlassSurface {
     callback clicked();
     callback pointer-event(event: PointerEvent);
+    // Right button released over the button (its context menu).
+    callback right-clicked();
     callback scrolled(event: PointerScrollEvent) -> EventResult;
     // How far the clickable area reaches past each side of the pill. A classic bar sets the
     // thickness left between the pill and the bar's ends, so a click on the screen's edge pixel
@@ -64,7 +66,12 @@ export component GlassButton inherits GlassSurface {
         height: root.height + root.reach-t + root.reach-b;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
-        pointer-event(e) => { root.pointer-event(e); }
+        pointer-event(e) => {
+            root.pointer-event(e);
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.right-clicked();
+            }
+        }
         scroll-event(e) => { root.scrolled(e) }
     }
 }

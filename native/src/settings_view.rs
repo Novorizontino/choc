@@ -293,6 +293,12 @@ pub fn open() {
   view.show();
 }
 
+/// Opens the settings window on page `page` (1 is Barra). UI thread.
+pub fn open_page(page: i32) {
+  open();
+  with_view(|v| v.win.global::<Ctl>().set_page(page));
+}
+
 /// The bar's gear: closes the window when it is on screen (not minimized), else opens it. UI thread.
 pub fn toggle() {
   let h = hwnd();

@@ -41,6 +41,31 @@ const ICON_RETRY: Duration = Duration::from_secs(15);
 const MENU_PIN: &str = "pin";
 const MENU_NEW_WINDOW: &str = "new-window";
 const MENU_CLOSE: &str = "close";
+// Right-click menus of the status group, the clock and the taskbar (Windows' own entries).
+const MENU_MIXER: &str = "mixer";
+const MENU_SOUND: &str = "sound";
+const MENU_TROUBLE_SOUND: &str = "trouble-sound";
+const MENU_TROUBLE_NET: &str = "trouble-net";
+const MENU_NETWORK: &str = "network";
+const MENU_POWER: &str = "power";
+const MENU_DATETIME: &str = "datetime";
+const MENU_NOTIFS: &str = "notifs";
+const MENU_TASKMGR: &str = "taskmgr";
+const MENU_BAR_SETTINGS: &str = "bar-settings";
+
+/// The Settings page an entry of the status / clock menus opens.
+fn settings_uri(id: &str) -> Option<&'static str> {
+  Some(match id {
+    MENU_MIXER => "ms-settings:apps-volume",
+    MENU_SOUND => "ms-settings:sound",
+    MENU_TROUBLE_SOUND | MENU_TROUBLE_NET => "ms-settings:troubleshoot",
+    MENU_NETWORK => "ms-settings:network",
+    MENU_POWER => "ms-settings:powersleep",
+    MENU_DATETIME => "ms-settings:dateandtime",
+    MENU_NOTIFS => "ms-settings:notifications",
+    _ => return None,
+  })
+}
 /// A window row of the window picker.
 const PICK_WINDOW: &str = "window";
 const WHEEL_MIN_GAP: Duration = Duration::from_millis(40);
@@ -538,6 +563,18 @@ impl Controller {
       c.close_menu();
       crate::settings_view::toggle();
     });
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_status_menu(move |part, x, y| c.status_menu(part, &dev, role, x, y));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_clock_menu(move |x, y| c.clock_menu(&dev, role, x, y));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_bar_menu(move |x, y| c.taskbar_menu(&dev, role, x, y));
+    }
     on!(on_taskbar_toggle_clicked, |c| c.taskbar_toggle());
     on!(on_sliver_clicked, |c| {
       c.close_menu();
@@ -1115,6 +1152,71 @@ impl Controller {
     }
   }
 
+  /// Shows a right-click menu (no heading) of plain entries next to `(x, y)` in the `role` bar of
+  /// `device`; `owner` makes a second right-click on the same spot close it.
+  fn show_bar_menu(&self, device: &str, role: Role, x: f32, y: f32, items: Vec<crate::context_menu::Item>, owner: &str) {
+    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
+    let menu = crate::context_menu::Menu {
+      heading: String::new(),
+      icon: None,
+      items,
+      on_choose: Box::new(|id, _| with_ctl(|c| c.bar_menu_chosen(id))),
+    };
+    crate::context_menu::show_for(menu, anchor, owner);
+  }
+
+  /// Right-click on the status group, on its network (0), volume (1) or battery (2) icon.
+  fn status_menu(&self, part: i32, device: &str, role: Role, x: f32, y: f32) {
+    use crate::context_menu::Item;
+    let items = match part {
+      0 => vec![
+        Item::new(MENU_TROUBLE_NET, "Diagnosticar problemas de rede", ""),
+        Item::new(MENU_NETWORK, "Configurações de rede e Internet", ""),
+      ],
+      1 => vec![
+        Item::new(MENU_MIXER, "Abrir mixer de volume", ""),
+        Item::new(MENU_SOUND, "Configurações de som", ""),
+        Item::new(MENU_TROUBLE_SOUND, "Solucionar problemas de som", ""),
+      ],
+      _ => vec![Item::new(MENU_POWER, "Configurações de energia e suspensão", "")],
+    };
+    self.show_bar_menu(device, role, x, y, items, &format!("status:{part}"));
+  }
+
+  /// Right-click on the clock.
+  fn clock_menu(&self, device: &str, role: Role, x: f32, y: f32) {
+    use crate::context_menu::Item;
+    let items = vec![
+      Item::new(MENU_DATETIME, "Ajustar data e hora", ""),
+      Item::new(MENU_NOTIFS, "Configurações de notificação", ""),
+    ];
+    self.show_bar_menu(device, role, x, y, items, "clock");
+  }
+
+  /// Right-click on the bar's empty space or a button with no menu of its own: the taskbar menu.
+  fn taskbar_menu(&self, device: &str, role: Role, x: f32, y: f32) {
+    use crate::context_menu::Item;
+    let items = vec![
+      Item::new(MENU_TASKMGR, "Gerenciador de Tarefas", ""),
+      Item { sep: true, ..Item::new(MENU_BAR_SETTINGS, "Configurações da barra de tarefas", "") },
+    ];
+    self.show_bar_menu(device, role, x, y, items, "taskbar");
+  }
+
+  /// An entry of the status / clock / taskbar menus was chosen (the menu is already hidden).
+  fn bar_menu_chosen(&self, id: &str) {
+    match id {
+      MENU_TASKMGR => launch("taskmgr.exe".into()),
+      // Page 1 of the settings window is the bar's.
+      MENU_BAR_SETTINGS => crate::settings_view::open_page(1),
+      _ => {
+        if let Some(uri) = settings_uri(id) {
+          launch(uri.into());
+        }
+      }
+    }
+  }
+
   // --- start / search / status / clock -----------------------------------------------------------------
 
   fn start_clicked(&self, device: &str) {
@@ -1333,6 +1435,14 @@ fn launch(target: String) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn status_and_clock_entries_open_their_settings_page() {
+    assert_eq!(settings_uri(MENU_MIXER), Some("ms-settings:apps-volume"));
+    assert_eq!(settings_uri(MENU_TROUBLE_NET), settings_uri(MENU_TROUBLE_SOUND));
+    assert_eq!(settings_uri(MENU_DATETIME), Some("ms-settings:dateandtime"));
+    assert_eq!(settings_uri(MENU_TASKMGR), None);
+  }
 
   #[test]
   fn icon_bitmap_matches_the_size_each_style_draws() {

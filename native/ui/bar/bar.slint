@@ -105,6 +105,7 @@ component MenuTitle inherits GlassButton {
 component Sliver inherits Rectangle {
     in property <bool> vertical;
     callback clicked();
+    callback right-clicked();
     if !root.vertical: Rectangle {
         x: 4px;
         width: 8px;
@@ -131,6 +132,11 @@ component Sliver inherits Rectangle {
         width: root.vertical ? parent.width : 8px;
         height: root.vertical ? 8px : parent.height;
         clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.right-clicked();
+            }
+        }
     }
 }
 
@@ -296,6 +302,11 @@ export component Bar inherits Window {
     callback gear-clicked();
     callback taskbar-toggle-clicked();
     callback sliver-clicked();
+    // Right-click menus (Windows' own): the status group's part (0 network, 1 volume, 2 battery),
+    // the clock, and the taskbar menu for everything else. Centre / pointer, logical px in the bar.
+    callback status-menu(int, length, length);
+    callback clock-menu(length, length);
+    callback bar-menu(length, length);
 
     content := Rectangle {
         width: root.width;
@@ -336,6 +347,18 @@ export component Bar inherits Window {
             }
         }
 
+        // The bar's empty space: the taskbar menu. Under every layout, so only what no button
+        // covers reaches it.
+        TouchArea {
+            width: parent.width;
+            height: parent.height;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                    root.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+
         // --- The mac menu bar ----------------------------------------------------------------
         if root.menu-bar: HorizontalLayout {
             padding-left: Theme.pad;
@@ -370,7 +393,7 @@ export component Bar inherits Window {
                 }
             }
             Rectangle { horizontal-stretch: 1; }
-            TrayButton { reach-t: root.edge-reach; reach-b: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+            TrayButton { reach-t: root.edge-reach; reach-b: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             StatusGroup { reach-t: root.edge-reach; reach-b: root.edge-reach;
                 net-kind: root.net-kind;
                 net-bars: root.net-bars;
@@ -382,18 +405,20 @@ export component Bar inherits Window {
                 battery-charging: root.battery-charging;
                 show-percent: root.show-percent;
                 clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                part-menu(p) => { root.status-menu(p, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 wheel(d) => { root.status-wheel(d); }
             }
             Clock { reach-t: root.edge-reach; reach-b: root.edge-reach;
                 time: root.date != "" ? root.date + "  " + root.time : root.time;
                 clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
-            if root.show-search: SearchButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.search-clicked(); } }
-            if root.show-task-view: TaskViewButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.task-view-clicked(); } }
-            GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } }
+            if root.show-search: SearchButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.search-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+            if root.show-task-view: TaskViewButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.task-view-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+            GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             if root.show-taskbar-toggle: TaskbarToggleButton { reach-t: root.edge-reach; reach-b: root.edge-reach;
                 taskbar-hidden: root.taskbar-hidden;
-                clicked => { root.taskbar-toggle-clicked(); }
+                clicked => { root.taskbar-toggle-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
         }
 
@@ -411,8 +436,8 @@ export component Bar inherits Window {
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
                     }
                 }
-                if root.show-search: SearchButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.search-clicked(); } }
-                if root.show-task-view: TaskViewButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.task-view-clicked(); } }
+                if root.show-search: SearchButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.search-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                if root.show-task-view: TaskViewButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.task-view-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             }
 
             Rectangle {
@@ -438,7 +463,7 @@ export component Bar inherits Window {
             if !root.apps-only: HorizontalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                TrayButton { reach-t: root.edge-reach; reach-b: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                TrayButton { reach-t: root.edge-reach; reach-b: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 StatusGroup { reach-t: root.edge-reach; reach-b: root.edge-reach;
                     net-kind: root.net-kind;
                     net-bars: root.net-bars;
@@ -450,22 +475,24 @@ export component Bar inherits Window {
                     battery-charging: root.battery-charging;
                     show-percent: root.show-percent;
                     clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                    part-menu(p) => { root.status-menu(p, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     wheel(d) => { root.status-wheel(d); }
                 }
                 Clock { reach-t: root.edge-reach; reach-b: root.edge-reach;
                     time: root.time;
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                    right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
-                GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } }
+                GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton { reach-t: root.edge-reach; reach-b: root.edge-reach;
                     taskbar-hidden: root.taskbar-hidden;
-                    clicked => { root.taskbar-toggle-clicked(); }
+                    clicked => { root.taskbar-toggle-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 Sliver {
                     width: 12px;
                     horizontal-stretch: 0;
                     cross-axis-self-alignment: stretch;
-                    clicked => { root.sliver-clicked(); }
+                    clicked => { root.sliver-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
             }
         }
@@ -484,8 +511,8 @@ export component Bar inherits Window {
                         if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
                     }
                 }
-                if root.show-search: SearchButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.search-clicked(); } }
-                if root.show-task-view: TaskViewButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.task-view-clicked(); } }
+                if root.show-search: SearchButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.search-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                if root.show-task-view: TaskViewButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.task-view-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             }
 
             Rectangle {
@@ -512,7 +539,7 @@ export component Bar inherits Window {
             if !root.apps-only: VerticalLayout {
                 spacing: 3px;
                 cross-axis-alignment: center;
-                TrayButton { reach-l: root.edge-reach; reach-r: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                TrayButton { reach-l: root.edge-reach; reach-r: root.edge-reach; edge: root.edge; open: root.tray-open; clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 StatusGroup { reach-l: root.edge-reach; reach-r: root.edge-reach;
                     vertical: true;
                     net-kind: root.net-kind;
@@ -525,6 +552,7 @@ export component Bar inherits Window {
                     battery-charging: root.battery-charging;
                     show-percent: root.show-percent;
                     clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                    part-menu(p) => { root.status-menu(p, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     wheel(d) => { root.status-wheel(d); }
                 }
                 Clock { reach-l: root.edge-reach; reach-r: root.edge-reach;
@@ -532,18 +560,19 @@ export component Bar inherits Window {
                     hours: root.hours;
                     minutes: root.minutes;
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                    right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
-                GearButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.gear-clicked(); } }
+                GearButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton { reach-l: root.edge-reach; reach-r: root.edge-reach;
                     taskbar-hidden: root.taskbar-hidden;
-                    clicked => { root.taskbar-toggle-clicked(); }
+                    clicked => { root.taskbar-toggle-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
                 Sliver {
                     vertical: true;
                     height: 12px;
                     vertical-stretch: 0;
                     cross-axis-self-alignment: stretch;
-                    clicked => { root.sliver-clicked(); }
+                    clicked => { root.sliver-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
             }
         }
@@ -671,12 +700,12 @@ export component Bar inherits Window {
             if root.show-search && !root.apps-only: SearchButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-search;
                 y: root.vertical ? cap.p-search : root.band + (Theme.bar-h - self.height) / 2;
-                clicked => { root.search-clicked(); }
+                clicked => { root.search-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             if root.show-task-view && !root.apps-only: TaskViewButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-tv;
                 y: root.vertical ? cap.p-tv : root.band + (Theme.bar-h - self.height) / 2;
-                clicked => { root.task-view-clicked(); }
+                clicked => { root.task-view-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
 
             // Apps. The strip is as thick as the capsules, so the buttons centre in them.
@@ -710,7 +739,7 @@ export component Bar inherits Window {
                 open: root.tray-open;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.t0;
                 y: root.vertical ? cap.t0 : root.band + (Theme.bar-h - self.height) / 2;
-                clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                clicked => { root.tray-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             status := StatusGroup {
                 visible: !root.apps-only;
@@ -727,6 +756,7 @@ export component Bar inherits Window {
                 battery-charging: root.battery-charging;
                 show-percent: root.show-percent;
                 clicked => { root.status-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                part-menu(p) => { root.status-menu(p, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 wheel(d) => { root.status-wheel(d); }
             }
             clk := Clock {
@@ -740,17 +770,18 @@ export component Bar inherits Window {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-clock;
                 y: root.vertical ? cap.p-clock : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             if !root.apps-only: GearButton {
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-gear;
                 y: root.vertical ? cap.p-gear : root.band + (Theme.bar-h - self.height) / 2;
-                clicked => { root.gear-clicked(); }
+                clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             if root.show-taskbar-toggle && !root.apps-only: TaskbarToggleButton {
                 taskbar-hidden: root.taskbar-hidden;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-toggle;
                 y: root.vertical ? cap.p-toggle : root.band + (Theme.bar-h - self.height) / 2;
-                clicked => { root.taskbar-toggle-clicked(); }
+                clicked => { root.taskbar-toggle-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             // Show-desktop sliver: at the end of the last capsule, shorter than the capsule so
             // its hover fill stays inside the rounded end.
@@ -760,7 +791,7 @@ export component Bar inherits Window {
                 y: root.vertical ? cap.p-sliver : root.band + (Theme.bar-h - self.height) / 2;
                 width: root.vertical ? cap.sl-t : 12px;
                 height: root.vertical ? 12px : cap.sl-t;
-                clicked => { root.sliver-clicked(); }
+                clicked => { root.sliver-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
         }
     }

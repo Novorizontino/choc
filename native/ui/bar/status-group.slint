@@ -17,6 +17,8 @@ export component StatusGroup inherits GlassButton {
     in property <bool> show-percent;
     in property <bool> vertical;
     callback wheel(float);
+    // Right-click on a part: 0 network, 1 volume, 2 battery.
+    callback part-menu(int);
 
     // Vertical stack: 7px padding, 8px spacing; the speaker is the second icon.
     property <int> v-icons: root.battery-present ? 3 : 2;
@@ -86,6 +88,18 @@ export component StatusGroup inherits GlassButton {
             }
         }
     }
+    // Which icon the pointer is over: the cut falls halfway between two icons (their spacing).
+    function part-at() -> int {
+        if (root.vertical) {
+            if (root.mouse-y < root.v-spk-y - 4px) { return 0; }
+            if (root.mouse-y <= root.v-spk-y + Theme.ico-sm + 4px || !root.battery-present) { return 1; }
+            return 2;
+        }
+        if (root.mouse-x < row.x + spk.x - 3.5px) { return 0; }
+        if (root.mouse-x <= row.x + spk.x + spk.width + 3.5px || !root.battery-present) { return 1; }
+        return 2;
+    }
+    right-clicked => { root.part-menu(root.part-at()); }
     // Wheel over the speaker only (like the web bar).
     scrolled(e) => {
         if (root.vertical) {
