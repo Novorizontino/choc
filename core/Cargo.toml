@@ -3,7 +3,7 @@ name = "choc-core"
 version = "0.1.0"
 description = "Choc: UI-independent Windows system modules (audio, network, tray host, keyboard hook...)"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.95"
 publish = false
 
 [lib]

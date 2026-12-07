@@ -123,7 +123,7 @@ pub fn hicon_to_data_url(icon: HICON) -> Option<String> {
         if mw != w || mh < h {
           px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
         } else {
-          for (p, m) in px.as_chunks_mut::<4>().0.iter_mut().zip(mpx.chunks_exact(4)) {
+          for (p, m) in px.as_chunks_mut::<4>().0.iter_mut().zip(mpx.as_chunks::<4>().0) {
             p[3] = if m[0] == 0 { 255 } else { 0 };
           }
         }

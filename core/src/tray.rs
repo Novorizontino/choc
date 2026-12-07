@@ -151,7 +151,8 @@ static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static DONE: LazyLock<Mutex<Option<Receiver<()>>>> = LazyLock::new(|| Mutex::new(None));
 /// Where each icon is on screen (id, (left, top, right, bottom) physical px), from the host's UI.
-static ICON_RECTS: Mutex<Vec<(String, (i32, i32, i32, i32))>> = Mutex::new(Vec::new());
+type IconRect = (String, (i32, i32, i32, i32));
+static ICON_RECTS: Mutex<Vec<IconRect>> = Mutex::new(Vec::new());
 
 thread_local! {
   static SELF_BROADCAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
