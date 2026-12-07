@@ -117,6 +117,15 @@ $latestPath = Join-Path $outDir "latest.json"
 # UTF-8 without BOM (Windows PowerShell's Set-Content would add one).
 [IO.File]::WriteAllText($latestPath, ($latest | ConvertTo-Json -Depth 5))
 
+# The url must point at this repo's release asset (v0.3.9 shipped a broken one and every update 404ed).
+$expectedUrl = "https://github.com/$Repo/releases/download/$tag/$setupName"
+$written = Get-Content $latestPath -Raw | ConvertFrom-Json
+foreach ($key in "windows-x86_64-native", "windows-x86_64") {
+  $p = $written.platforms.$key
+  if (-not $p -or $p.url -ne $expectedUrl -or -not $p.signature) { throw "latest.json: bad entry for $key" }
+}
+if ($written.version -ne $version) { throw "latest.json: version $($written.version) is not $version" }
+
 Write-Host "Installer: $setup"
 Write-Host "Signature: $sig"
 Write-Host "Manifest:  $latestPath"
@@ -132,3 +141,22 @@ $body = if ($Notes) { $Notes } else { "Choc $version" }
 gh release create $tag $setup $sig $latestPath --repo $Repo --title $title --notes $body
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
 Write-Host "Published $tag to https://github.com/$Repo/releases/tag/$tag"
+
+# --- Check what installed copies will see --------------------------------------------------------
+# The app reads releases/latest/download/latest.json and downloads exactly the url inside it.
+$endpoint = "https://github.com/$Repo/releases/latest/download/latest.json"
+$live = $null
+foreach ($try in 1..6) {
+  try {
+    $live = Invoke-RestMethod -Uri $endpoint -Headers @{ "Cache-Control" = "no-cache" }
+    if ($live.version -eq $version) { break }
+  } catch { }
+  Start-Sleep -Seconds 5
+}
+if (-not $live -or $live.version -ne $version) { throw "the live latest.json does not show $version yet: check $endpoint" }
+$url = $live.platforms."windows-x86_64-native".url
+try {
+  $head = Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -MaximumRedirection 5
+  if ($head.StatusCode -ne 200) { throw "HTTP $($head.StatusCode)" }
+} catch { throw "the installer url in the live latest.json does not download ($url): $_" }
+Write-Host "Live latest.json shows $version and its installer url answers 200." -ForegroundColor Green
