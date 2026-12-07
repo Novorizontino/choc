@@ -14,6 +14,7 @@ pub mod host;
 pub mod icons;
 pub mod keyhook;
 pub mod launcher;
+pub mod logfile;
 pub mod media;
 pub mod network;
 pub mod notifications;

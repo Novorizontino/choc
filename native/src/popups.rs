@@ -387,7 +387,7 @@ pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: Popup
   // `window()` creates the window adapter (and runs the winit attributes hook) if `new()` didn't.
   ComponentHandle::window(win).set_position(PhysicalPosition::new(-32000, -32000));
   if hooks.no_activate && take_no_activate_next() {
-    eprintln!("[popup] {kind:?}: set_no_activate_next was not consumed, the window may take the foreground");
+    log::warn!("[popup] {kind:?}: set_no_activate_next was not consumed, the window may take the foreground");
   }
   let popup = Rc::new(Popup {
     kind,
@@ -415,7 +415,7 @@ pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: Popup
 pub fn init_windows() {
   for p in all() {
     if let Err(e) = p.win.window().show() {
-      eprintln!("[popup] create {:?} failed: {e}", p.kind);
+      log::warn!("[popup] create {:?} failed: {e}", p.kind);
     }
     let _ = p.win.window().hide();
   }
@@ -441,7 +441,7 @@ fn attach_pending(tries: u32) {
     if tries < 200 {
       Timer::single_shot(Duration::from_millis(16), move || attach_pending(tries + 1));
     } else {
-      eprintln!("[popup] some popup windows were never created");
+      log::warn!("[popup] some popup windows were never created");
     }
   }
 }
@@ -468,7 +468,7 @@ fn attach(p: &Popup) -> Attach {
   if p.hooks.no_activate
     && !unsafe { SetWindowSubclass(h, Some(no_activate_subclass), NO_ACTIVATE_SUBCLASS_ID, 0) }.as_bool()
   {
-    eprintln!("[popup] {:?}: SetWindowSubclass failed", p.kind);
+    log::warn!("[popup] {:?}: SetWindowSubclass failed", p.kind);
   }
   Attach::New
 }
@@ -652,7 +652,7 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   // A hidden window's capture affinity is only changed right before it shows (gel/mod.rs).
   crate::gel::sync_affinity(HWND(p.hwnd.get() as *mut _));
   if let Err(e) = p.win.window().show() {
-    eprintln!("[popup] show {kind:?} failed: {e}");
+    log::warn!("[popup] show {kind:?} failed: {e}");
   }
   // Ask the capture thread for this window's first frame now instead of at its next tick.
   crate::gel::wake();

@@ -41,7 +41,7 @@ pub fn log_raw_input(when: &str) {
     return;
   }
   let list = raw_input_devices();
-  eprintln!("[rawinput] {when}: {} registered {:?}", list.len(), list);
+  log::info!("[rawinput] {when}: {} registered {:?}", list.len(), list);
 }
 
 /// (private bytes, working set) in MB.

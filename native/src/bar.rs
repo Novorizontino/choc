@@ -110,7 +110,7 @@ pub fn with_ctl(f: impl FnOnce(&Rc<Controller>)) {
 /// Runs blocking core work off the UI thread.
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-{name}")).spawn(f) {
-    eprintln!("[bar] could not start {name}: {e}");
+    log::warn!("[bar] could not start {name}: {e}");
   }
 }
 
@@ -282,7 +282,7 @@ impl Controller {
     let bar = match Bar::new() {
       Ok(b) => b,
       Err(e) => {
-        eprintln!("[bar] could not create a {role:?} bar for {device}: {e}");
+        log::warn!("[bar] could not create a {role:?} bar for {device}: {e}");
         return;
       }
     };
@@ -302,7 +302,7 @@ impl Controller {
     self.apply_settings();
     self.push_state(&bar);
     if let Err(e) = bar.show() {
-      eprintln!("[bar] show failed on {device}: {e}");
+      log::warn!("[bar] show failed on {device}: {e}");
     }
     let device = device.to_string();
     Timer::single_shot(Duration::ZERO, move || with_ctl(|c| c.finish_bar(device, role, 0)));
@@ -315,7 +315,7 @@ impl Controller {
       if tries < 200 {
         Timer::single_shot(Duration::from_millis(16), move || with_ctl(|c| c.finish_bar(device, role, tries + 1)));
       } else {
-        eprintln!("[bar] no window for the {role:?} bar on {device}");
+        log::warn!("[bar] no window for the {role:?} bar on {device}");
       }
       return;
     };
@@ -324,7 +324,7 @@ impl Controller {
     dwm::backdrop(h, false, &s.bar_material(), theme::is_dark(&s.theme, theme::system_prefers_dark()));
     dwm::no_border(h);
     if let Err(e) = appbar::attach(h, &device, role) {
-      eprintln!("[appbar] {e}");
+      log::warn!("[appbar] {e}");
     }
     crate::gel::update_targets();
     self.rescale();
@@ -1018,7 +1018,7 @@ impl Controller {
           let exe = w.exe.clone();
           spawn("reveal", move || {
             if let Err(e) = windows_list::reveal_in_folder(&exe) {
-              eprintln!("[bar] reveal failed: {e}");
+              log::warn!("[bar] reveal failed: {e}");
             }
           });
         }
@@ -1078,7 +1078,7 @@ impl Controller {
           spawn("pin", move || {
             pinned::save_order(list);
             if let Err(e) = pinned::pin_window_app(h) {
-              eprintln!("[bar] pin failed: {e}");
+              log::warn!("[bar] pin failed: {e}");
             }
           });
         }
@@ -1304,7 +1304,7 @@ fn same_images(a: &ModelRc<Image>, b: &ModelRc<Image>) -> bool {
 fn launch(target: String) {
   spawn("launch", move || {
     if let Err(e) = windows_list::launch(target) {
-      eprintln!("[bar] launch failed: {e}");
+      log::warn!("[bar] launch failed: {e}");
     }
   });
 }

@@ -212,7 +212,7 @@ impl View {
     popups::hide(PopupKind::Cast, false);
     spawn("cast-connect", move || {
       if let Err(e) = cast::open_system_flow(&id) {
-        eprintln!("[cast] {e}");
+        log::warn!("[cast] {e}");
       }
     });
   }
@@ -221,7 +221,7 @@ impl View {
     popups::hide(PopupKind::Cast, false);
     spawn("cast-settings", || {
       if let Err(e) = windows_list::launch("ms-settings:bluetooth".into()) {
-        eprintln!("[cast] {e}");
+        log::warn!("[cast] {e}");
       }
     });
   }

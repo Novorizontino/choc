@@ -290,7 +290,7 @@ fn dock(h: HWND) {
       if register(h) {
         set_registered(h, true);
       } else {
-        eprintln!("[appbar] SHAppBarMessage(ABM_NEW) failed");
+        log::warn!("[appbar] SHAppBarMessage(ABM_NEW) failed");
       }
     }
     let mut data = abd(h);
@@ -529,7 +529,7 @@ pub fn remove() {
     }
   }
   if any {
-    eprintln!("[appbar] removed");
+    log::info!("[appbar] removed");
   }
 }
 

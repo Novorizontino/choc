@@ -245,7 +245,7 @@ fn on_ui(f: impl FnOnce(&Rc<View>) + Send + 'static) {
 /// Runs blocking core work off the UI thread.
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-quick-{name}")).spawn(f) {
-    eprintln!("[quick] could not start {name}: {e}");
+    log::warn!("[quick] could not start {name}: {e}");
   }
 }
 
@@ -405,7 +405,7 @@ impl View {
     self.push_main();
     spawn("wifi-radio", move || {
       if let Err(e) = network::set_wifi_enabled(enabled) {
-        eprintln!("[quick] Wi-Fi radio: {e}");
+        log::warn!("[quick] Wi-Fi radio: {e}");
         refresh_all();
       }
     });
@@ -420,7 +420,7 @@ impl View {
     self.push_main();
     spawn("bluetooth", move || {
       if let Err(e) = radios::set_bluetooth_enabled(enabled) {
-        eprintln!("[quick] Bluetooth: {e}");
+        log::warn!("[quick] Bluetooth: {e}");
         refresh_all();
       }
     });
@@ -436,7 +436,7 @@ impl View {
     self.push_main();
     spawn("power-mode", move || {
       if let Err(e) = power::set_power_mode(next.id().to_string()) {
-        eprintln!("[quick] power mode: {e}");
+        log::warn!("[quick] power mode: {e}");
         refresh_all();
       }
     });
@@ -532,7 +532,7 @@ impl View {
           });
         }),
         Err(e) => {
-          eprintln!("[quick] Wi-Fi radio: {e}");
+          log::warn!("[quick] Wi-Fi radio: {e}");
           refresh_all();
         }
       }
@@ -601,7 +601,7 @@ impl View {
     self.push_devices();
     spawn("audio-device", move || {
       if let Err(e) = audio::set_default_audio_device(id) {
-        eprintln!("[quick] audio device: {e}");
+        log::warn!("[quick] audio device: {e}");
         refresh_all();
       }
     });
@@ -665,7 +665,7 @@ pub fn install(win: &QuickWindow) {
     let target = target.to_string();
     spawn("launch", move || {
       if let Err(e) = windows_list::launch(target) {
-        eprintln!("[quick] launch failed: {e}");
+        log::warn!("[quick] launch failed: {e}");
       }
     });
     popups::hide(PopupKind::Quick, false);

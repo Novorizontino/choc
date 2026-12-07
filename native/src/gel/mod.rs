@@ -152,7 +152,7 @@ pub fn sync_affinity(h: HWND) {
   let affinity = if active() && !CAPTURABLE.load(Ordering::SeqCst) { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
   // WDA_EXCLUDEFROMCAPTURE needs Windows 10 2004+; without it the gel shows Choc itself.
   if let Err(e) = unsafe { SetWindowDisplayAffinity(h, affinity) } {
-    eprintln!("[gel] SetWindowDisplayAffinity failed: {e}");
+    log::warn!("[gel] SetWindowDisplayAffinity failed: {e}");
   }
 }
 

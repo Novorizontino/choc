@@ -57,6 +57,19 @@ pub fn hwnd() -> isize {
 
 // --- Pure mapping ---------------------------------------------------------------------------------------
 
+/// Opens the log folder in Explorer.
+fn open_logs() {
+  use windows::Win32::UI::Shell::ShellExecuteW;
+  use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+  use windows::core::{HSTRING, w};
+
+  let dir = HSTRING::from(choc_core::logfile::log_dir().as_os_str());
+  let r = unsafe { ShellExecuteW(None, w!("open"), &dir, None, None, SW_SHOWNORMAL) };
+  if r.0 as isize <= 32 {
+    log::warn!("[settings] could not open the log folder (code {})", r.0 as isize);
+  }
+}
+
 fn index_of(list: &[&str], value: &str) -> i32 {
   list.iter().position(|v| *v == value).map_or(0, |i| i as i32)
 }
@@ -352,7 +365,7 @@ fn create() -> Option<Rc<View>> {
   let win = match SettingsWindow::new() {
     Ok(w) => w,
     Err(e) => {
-      eprintln!("[settings] could not create the window: {e}");
+      log::warn!("[settings] could not create the window: {e}");
       return None;
     }
   };
@@ -383,7 +396,7 @@ impl View {
     // Start with Windows: the registry Run entry, read again on every open (Task Manager can change it).
     ctl.on_autostart_changed(|v| {
       if let Err(e) = choc_core::autostart::set_enabled(v) {
-        eprintln!("[settings] autostart: {e}");
+        log::warn!("[settings] autostart: {e}");
       }
       with_view(|view| view.win.global::<Ctl>().set_autostart(choc_core::autostart::is_enabled()));
     });
@@ -427,7 +440,7 @@ impl View {
           let code = run_register_script(&script);
           // 0: the script is restarting Choc. Anything else: say so and offer the button again.
           if code != 0 {
-            eprintln!("[settings] register-package.ps1 exited with {code}");
+            log::warn!("[settings] register-package.ps1 exited with {code}");
             on_ui(move |v| {
               let ctl = v.win.global::<Ctl>();
               let why = if code == 3 { "a permissão de administrador foi negada" } else { "o registro falhou" };
@@ -443,6 +456,7 @@ impl View {
     });
     ctl.on_check_update(crate::updater::check);
     ctl.on_install_update(crate::updater::install);
+    ctl.on_open_logs(open_logs);
     ctl.on_quit(crate::quit);
     win.on_drag(|| {
       with_view(|v| {
@@ -474,10 +488,10 @@ impl View {
   /// autostart as it is.
   fn finish_wizard(&self, completed: bool, autostart: bool) {
     if completed && let Err(e) = choc_core::autostart::set_enabled(autostart) {
-      eprintln!("[settings] autostart: {e}");
+      log::warn!("[settings] autostart: {e}");
     }
     if let Err(e) = settings::save_current() {
-      eprintln!("[settings] save failed: {e}");
+      log::warn!("[settings] save failed: {e}");
     }
     let ctl = self.win.global::<Ctl>();
     ctl.set_wizard(-1);
@@ -514,7 +528,7 @@ impl View {
     }
     if let Err(e) = self.win.show() {
       NORMAL_NEXT.store(false, Ordering::SeqCst);
-      eprintln!("[settings] show failed: {e}");
+      log::warn!("[settings] show failed: {e}");
       return;
     }
     self.finish_show(0);
@@ -530,7 +544,7 @@ impl View {
         Timer::single_shot(Duration::from_millis(16), move || this.finish_show(tries + 1));
       } else {
         NORMAL_NEXT.store(false, Ordering::SeqCst);
-        eprintln!("[settings] no window");
+        log::warn!("[settings] no window");
       }
       return;
     };
@@ -586,7 +600,7 @@ impl View {
         self.push(&new);
         *self.draft.borrow_mut() = new;
       }
-      Err(e) => eprintln!("[settings] save failed: {e}"),
+      Err(e) => log::warn!("[settings] save failed: {e}"),
     }
   }
 

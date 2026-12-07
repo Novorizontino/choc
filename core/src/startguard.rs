@@ -61,7 +61,7 @@ pub fn on_window_shown(h: HWND) {
       std::thread::sleep(Duration::from_millis(30));
       let fg = unsafe { GetForegroundWindow() };
       if pid_of(fg) == pid {
-        eprintln!("[choc] Windows Start/search opened while replaced: closing it");
+        log::info!("[choc] Windows Start/search opened while replaced: closing it");
         send_escape();
         std::thread::sleep(Duration::from_millis(30));
         let prev = crate::windows_list::last_foreground();

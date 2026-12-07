@@ -98,7 +98,7 @@ pub fn start(t: Vec<Target>) {
     let spawned = std::thread::Builder::new().name("choc-gel".into()).spawn(run);
     if let Err(e) = spawned {
       RUNNING.store(false, Ordering::SeqCst);
-      eprintln!("[gel] capture thread failed to start: {e}");
+      log::warn!("[gel] capture thread failed to start: {e}");
     }
   }
 }
@@ -162,7 +162,7 @@ struct Stats {
 
 fn capture_loop() {
   let Some(screen) = Screen::new() else {
-    eprintln!("[gel] no screen DC; gel disabled");
+    log::warn!("[gel] no screen DC; gel disabled");
     while ENABLED.load(Ordering::SeqCst) {
       std::thread::sleep(Duration::from_millis(100));
     }
@@ -222,14 +222,14 @@ fn capture_loop() {
       }
       if !screen.capture_into(snap.as_ref(), &rect, &monitor, n, &mut st.dib, f, &mut scratch) {
         if !failing {
-          eprintln!("[gel] screen copy failed (secure desktop or mode change); retrying");
+          log::warn!("[gel] screen copy failed (secure desktop or mode change); retrying");
           failing = true;
         }
         st.next_poll = Some(now + RETRY_DELAY);
         continue;
       }
       if failing {
-        eprintln!("[gel] screen copy recovered");
+        log::info!("[gel] screen copy recovered");
         failing = false;
       }
       let hash = hash(f.src());
@@ -257,7 +257,7 @@ fn capture_loop() {
         s.worst = s.worst.max(spent);
         if s.frames == 150 {
           let (w, h) = f.size();
-          eprintln!(
+          log::debug!(
             "[gel] {:?} {w}x{h}: filter avg {:.2} ms, worst {:.2} ms over {} frames",
             target.kind,
             s.total.as_secs_f64() * 1000.0 / s.frames as f64,

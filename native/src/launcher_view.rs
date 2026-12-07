@@ -167,7 +167,7 @@ fn hash_of(h: impl Hash) -> u64 {
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-{name}")).spawn(f) {
-    eprintln!("[launcher] could not start {name}: {e}");
+    log::warn!("[launcher] could not start {name}: {e}");
   }
 }
 
@@ -830,7 +830,7 @@ fn run_async(action: Action, history: Option<History>) {
       Ok(Outcome::OpenChocSettings) => {
         let _ = slint::invoke_from_event_loop(crate::settings_view::open);
       }
-      Err(e) => eprintln!("[launcher] {action:?} failed: {e}"),
+      Err(e) => log::warn!("[launcher] {action:?} failed: {e}"),
     }
   });
 }

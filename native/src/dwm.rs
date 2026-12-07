@@ -11,7 +11,7 @@ use windows::Win32::UI::Controls::MARGINS;
 fn set<T>(h: HWND, attr: windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE, value: &T) {
   unsafe {
     if let Err(e) = DwmSetWindowAttribute(h, attr, value as *const T as *const _, size_of::<T>() as u32) {
-      eprintln!("[dwm] DwmSetWindowAttribute({}) failed: {e}", attr.0);
+      log::warn!("[dwm] DwmSetWindowAttribute({}) failed: {e}", attr.0);
     }
   }
 }
@@ -36,7 +36,7 @@ fn backdrop_as(h: HWND, rounded: bool, material: &str, dark: bool, normal: bool)
     use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW};
     // Re-applying (a material or theme change) must not stack a second subclass.
     if !SetWindowSubclass(h, Some(frame_subclass), FRAME_SUBCLASS_ID, normal as usize).as_bool() {
-      eprintln!("[dwm] SetWindowSubclass failed");
+      log::warn!("[dwm] SetWindowSubclass failed");
     }
     let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
     SetWindowLongPtrW(h, GWL_STYLE, (style & !CAPTION_STYLES) as isize);
@@ -118,7 +118,7 @@ fn frame(h: HWND, glass: bool) {
   let m = MARGINS { cxLeftWidth: e, cxRightWidth: e, cyTopHeight: e, cyBottomHeight: e };
   unsafe {
     if let Err(e) = DwmExtendFrameIntoClientArea(h, &m) {
-      eprintln!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
+      log::warn!("[dwm] DwmExtendFrameIntoClientArea failed: {e}");
     }
     // An empty region: nothing is blurred, only the alpha channel is honoured.
     let rgn = CreateRectRgn(0, 0, -1, -1);
@@ -129,7 +129,7 @@ fn frame(h: HWND, glass: bool) {
       fTransitionOnMaximized: FALSE,
     };
     if let Err(e) = DwmEnableBlurBehindWindow(h, &bb) {
-      eprintln!("[dwm] DwmEnableBlurBehindWindow failed: {e}");
+      log::warn!("[dwm] DwmEnableBlurBehindWindow failed: {e}");
     }
     let _ = DeleteObject(rgn.into());
   }

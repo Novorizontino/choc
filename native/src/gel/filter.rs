@@ -504,7 +504,7 @@ mod tests {
         let _ = f.run(px, p);
       }
       let per = t1.elapsed() / n;
-      eprintln!("[gel bench] {name}: first (with map) {first:?}, per frame {per:?}");
+      log::debug!("[gel bench] {name}: first (with map) {first:?}, per frame {per:?}");
       assert!(per.as_millis() < 200);
     }
   }

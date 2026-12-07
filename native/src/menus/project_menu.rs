@@ -88,7 +88,7 @@ impl View {
     let Some(mode) = mode.filter(|_| ok) else { return };
     spawn("display-mode", move || {
       if let Err(e) = display::set_display_mode(mode.to_string()) {
-        eprintln!("[project] {e}");
+        log::warn!("[project] {e}");
       }
     });
     popups::hide(PopupKind::Project, false);

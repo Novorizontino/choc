@@ -141,7 +141,7 @@ fn on_hotkey(action: keyhook::Action) -> Result<(), String> {
       };
       let _ = slint::invoke_from_event_loop(move || bar::with_ctl(|c| c.toggle_menu_hotkey(kind)));
     }
-    other => eprintln!("[hotkey] {other:?}: not implemented yet"),
+    other => log::warn!("[hotkey] {other:?}: not implemented yet"),
   }
   Ok(())
 }
@@ -238,11 +238,11 @@ fn init_windows(timers: &'static Timers) {
   if diag::enabled() {
     diag::log_raw_input("windows created");
     let (pb, ws) = diag::memory_mb();
-    eprintln!("[mem] startup: private {pb:.1} MB, working set {ws:.1} MB");
+    log::info!("[mem] startup: private {pb:.1} MB, working set {ws:.1} MB");
     let started = Instant::now();
     timers.health.start(TimerMode::Repeated, Duration::from_secs(10), move || {
       let (pb, ws) = diag::memory_mb();
-      eprintln!("[health] t={:.0}s | private {pb:.1} MB, ws {ws:.1} MB", started.elapsed().as_secs_f64());
+      log::info!("[health] t={:.0}s | private {pb:.1} MB, ws {ws:.1} MB", started.elapsed().as_secs_f64());
       diag::log_raw_input("periodic");
     });
   }
@@ -306,7 +306,7 @@ fn claim_instance() -> bool {
       // The handle stays open until the process ends.
       Ok(_handle) => GetLastError() != ERROR_ALREADY_EXISTS,
       Err(e) => {
-        eprintln!("[instance] CreateMutex failed: {e}");
+        log::error!("[instance] CreateMutex failed: {e}");
         true
       }
     }
@@ -333,6 +333,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("already running{}", if signal(SHOW_EVENT) { ": settings shown" } else { "" });
     return Ok(());
   }
+  choc_core::logfile::init(env!("CARGO_PKG_VERSION"));
   if args.iter().any(|a| a == "--diag") {
     diag::enable();
   }
@@ -344,6 +345,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
   let default_panic = std::panic::take_hook();
   std::panic::set_hook(Box::new(move |info| {
+    let thread = std::thread::current();
+    let location = info.location().map(|l| l.to_string()).unwrap_or_else(|| "unknown location".into());
+    let message = match info.payload().downcast_ref::<&str>() {
+      Some(s) => (*s).to_string(),
+      None => info.payload().downcast_ref::<String>().cloned().unwrap_or_else(|| "(non-string payload)".into()),
+    };
+    log::error!(
+      "panic in thread '{}' at {location}: {message}
+{}",
+      thread.name().unwrap_or("<unnamed>"),
+      std::backtrace::Backtrace::force_capture()
+    );
     // Never leave the user without a taskbar or with a reserved strip of screen.
     taskbar::restore_for_exit();
     appbar::remove();
@@ -539,6 +552,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   }
   slint::run_event_loop_until_quit()?;
   cleanup();
-  eprintln!("[exit] clean");
+  log::info!("[exit] clean");
   Ok(())
 }

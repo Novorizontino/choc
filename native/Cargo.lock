@@ -558,6 +558,7 @@ dependencies = [
  "base64 0.22.1",
  "choc-core",
  "embed-resource",
+ "log",
  "minisign-verify",
  "png",
  "raw-window-handle",

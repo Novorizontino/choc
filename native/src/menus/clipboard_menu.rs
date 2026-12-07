@@ -291,7 +291,7 @@ impl View {
     let Some(id) = self.st.borrow().items.get(i).map(|it| it.id.clone()) else { return };
     spawn("clipboard-paste", move || {
       if let Err(e) = clipboard::paste_clipboard_item(id) {
-        eprintln!("[clipboard] {e}");
+        log::warn!("[clipboard] {e}");
         return;
       }
       // Hide the popup, then Ctrl+V into the field, which kept the focus all along.
@@ -321,7 +321,7 @@ impl View {
     self.push();
     spawn("clipboard-delete", move || {
       if let Err(e) = clipboard::delete_clipboard_item(id) {
-        eprintln!("[clipboard] {e}");
+        log::warn!("[clipboard] {e}");
         refresh();
       }
     });
@@ -336,7 +336,7 @@ impl View {
     self.push();
     spawn("clipboard-clear", || {
       if let Err(e) = clipboard::clear_clipboard_history() {
-        eprintln!("[clipboard] {e}");
+        log::warn!("[clipboard] {e}");
         refresh();
       }
     });
@@ -346,7 +346,7 @@ impl View {
     popups::hide(PopupKind::Clipboard, false);
     spawn("clipboard-settings", || {
       if let Err(e) = windows_list::launch("ms-settings:clipboard".into()) {
-        eprintln!("[clipboard] {e}");
+        log::warn!("[clipboard] {e}");
       }
     });
   }

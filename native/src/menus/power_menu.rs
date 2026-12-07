@@ -129,7 +129,7 @@ fn run(go: &Go) {
     Go::Search | Go::Toggle => Ok(()),
   };
   if let Err(e) = result {
-    eprintln!("[powermenu] {go:?}: {e}");
+    log::warn!("[powermenu] {go:?}: {e}");
   }
 }
 

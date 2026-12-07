@@ -96,7 +96,7 @@ pub fn repair() {
   if let Ok(exe) = std::env::current_exe()
     && let Err(e) = write_run(&command_for(&exe))
   {
-    eprintln!("[autostart] repair failed: {e}");
+    log::warn!("[autostart] repair failed: {e}");
   }
 }
 

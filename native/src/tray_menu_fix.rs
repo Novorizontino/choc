@@ -110,7 +110,7 @@ pub fn watch(pid: u32, icon: Area, edge: u32, scale: f32) {
   .filter(|h| !h.is_invalid())
   .collect();
   if hooks.is_empty() {
-    eprintln!("[tray] menu watch: SetWinEventHook failed");
+    log::warn!("[tray] menu watch: SetWinEventHook failed");
     return;
   }
   let timer = Timer::default();

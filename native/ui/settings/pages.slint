@@ -363,6 +363,11 @@ export component AboutPage inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: start;
+        spacing: 12px;
+        Btn {
+            label: "Abrir pasta de logs";
+            clicked => { Ctl.open-logs(); }
+        }
         Btn {
             label: "Sair do Choc";
             clicked => { Ctl.quit(); }

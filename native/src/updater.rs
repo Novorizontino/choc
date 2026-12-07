@@ -218,7 +218,7 @@ fn fetch_update() -> Result<Option<Release>, String> {
     Some(r) if is_newer(&r.version, env!("CARGO_PKG_VERSION"))? => Ok(Some(r)),
     Some(_) => Ok(None),
     None => {
-      eprintln!("[update] latest.json has no {PLATFORM} asset: nothing to install");
+      log::info!("[update] latest.json has no {PLATFORM} asset: nothing to install");
       Ok(None)
     }
   }
@@ -226,7 +226,7 @@ fn fetch_update() -> Result<Option<Release>, String> {
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(f) {
-    eprintln!("[update] could not start {name}: {e}");
+    log::warn!("[update] could not start {name}: {e}");
   }
 }
 
@@ -243,7 +243,7 @@ pub fn check_on_start() {
         }
       }
       Ok(None) => {}
-      Err(e) => eprintln!("[update] check failed: {e}"),
+      Err(e) => log::warn!("[update] check failed: {e}"),
     }
   });
 }
@@ -319,7 +319,7 @@ fn launch(path: &std::path::Path) {
   let r = unsafe { ShellExecuteW(None, w!("open"), &file, &params, None, SW_SHOW) };
   if r.0 as isize <= 32 {
     // The shell is already given back: quit anyway, the user can start Choc again.
-    eprintln!("[update] could not start the installer {} (code {})", path.display(), r.0 as isize);
+    log::warn!("[update] could not start the installer {} (code {})", path.display(), r.0 as isize);
   }
   crate::quit();
 }

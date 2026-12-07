@@ -163,7 +163,7 @@ pub fn on_event(ev: &Event) {
 /// Runs `f` on its own thread (blocking calls), logging a failure to start.
 pub(crate) fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-menu-{name}")).spawn(f) {
-    eprintln!("[menus] could not start {name}: {e}");
+    log::warn!("[menus] could not start {name}: {e}");
   }
 }
 

@@ -421,7 +421,7 @@ fn install_hook() {
 }
 
 fn request_reinstall(why: &str) {
-  eprintln!("[choc] keyboard hook: re-installing ({why})");
+  log::warn!("[choc] keyboard hook: re-installing ({why})");
   post_hook(WM_REINSTALL, 0, 0);
 }
 

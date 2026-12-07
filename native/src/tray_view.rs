@@ -197,7 +197,7 @@ impl View {
     };
     let button = if double { "double" } else { button };
     if let Err(e) = tray::tray_click(id, button.to_string(), x, y) {
-      eprintln!("[tray] click failed: {e}");
+      log::warn!("[tray] click failed: {e}");
       return;
     }
     // Left or right click can open a menu or a small popup: keep it by the icon.

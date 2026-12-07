@@ -344,7 +344,7 @@ fn on_ui(f: impl FnOnce(&Rc<View>) + Send + 'static) {
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-center-{name}")).spawn(f) {
-    eprintln!("[center] could not start {name}: {e}");
+    log::warn!("[center] could not start {name}: {e}");
   }
 }
 
@@ -614,7 +614,7 @@ impl View {
     self.push_notifs(false);
     spawn("dismiss", move || {
       if let Err(e) = notifications::dismiss_notification(id as u32) {
-        eprintln!("[center] dismiss: {e}");
+        log::warn!("[center] dismiss: {e}");
       }
     });
   }
@@ -624,7 +624,7 @@ impl View {
     self.push_notifs(false);
     spawn("clear", || {
       if let Err(e) = notifications::clear_notifications() {
-        eprintln!("[center] clear: {e}");
+        log::warn!("[center] clear: {e}");
       }
     });
   }
@@ -642,7 +642,7 @@ impl View {
       let now = match quiet_hours::set_dnd(on) {
         Ok(now) => now as i32,
         Err(e) => {
-          eprintln!("[center] dnd: {e}");
+          log::warn!("[center] dnd: {e}");
           quiet_hours::get_dnd().map_or(was, |b| b as i32)
         }
       };
@@ -677,7 +677,7 @@ impl View {
     }
     spawn("media", move || {
       if let Err(e) = media::media_control(action.to_string()) {
-        eprintln!("[center] media: {e}");
+        log::warn!("[center] media: {e}");
       }
     });
   }
