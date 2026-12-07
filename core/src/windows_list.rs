@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
   BringWindowToTop, DispatchMessageW, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
-  EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_UNCLOAKED,
+  EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_UNCLOAKED,
   EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumChildWindows, EnumWindows,
   GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
   GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsZoomed, IsWindowVisible, KillTimer, MSG, PostMessageW, SW_MAXIMIZE, SW_MINIMIZE,
@@ -399,6 +399,35 @@ pub fn icon_key_for(info: &AppInfo, window: Option<isize>) -> String {
   parts.join("|")
 }
 
+/// Arrival number of each window seen by `snapshot`, and the next number to give.
+static ARRIVAL: LazyLock<Mutex<(HashMap<isize, u64>, u64)>> = LazyLock::new(|| Mutex::new((HashMap::new(), 0)));
+
+/// EnumWindows lists windows in Z-order, which changes every time another window comes to the
+/// front: sorted that way, the bar buttons swapped places when the user switched apps. Sort them
+/// by when each window first appeared instead, like the Windows taskbar: new windows go last.
+/// Windows that appear together are numbered back to front (the one in front is the newest).
+fn keep_arrival_order(handles: &mut Vec<HWND>) {
+  let Ok(mut guard) = ARRIVAL.lock() else { return };
+  let (seen, next) = &mut *guard;
+  let mut ids: Vec<isize> = handles.iter().map(|h| hwnd_val(*h)).collect();
+  arrival_sort(seen, next, &mut ids);
+  *handles = ids.into_iter().map(crate::hwnd).collect();
+}
+
+/// `ids` in Z-order (front first) -> sorted by arrival number, giving new ids the next numbers
+/// back to front and forgetting ids that are gone.
+fn arrival_sort(seen: &mut HashMap<isize, u64>, next: &mut u64, ids: &mut [isize]) {
+  let live: std::collections::HashSet<isize> = ids.iter().copied().collect();
+  seen.retain(|h, _| live.contains(h));
+  for h in ids.iter().rev() {
+    seen.entry(*h).or_insert_with(|| {
+      *next += 1;
+      *next
+    });
+  }
+  ids.sort_by_key(|h| seen.get(h).copied().unwrap_or(u64::MAX));
+}
+
 pub fn snapshot() -> Vec<AppWindow> {
   unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
     let list = unsafe { &mut *(lp.0 as *mut Vec<HWND>) };
@@ -411,6 +440,7 @@ pub fn snapshot() -> Vec<AppWindow> {
   unsafe {
     let _ = EnumWindows(Some(cb), LPARAM(&mut handles as *mut _ as isize));
   }
+  keep_arrival_order(&mut handles);
   let fg = last_foreground();
   handles
     .into_iter()
@@ -435,9 +465,29 @@ pub fn snapshot() -> Vec<AppWindow> {
 // Event hook thread
 
 const DEBOUNCE_MS: u32 = 60;
+/// Quiet time after the foreground window moves or resizes before the bars re-check whether it
+/// is fullscreen (going in or out of fullscreen moves the window several times).
+const ZORDER_DEBOUNCE_MS: u32 = 150;
 
 thread_local! {
   static TIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+  static ZTIMER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Re-checks the bars' z-order once the foreground window settles. A foreground change alone was
+/// not enough: a video or game leaving fullscreen (or a window maximizing) keeps the foreground,
+/// and the bar stayed behind the now maximized window until the user switched apps. The check
+/// right on the foreground event can also see the window halfway through such a change.
+fn schedule_zorder() {
+  ZTIMER.with(|t| {
+    let old = t.replace(0);
+    if old != 0 {
+      unsafe {
+        let _ = KillTimer(None, old);
+      }
+    }
+    t.set(unsafe { SetTimer(None, 0, ZORDER_DEBOUNCE_MS, None) });
+  });
 }
 
 unsafe extern "system" fn win_event(
@@ -452,12 +502,19 @@ unsafe extern "system" fn win_event(
   if id_object != 0 /* OBJID_WINDOW */ || id_child != 0 /* CHILDID_SELF */ || h.is_invalid() {
     return;
   }
+  if event == EVENT_OBJECT_LOCATIONCHANGE {
+    if h == unsafe { GetForegroundWindow() } {
+      schedule_zorder();
+    }
+    return;
+  }
   if event == EVENT_SYSTEM_FOREGROUND || event == EVENT_OBJECT_UNCLOAKED {
     crate::startguard::on_window_shown(h);
   }
   if event == EVENT_SYSTEM_FOREGROUND {
     note_foreground(h);
     crate::host::request_zorder();
+    schedule_zorder();
   } else if event != EVENT_OBJECT_DESTROY {
     // Ignore child windows (very noisy); destroyed windows can't be inspected.
     let style = unsafe { GetWindowLongPtrW(h, GWL_STYLE) } as u32;
@@ -498,6 +555,7 @@ pub fn start() {
         (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
         (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
         (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
+        (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
       ] {
         SetWinEventHook(min, max, None, Some(win_event), 0, 0, flags);
@@ -506,6 +564,13 @@ pub fn start() {
       let mut msg = MSG::default();
       while GetMessageW(&mut msg, None, 0, 0).as_bool() {
         if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
+          let zid = ZTIMER.with(|t| t.get());
+          if zid != 0 && msg.wParam.0 == zid {
+            ZTIMER.with(|t| t.set(0));
+            let _ = KillTimer(None, zid);
+            crate::host::request_zorder();
+            continue;
+          }
           let id = TIMER.with(|t| t.replace(0));
           if id != 0 {
             let _ = KillTimer(None, id);
@@ -730,6 +795,24 @@ pub fn read_lnk(lnk: &str) -> Option<LnkInfo> {
 
 #[cfg(test)]
 mod tests {
+  #[test]
+  fn window_order_ignores_z_order_changes() {
+    let mut seen = std::collections::HashMap::new();
+    let mut next = 0;
+    let sorted = |seen: &mut _, next: &mut _, z: &[isize]| {
+      let mut ids = z.to_vec();
+      super::arrival_sort(seen, next, &mut ids);
+      ids
+    };
+    // First look: back to front is oldest to newest.
+    assert_eq!(sorted(&mut seen, &mut next, &[3, 2, 1]), [1, 2, 3]);
+    // Bringing 1 to the front, then 2, changes nothing.
+    assert_eq!(sorted(&mut seen, &mut next, &[1, 3, 2]), [1, 2, 3]);
+    assert_eq!(sorted(&mut seen, &mut next, &[2, 1, 3]), [1, 2, 3]);
+    // A new window goes last; a closed one leaves no gap.
+    assert_eq!(sorted(&mut seen, &mut next, &[4, 2, 3]), [2, 3, 4]);
+  }
+
   #[test]
   fn icon_file_strips_the_index() {
     assert_eq!(super::icon_file(r"C:\a b\app.ico,0").as_deref(), Some(r"C:\a b\app.ico"));
