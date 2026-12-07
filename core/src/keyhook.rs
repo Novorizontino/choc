@@ -55,7 +55,7 @@ use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
   GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
-  KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_ESCAPE, VK_K, VK_L, VK_LWIN, VK_N, VK_P, VK_RWIN, VK_S, VK_V, VK_X,
+  KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_A, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT, VK_K, VK_L, VK_LWIN, VK_N, VK_P, VK_RWIN, VK_S, VK_V, VK_X,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
   CallNextHookEx, DispatchMessageW, GetMessageW, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_UP, MSG, PostThreadMessageW,
@@ -166,6 +166,13 @@ fn key_down(vk: u32) -> bool {
   unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
 }
 
+/// Shift, Ctrl or Alt is held. Choc's own shortcuts are only the bare ones (Win+S, Ctrl+Esc):
+/// with another modifier the combo belongs to Windows or an app (Win+Shift+S, Ctrl+Shift+Esc,
+/// Win+Alt+K, Win+Ctrl+Shift+B...) and must reach the system untouched.
+fn other_modifier(also_ctrl: bool) -> bool {
+  key_down(VK_SHIFT.0 as u32) || key_down(VK_MENU.0 as u32) || (also_ctrl && key_down(VK_CONTROL.0 as u32))
+}
+
 fn is_win(vk: u32) -> bool {
   vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32
 }
@@ -249,8 +256,13 @@ fn handle(vk: u32, scan: u32, extended: bool, up: bool) -> bool {
       return true; // auto-repeat of a swallowed key
     }
 
-    // Ctrl+Esc is the other Start shortcut.
-    if replace_start && vk == VK_ESCAPE.0 as u32 && st.win.is_none() && key_down(VK_CONTROL.0 as u32) {
+    // Ctrl+Esc is the other Start shortcut (not Ctrl+Shift+Esc, Task Manager).
+    if replace_start
+      && vk == VK_ESCAPE.0 as u32
+      && st.win.is_none()
+      && key_down(VK_CONTROL.0 as u32)
+      && !other_modifier(false)
+    {
       st.eaten[idx] = true;
       post(Action::Launcher("apps"));
       return true;
@@ -259,7 +271,7 @@ fn handle(vk: u32, scan: u32, extended: bool, up: bool) -> bool {
     let Some(win) = st.win else { return false };
 
     // Choc's own Win+key combos (before anything reached the system for this press).
-    if !st.combo_injected && !st.other_passed {
+    if !st.combo_injected && !st.other_passed && !other_modifier(true) {
       let action = combo_action(vk).or_else(|| (st.win_swallowed && vk == VK_L.0 as u32).then_some(Action::Lock));
       if let Some(a) = action {
         st.consumed = true;
