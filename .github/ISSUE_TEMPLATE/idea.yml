@@ -1,0 +1,11 @@
+name: Sugestão
+description: Uma ideia para o Choc
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: O que você gostaria
+      description: O que o Choc deveria fazer e em que situação isso ajudaria.
+    validations:
+      required: true

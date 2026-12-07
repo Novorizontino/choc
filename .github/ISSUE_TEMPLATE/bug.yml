@@ -1,0 +1,47 @@
+name: Problema
+description: Algo no Choc não funciona como deveria
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: O que aconteceu
+      description: O que você fez, o que esperava e o que aconteceu de fato.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como repetir
+      description: Os passos para o problema acontecer de novo, se você souber.
+  - type: input
+    id: version
+    attributes:
+      label: Versão do Choc
+      description: Em Configurações > Sobre.
+      placeholder: "0.3.16"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Versão do Windows
+      description: Rode `winver` e copie a versão e o build.
+      placeholder: "Windows 11 24H2, build 26100.2605"
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: Monitores e escala
+      description: Quantos monitores e a escala de cada um (Configurações > Sistema > Tela).
+      placeholder: "2 monitores: 1920x1080 a 100% e 2560x1440 a 125%"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Em Configurações > Sobre, clique em "Abrir pasta de logs" e arraste o arquivo choc.log para cá.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Capturas de tela ou mais detalhes
