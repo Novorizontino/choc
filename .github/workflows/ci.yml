@@ -35,3 +35,8 @@ jobs:
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test
+      - name: native (store build)
+        working-directory: native
+        run: |
+          cargo clippy --all-targets --features store -- -D warnings
+          cargo test --features store

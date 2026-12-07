@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Full MSIX package for the Microsoft Store (build it with packaging/pack-store.ps1).
+
+  BEFORE SUBMISSION: replace Identity Name, Identity Publisher and PublisherDisplayName with the
+  values Partner Center assigns to the reserved app name (Product identity page). The current
+  Name "Choc.Store.Dev" is deliberately different from the sparse package's "Choc.Bar", so a test
+  install does not collide with the sparse package already registered on a developer machine.
+
+  The exe in this package is built with the cargo feature "store": no self-updater, autostart
+  through the StartupTask below, and a manifest without the sparse <msix> identity.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 desktop6 rescap">
+
+  <Identity Name="Choc.Store.Dev" Publisher="CN=ChocDev" Version="0.1.0.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Choc</DisplayName>
+    <PublisherDisplayName>Choc</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Keep %APPDATA% and registry writes real (settings.json in %APPDATA%\dev.choc.bar, logs in
+         %LOCALAPPDATA%\Choc\logs), where existing users already have them. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+
+  <Resources>
+    <Resource Language="pt-br" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <uap3:Capability Name="userNotificationListener" />
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <!-- Windows 11 gives the Wi-Fi SSID (WLAN API) only to apps with location access. With
+         package identity that is this package's own permission (Settings > Privacy > Location). -->
+    <DeviceCapability Name="location" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="Choc" Executable="choc.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Choc"
+        Description="Barra de tarefas no topo da tela para o Windows 11"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png"
+                         Square310x310Logo="Assets\Square310x310Logo.png"
+                         Square71x71Logo="Assets\Square71x71Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <uap5:Extension Category="windows.startupTask" Executable="choc.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="ChocStartup" Enabled="false" DisplayName="Choc" />
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

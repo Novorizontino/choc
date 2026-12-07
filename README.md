@@ -53,6 +53,15 @@ Ler as notificações do Windows exige identidade de pacote: um pacote esparso (
 - `core/src/windows_list.rs`, `icons.rs`, `pinned.rs`, `tray.rs`, `taskbar.rs`: janelas abertas, ícones, fixados (`%APPDATA%\dev.choc.bar\pinned.json`), host da bandeja, ocultar a barra do Windows.
 - `packaging/`: instalador, pacote esparso, ícones. `docs/native-rewrite.md`: decisões da reescrita nativa.
 
+## Microsoft Store (em preparação)
+
+`packaging\pack-store.ps1` compila com a feature `store` (`cargo build --features store`) e gera `Choc-<versão>-store.msix`, um pacote MSIX completo assinado com o certificado `CN=ChocDev` só para testes locais. O que muda em relação ao instalador do GitHub:
+
+- sem atualizador próprio (a Microsoft Store atualiza);
+- "Iniciar com o Windows" usa a `StartupTask` do pacote, não a chave Run do registro;
+- só Windows 11, e o manifesto do exe não traz a identidade do pacote esparso;
+- a identidade em `packaging\store\AppxManifest.xml` (`Choc.Store.Dev`) é provisória: troque Name, Publisher e PublisherDisplayName pelos valores do Partner Center antes de enviar.
+
 ## Licença
 
 [MIT](LICENSE).

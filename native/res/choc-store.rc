@@ -1,0 +1,3 @@
+// The exe's icon and manifest for the Microsoft Store build (compiled by build.rs with the `store` feature).
+1 ICON "../../packaging/icons/icon.ico"
+1 24 "choc-store.exe.manifest"

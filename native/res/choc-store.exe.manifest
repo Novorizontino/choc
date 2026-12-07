@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Embedded in choc-native.exe for the Microsoft Store build (feature "store"). No <msix> element:
+  the full package (packaging/store/AppxManifest.xml) gives choc.exe its identity on its own.
+  DPI awareness stays with winit (set at runtime).
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+</assembly>

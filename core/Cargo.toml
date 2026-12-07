@@ -9,6 +9,10 @@ publish = false
 [lib]
 name = "choc_core"
 
+[features]
+# Microsoft Store build: autostart through the package's StartupTask instead of the HKCU Run key.
+store = []
+
 [dependencies]
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }

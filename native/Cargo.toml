@@ -13,6 +13,8 @@ default = ["renderer-software"]
 renderer-femtovg = ["slint/renderer-femtovg"]
 renderer-skia = ["slint/renderer-skia"]
 renderer-software = ["slint/renderer-software"]
+# Microsoft Store (MSIX) build: no self-updater, StartupTask autostart, manifest without sparse identity.
+store = ["choc-core/store"]
 
 [dependencies]
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "unstable-winit-030", "raw-window-handle-06"] }

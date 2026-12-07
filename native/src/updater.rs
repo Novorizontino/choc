@@ -54,6 +54,7 @@ pub enum Status {
 /// The status line, verbatim from the web.
 pub fn status_text(s: &Status) -> String {
   match s {
+    Status::Idle if cfg!(feature = "store") => "Atualizações pela Microsoft Store.".into(),
     Status::Idle => "O Choc procura atualizações ao iniciar.".into(),
     Status::Checking => "Procurando atualizações…".into(),
     Status::Latest => "Você está na versão mais recente.".into(),
@@ -232,6 +233,10 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 
 /// Silent check shortly after start: only an available update is shown (like the web).
 pub fn check_on_start() {
+  // The Store updates the app: no network check, no installer.
+  if cfg!(feature = "store") {
+    return;
+  }
   spawn("choc-update-start", || {
     std::thread::sleep(START_DELAY);
     match fetch_update() {
@@ -250,7 +255,7 @@ pub fn check_on_start() {
 
 /// The "Procurar atualizações" button. UI thread; the work runs on a worker.
 pub fn check() {
-  if busy() {
+  if cfg!(feature = "store") || busy() {
     return;
   }
   set_status(Status::Checking);
@@ -271,7 +276,7 @@ pub fn check() {
 /// The "Atualizar agora" button: downloads, verifies, then quits Choc (shell given back) and
 /// starts the installer, which reopens Choc. UI thread; the download runs on a worker.
 pub fn install() {
-  if busy() {
+  if cfg!(feature = "store") || busy() {
     return;
   }
   let Some(release) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() else {
@@ -543,7 +548,8 @@ mod tests {
 
   #[test]
   fn status_texts_match_the_web() {
-    assert_eq!(status_text(&Status::Idle), "O Choc procura atualizações ao iniciar.");
+    let idle = if cfg!(feature = "store") { "Atualizações pela Microsoft Store." } else { "O Choc procura atualizações ao iniciar." };
+    assert_eq!(status_text(&Status::Idle), idle);
     assert_eq!(status_text(&Status::Checking), "Procurando atualizações…");
     assert_eq!(status_text(&Status::Latest), "Você está na versão mais recente.");
     assert_eq!(status_text(&Status::Available { version: "0.2.0".into(), notes: None }), "Versão 0.2.0 disponível.");

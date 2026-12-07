@@ -4,6 +4,10 @@
 
 pub mod appbar_msg;
 pub mod audio;
+#[cfg(not(feature = "store"))]
+pub mod autostart;
+#[cfg(feature = "store")]
+#[path = "autostart_store.rs"]
 pub mod autostart;
 pub mod brightness;
 pub mod cast;

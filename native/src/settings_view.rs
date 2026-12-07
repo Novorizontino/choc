@@ -176,6 +176,10 @@ fn access_can_request(status: &str) -> bool {
 
 /// register-package.ps1 next to choc.exe (the installer puts it there with choc.msix).
 fn register_script() -> Option<std::path::PathBuf> {
+  // A full (Store) package already has identity: there is no sparse package to register.
+  if cfg!(feature = "store") {
+    return None;
+  }
   let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
   let script = dir.join("register-package.ps1");
   (script.is_file() && dir.join("choc.msix").is_file()).then_some(script)
@@ -323,7 +327,7 @@ pub fn update_status(s: &crate::updater::Status) {
 fn show_update(ctl: &Ctl, s: &crate::updater::Status) {
   use crate::updater::Status;
   ctl.set_update_text(crate::updater::status_text(s).into());
-  ctl.set_update_enabled(!matches!(s, Status::Checking | Status::Installing(_)));
+  ctl.set_update_enabled(!cfg!(feature = "store") && !matches!(s, Status::Checking | Status::Installing(_)));
   ctl.set_update_available(matches!(s, Status::Available { .. }));
   let notes = match s {
     Status::Available { notes: Some(n), .. } => n.as_str(),
