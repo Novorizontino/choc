@@ -31,6 +31,8 @@ export global BarLook {
     out property <float> dock-max: 1.4;
     // Step in physical px between the bitmaps of the dock's size ladder (LADDER_STEP in bar.rs).
     out property <int> ico-step: 2;
-    // Pointer influence: distance (in icon slots) at which the magnification is gone.
-    out property <float> dock-reach: 1.8;
+    // Pointer influence: distance (in icon slots) at which the magnification is gone. 1.3 keeps
+    // the neighbours of the icon under the pointer only slightly larger (about +9% at one slot in
+    // the mac dock, against +70% for the icon itself).
+    out property <float> dock-reach: 1.3;
 }
