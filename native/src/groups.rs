@@ -260,6 +260,8 @@ mod tests {
       icon_key: format!("hwnd:{hwnd}"),
       is_active: active,
       is_minimized: false,
+      monitor: 1,
+      z: 0,
     }
   }
 

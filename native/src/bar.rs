@@ -328,6 +328,7 @@ impl Controller {
     }
     crate::gel::update_targets();
     self.rescale();
+    self.refresh_front_apps();
   }
 
   fn remove_bar(&self, device: &str, role: Role) {
@@ -450,10 +451,28 @@ impl Controller {
   fn push_state(&self, bar: &Bar) {
     let hidden = self.st.borrow().taskbar_hidden;
     bar.set_taskbar_hidden(hidden);
-    let groups = &self.st.borrow().groups;
-    bar.set_app_name(menu_bar::active_name(groups).into());
-    bar.set_has_app(menu_bar::active_group(groups).is_some());
     self.refresh_status();
+  }
+
+  /// Each menu bar names the app in front on its own monitor (and its menus act on that app's
+  /// window there). A bar without a window yet is set once `finish_bar` attaches it.
+  fn refresh_front_apps(&self) {
+    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    for slot in slots {
+      let h = slot.hwnd.get();
+      if h == 0 {
+        continue;
+      }
+      let monitor = windows_list::monitor_of(h);
+      let (name, has_app): (SharedString, bool) = {
+        let st = self.st.borrow();
+        (menu_bar::front_name(&st.groups, monitor).into(), menu_bar::front(&st.groups, monitor).is_some())
+      };
+      if slot.bar.get_app_name() != name {
+        slot.bar.set_app_name(name);
+      }
+      slot.bar.set_has_app(has_app);
+    }
   }
 
   fn wire(self: &Rc<Self>, bar: &Bar, device: &str, role: Role) {
@@ -796,16 +815,9 @@ impl Controller {
     } else {
       self.model.set_vec(items);
     }
-    let name: SharedString = menu_bar::active_name(&new_groups).into();
-    let has_app = menu_bar::active_group(&new_groups).is_some();
     self.st.borrow_mut().groups = new_groups;
-    // The menu bar names the app in front (is_active changes with every foreground event).
-    self.each(|bar| {
-      if bar.get_app_name() != name {
-        bar.set_app_name(name.clone());
-      }
-      bar.set_has_app(has_app);
-    });
+    // The windows' z-order and monitors change with every foreground event and move.
+    self.refresh_front_apps();
     // The group of an open context menu may be gone (window closed, unpinned).
     let menu_gone = {
       let st = self.st.borrow();
@@ -976,15 +988,16 @@ impl Controller {
   }
 
   /// Click on title `i` of the menu bar on `device` (centre `(x, y)` logical px): opens that menu
-  /// below it for the app in front, or closes it when it is the one open. The bar never takes
+  /// below it for the app in front on that monitor, or closes it when it is the one open. The bar never takes
   /// the activation, so the foreground window is still the target.
   fn menu_bar_clicked(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
     let Ok(menu_idx) = usize::try_from(i) else { return };
     let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
+    let Some(slot) = self.slot_of(device, role) else { return };
+    let monitor = windows_list::monitor_of(slot.hwnd.get());
     let (key, hwnd, exe) = {
       let st = self.st.borrow();
-      let Some(g) = menu_bar::active_group(&st.groups) else { return };
-      let Some(w) = menu_bar::active_window(g) else { return };
+      let Some((g, w)) = menu_bar::front(&st.groups, monitor) else { return };
       (g.key.clone(), w.hwnd, w.exe.clone())
     };
     let items = menu_bar::items(menu_idx, windows_list::is_maximized(hwnd), !exe.is_empty());

@@ -44,6 +44,10 @@ pub struct AppWindow {
   pub icon_key: String,
   pub is_active: bool,
   pub is_minimized: bool,
+  /// HMONITOR of the monitor the window is on (the nearest one).
+  pub monitor: isize,
+  /// Z-order rank among the listed windows: 0 is the one in front.
+  pub z: u32,
 }
 
 /// Details about the app a window belongs to (shared with pinned.rs).
@@ -428,6 +432,12 @@ fn arrival_sort(seen: &mut HashMap<isize, u64>, next: &mut u64, ids: &mut [isize
   ids.sort_by_key(|h| seen.get(h).copied().unwrap_or(u64::MAX));
 }
 
+/// HMONITOR of the monitor a window is on (the nearest one).
+pub fn monitor_of(hwnd: isize) -> isize {
+  use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+  unsafe { MonitorFromWindow(crate::hwnd(hwnd), MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
 pub fn snapshot() -> Vec<AppWindow> {
   unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
     let list = unsafe { &mut *(lp.0 as *mut Vec<HWND>) };
@@ -440,6 +450,7 @@ pub fn snapshot() -> Vec<AppWindow> {
   unsafe {
     let _ = EnumWindows(Some(cb), LPARAM(&mut handles as *mut _ as isize));
   }
+  let z_rank: HashMap<isize, u32> = handles.iter().enumerate().map(|(i, h)| (hwnd_val(*h), i as u32)).collect();
   keep_arrival_order(&mut handles);
   let fg = last_foreground();
   handles
@@ -447,6 +458,8 @@ pub fn snapshot() -> Vec<AppWindow> {
     .map(|h| {
       let info = app_info(h);
       let v = hwnd_val(h);
+      let monitor = monitor_of(v);
+      let z = z_rank.get(&v).copied().unwrap_or(u32::MAX);
       AppWindow {
         hwnd: v,
         title: window_title(h),
@@ -456,6 +469,8 @@ pub fn snapshot() -> Vec<AppWindow> {
         app_name: info.app_name,
         is_active: v == fg,
         is_minimized: unsafe { IsIconic(h).as_bool() },
+        monitor,
+        z,
       }
     })
     .collect()
@@ -569,6 +584,9 @@ pub fn start() {
             ZTIMER.with(|t| t.set(0));
             let _ = KillTimer(None, zid);
             crate::host::request_zorder();
+            // The foreground window stopped moving: it may now be on another monitor, whose
+            // menu bar names the app in front there.
+            refresh();
             continue;
           }
           let id = TIMER.with(|t| t.replace(0));

@@ -1,5 +1,5 @@
-//! The mac style's menu bar content: the name of the app in front and Choc's own menus
-//! (Arquivo, Janela) that act on that app's front window. Pure logic only; `bar.rs` wires it.
+//! The menu bar content: the name of the app in front on the bar's monitor and Choc's own
+//! menus (Arquivo, Janela) that act on that app's front window there. Pure logic only; `bar.rs` wires it.
 
 use crate::context_menu::Item;
 use crate::groups::AppGroup;
@@ -17,20 +17,21 @@ pub const MINIMIZE: &str = "mb-minimize";
 pub const MAXIMIZE: &str = "mb-maximize";
 pub const CLOSE_ALL: &str = "mb-close-all";
 
-/// The group that owns the foreground window, if any.
-pub fn active_group(groups: &[AppGroup]) -> Option<&AppGroup> {
-  groups.iter().find(|g| g.windows.iter().any(|w| w.is_active))
+/// The window in front on monitor `monitor` (an HMONITOR) and its group: the topmost window
+/// there that is not minimized. Each monitor's menu bar names its own app, like macOS with
+/// separate spaces per display.
+pub fn front(groups: &[AppGroup], monitor: isize) -> Option<(&AppGroup, &AppWindow)> {
+  groups
+    .iter()
+    .flat_map(|g| g.windows.iter().map(move |w| (g, w)))
+    .filter(|(_, w)| w.monitor == monitor && !w.is_minimized)
+    .min_by_key(|(_, w)| w.z)
 }
 
-/// The foreground window of a group.
-pub fn active_window(g: &AppGroup) -> Option<&AppWindow> {
-  g.windows.iter().find(|w| w.is_active)
-}
-
-/// The name for the bar: the app in front, or the desktop's.
-pub fn active_name(groups: &[AppGroup]) -> String {
-  match active_group(groups) {
-    Some(g) if !g.name.trim().is_empty() => g.name.clone(),
+/// The name for the bar on `monitor`: the app in front there, or the desktop's.
+pub fn front_name(groups: &[AppGroup], monitor: isize) -> String {
+  match front(groups, monitor) {
+    Some((g, _)) if !g.name.trim().is_empty() => g.name.clone(),
     _ => DESKTOP_NAME.to_string(),
   }
 }
@@ -59,37 +60,54 @@ pub fn items(menu: usize, maximized: bool, has_exe: bool) -> Vec<Item> {
 mod tests {
   use super::*;
 
-  fn win(active: bool) -> AppWindow {
+  fn win(hwnd: isize, monitor: isize, z: u32, minimized: bool) -> AppWindow {
     AppWindow {
-      hwnd: 1,
+      hwnd,
       title: "t".into(),
-      exe: r"C:\a.exe".into(),
+      exe: r"C:.exe".into(),
       app_id: "a".into(),
       app_name: "A".into(),
       icon_key: String::new(),
-      is_active: active,
-      is_minimized: false,
+      is_active: z == 0,
+      is_minimized: minimized,
+      monitor,
+      z,
     }
   }
 
-  fn group(name: &str, active: bool) -> AppGroup {
+  fn group(name: &str, windows: Vec<AppWindow>) -> AppGroup {
     AppGroup {
       key: format!("w:{name}"),
       name: name.into(),
       icon_key: String::new(),
       pinned: None,
-      windows: vec![win(active)],
+      active: windows.iter().any(|w| w.is_active),
+      windows,
       running: true,
-      active,
     }
   }
 
   #[test]
-  fn name_is_the_active_group_or_the_desktop() {
-    assert_eq!(active_name(&[group("Notas", false), group("Chrome", true)]), "Chrome");
-    assert_eq!(active_name(&[group("Notas", false)]), DESKTOP_NAME);
-    assert_eq!(active_name(&[]), DESKTOP_NAME);
-    assert_eq!(active_name(&[group(" ", true)]), DESKTOP_NAME);
+  fn each_monitor_names_its_own_front_app() {
+    // Chrome in front on monitor 1, Notas in front on monitor 2 (behind Chrome in global z-order).
+    let gs = [group("Notas", vec![win(10, 2, 1, false)]), group("Chrome", vec![win(20, 1, 0, false)])];
+    assert_eq!(front_name(&gs, 1), "Chrome");
+    assert_eq!(front_name(&gs, 2), "Notas");
+    assert_eq!(front(&gs, 2).map(|(_, w)| w.hwnd), Some(10));
+    assert_eq!(front_name(&gs, 3), DESKTOP_NAME);
+  }
+
+  #[test]
+  fn topmost_unminimized_window_wins() {
+    let gs = [
+      group("Code", vec![win(1, 1, 0, true), win(2, 1, 5, false)]),
+      group("Notas", vec![win(3, 1, 2, false)]),
+    ];
+    assert_eq!(front(&gs, 1).map(|(_, w)| w.hwnd), Some(3));
+    let only_min = [group("Code", vec![win(1, 1, 0, true)])];
+    assert_eq!(front_name(&only_min, 1), DESKTOP_NAME);
+    assert_eq!(front_name(&[group(" ", vec![win(1, 1, 0, false)])], 1), DESKTOP_NAME);
+    assert_eq!(front_name(&[], 1), DESKTOP_NAME);
   }
 
   #[test]
