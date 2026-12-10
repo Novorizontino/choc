@@ -12,7 +12,9 @@ import { Dot } from "pages.slint";
 component StepDot inherits Rectangle {
     in property <bool> current;
     in property <bool> done;
-    width: root.current ? 18px : 6px;
+    // A step left out of the tour takes no room.
+    in property <bool> off;
+    width: root.off ? 0px : (root.current ? 18px : 6px);
     height: 6px;
     border-radius: 3px;
     background: root.current ? Theme.accent : (root.done ? Theme.text.with-alpha(0.45) : Theme.text.with-alpha(0.18));
@@ -170,6 +172,10 @@ export component WelcomeView inherits Rectangle {
         "O Choc pode abrir o próprio lançador e a própria busca no lugar dos do Windows.",
         "Dá para mudar tudo isso depois, clicando com o botão direito na barra e abrindo Configurações.",
     ];
+    // The mac style has its own places (menu bar at the top, centred dock): the step that asks
+    // for the bar's edge and the apps' alignment is left out while it is the chosen style.
+    property <bool> mac: Ctl.v.style == 6;
+    pure function skipped(i: int) -> bool { return i == 2 && root.mac; }
     changed step => { flick.content-y = 0px; }
 
     VerticalLayout {
@@ -339,6 +345,7 @@ export component WelcomeView inherits Rectangle {
                         spacing: 6px;
                         alignment: center;
                         for t[i] in root.titles: StepDot {
+                            off: root.skipped(i);
                             current: i == root.step;
                             done: i < root.step;
                         }
@@ -350,7 +357,7 @@ export component WelcomeView inherits Rectangle {
                     alignment: end;
                     if root.step > 0: Btn {
                         label: "Voltar";
-                        clicked => { Ctl.wizard = root.step - 1; }
+                        clicked => { Ctl.wizard = root.skipped(root.step - 1) ? root.step - 2 : root.step - 1; }
                     }
                     Btn {
                         strong: true;
@@ -359,7 +366,7 @@ export component WelcomeView inherits Rectangle {
                             if root.step == root.last {
                                 Ctl.wizard-finish(true, root.autostart);
                             } else {
-                                Ctl.wizard = root.step + 1;
+                                Ctl.wizard = root.skipped(root.step + 1) ? root.step + 2 : root.step + 1;
                             }
                         }
                     }

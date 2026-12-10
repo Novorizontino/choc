@@ -40,7 +40,10 @@ component MiniApp inherits Rectangle {
 // Small live preview of the bar over a colourful backdrop (src/settings/MiniBar.tsx). The tint is
 // drawn flat over the gradient (the real bar has the system material under it).
 export component MiniBar inherits Rectangle {
-    property <bool> vertical: Ctl.v.position >= 2;
+    // The mac style ignores the position and the alignment: always a menu bar at the top and a
+    // centred dock at the bottom.
+    property <bool> mac: Ctl.v.style == 6;
+    property <bool> vertical: !root.mac && Ctl.v.position >= 2;
     property <length> bar: Ctl.v.bar-height * 1px;
     property <length> btn: root.bar * 0.82;
     property <length> ico: root.bar * 0.6;
@@ -54,7 +57,46 @@ export component MiniBar inherits Rectangle {
         opacity: 0.9;
     }
 
+    if root.mac: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 20px;
+        background: Theme.tint;
+        StartIcon { size: 12px; x: 10px; y: (parent.height - self.height) / 2; }
+        Text {
+            x: parent.width - self.width - 10px;
+            height: parent.height;
+            vertical-alignment: center;
+            text: Ctl.v.clock24 ? "14:32" : "02:32 PM";
+            color: Theme.text;
+            font-size: 10px;
+            font-weight: 700;
+        }
+    }
+    if root.mac: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 8px;
+        width: dock.preferred-width + 16px;
+        height: 40px;
+        border-radius: 13px;
+        background: Theme.tint;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.12);
+        dock := HorizontalLayout {
+            x: 8px;
+            y: (parent.height - 30px) / 2;
+            height: 30px;
+            spacing: 4px;
+            MiniApp { size: 30px; c: #f5b942; }
+            MiniApp { size: 30px; c: #3b82f6; active: true; }
+            MiniApp { size: 30px; c: #22c55e; }
+            MiniApp { size: 30px; c: #ec4899; }
+        }
+    }
+
     bar-box := Rectangle {
+        visible: !root.mac;
         // The styles with a shape sit inset from the screen edge, with rounder corners; the
         // transparent one draws no background (the dock, islands and compact capsules are
         // approximated by one capsule).

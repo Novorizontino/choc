@@ -177,6 +177,7 @@ export component BarPage inherits VerticalLayout {
         Group {
             SSeg {
                 label: "Posição da barra";
+                hint: Ctl.v.style == 6 ? "Não se aplica ao estilo Mac: menus no topo, dock embaixo" : "";
                 key: "barPosition";
                 options: ["Topo", "Embaixo", "Esquerda", "Direita"];
                 current: Ctl.v.position;
@@ -211,6 +212,7 @@ export component BarPage inherits VerticalLayout {
             Divider { }
             SSeg {
                 label: "Alinhamento dos aplicativos";
+                hint: Ctl.v.style == 6 ? "Não se aplica ao estilo Mac: o dock fica no centro" : "";
                 key: "appAlignment";
                 options: ["Esquerda", "Centro"];
                 current: Ctl.v.align;
