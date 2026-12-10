@@ -9,7 +9,9 @@
 //!
 //! HTTP is WinHTTP (system TLS and proxy, no extra crate), blocking, on a worker thread. The
 //! status lives here; the settings window shows it (`settings_view::update_status`). Like the web,
-//! one silent check runs 15 s after start, plus the manual "Procurar atualizações" button.
+//! one silent check runs 15 s after start; then one every [`CHECK_EVERY`], so a Choc that stays
+//! open for days still learns of a release. Plus the manual "Procurar atualizações" button. An
+//! available update also shows as a button on the bars (`bar::Controller::update_status`).
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,6 +28,8 @@ pub const PLATFORM: &str = "windows-x86_64-native";
 const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEzMzZCOTlEQTE1OTAyMTcKUldRWEFsbWhuYmsybzZhLzZwNWIvK0I5ZVRpaGQwMlV1NEhxU25wZ05zSEFGdEtwaWNaekNVQkgK";
 /// The silent check runs this long after start (the web: 15 s).
 const START_DELAY: Duration = Duration::from_secs(15);
+/// Time between two silent checks after the first.
+const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 const MAX_MANIFEST: usize = 1 << 20;
 const MAX_INSTALLER: usize = 512 << 20;
 const NO_PENDING: &str = "Nenhuma atualização encontrada; procure de novo.";
@@ -55,7 +59,7 @@ pub enum Status {
 pub fn status_text(s: &Status) -> String {
   match s {
     Status::Idle if cfg!(feature = "store") => "Atualizações pela Microsoft Store.".into(),
-    Status::Idle => "O Choc procura atualizações ao iniciar.".into(),
+    Status::Idle => "O Choc procura atualizações sozinho, ao iniciar e a cada 4 horas.".into(),
     Status::Checking => "Procurando atualizações…".into(),
     Status::Latest => "Você está na versão mais recente.".into(),
     Status::Available { version, .. } => format!("Versão {version} disponível."),
@@ -204,7 +208,10 @@ pub fn status() -> Status {
 
 fn set_status(s: Status) {
   *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
-  let _ = slint::invoke_from_event_loop(move || crate::settings_view::update_status(&s));
+  let _ = slint::invoke_from_event_loop(move || {
+    crate::settings_view::update_status(&s);
+    crate::bar::with_ctl(|c| c.update_status(&s));
+  });
 }
 
 fn busy() -> bool {
@@ -213,6 +220,17 @@ fn busy() -> bool {
 
 /// Fetches latest.json: the native release when it is newer than this build.
 fn fetch_update() -> Result<Option<Release>, String> {
+  // Debug builds only: CHOC_FAKE_UPDATE=1 pretends a release is out, to see the update button
+  // and its tooltip without publishing one (installing it fails at the download).
+  #[cfg(debug_assertions)]
+  if std::env::var_os("CHOC_FAKE_UPDATE").is_some() {
+    return Ok(Some(Release {
+      version: "99.0.0".into(),
+      notes: Some("Atualização de teste.".into()),
+      url: "https://127.0.0.1/Choc_99.0.0_x64-setup.exe".into(),
+      signature: String::new(),
+    }));
+  }
   let body = http::get(ENDPOINT, MAX_MANIFEST, |_, _| {})?;
   let text = String::from_utf8(body).map_err(|e| e.to_string())?;
   match parse_manifest(&text)? {
@@ -231,24 +249,48 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   }
 }
 
-/// Silent check shortly after start: only an available update is shown (like the web).
-pub fn check_on_start() {
+/// The update button's tooltip on the bar; None when the button does not show.
+pub fn tip_text(s: &Status) -> Option<String> {
+  match s {
+    Status::Available { version, .. } => Some(format!("Choc {version} disponível. Clique para instalar.")),
+    Status::Installing(Some(p)) => Some(format!("Baixando a atualização… {p}%")),
+    Status::Installing(None) => Some("Baixando a atualização…".into()),
+    _ => None,
+  }
+}
+
+/// One silent check: only an available update is shown (like the web). Worker thread.
+fn silent_check() {
+  if busy() {
+    return;
+  }
+  match fetch_update() {
+    Ok(Some(r)) => {
+      let available = Status::Available { version: r.version.clone(), notes: r.notes.clone() };
+      // The user may have started a check or an install while this one was on the network.
+      if !busy() {
+        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
+        if status() != available {
+          set_status(available);
+        }
+      }
+    }
+    Ok(None) => {}
+    Err(e) => log::warn!("[update] check failed: {e}"),
+  }
+}
+
+/// Silent checks for as long as Choc runs: shortly after start, then every `CHECK_EVERY`.
+pub fn start_auto_check() {
   // The Store updates the app: no network check, no installer.
   if cfg!(feature = "store") {
     return;
   }
-  spawn("choc-update-start", || {
+  spawn("choc-update-auto", || {
     std::thread::sleep(START_DELAY);
-    match fetch_update() {
-      Ok(Some(r)) => {
-        let available = Status::Available { version: r.version.clone(), notes: r.notes.clone() };
-        if !busy() {
-          *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
-          set_status(available);
-        }
-      }
-      Ok(None) => {}
-      Err(e) => log::warn!("[update] check failed: {e}"),
+    loop {
+      silent_check();
+      std::thread::sleep(CHECK_EVERY);
     }
   });
 }
@@ -538,6 +580,17 @@ mod tests {
   }
 
   #[test]
+  fn bar_tip_only_while_an_update_is_ready_or_downloading() {
+    let ready = Status::Available { version: "0.4.0".into(), notes: None };
+    assert_eq!(tip_text(&ready).as_deref(), Some("Choc 0.4.0 disponível. Clique para instalar."));
+    assert_eq!(tip_text(&Status::Installing(Some(40))).as_deref(), Some("Baixando a atualização… 40%"));
+    assert!(tip_text(&Status::Installing(None)).is_some());
+    for s in [Status::Idle, Status::Checking, Status::Latest, Status::Error("x".into())] {
+      assert_eq!(tip_text(&s), None);
+    }
+  }
+
+  #[test]
   fn installer_file_name_and_args() {
     assert_eq!(file_name("https://x/y/Choc-native_0.2.0_x64-setup.exe"), "Choc-native_0.2.0_x64-setup.exe");
     assert_eq!(file_name("https://x/y/..%5C..%5Cevil.exe"), "..5C..5Cevil.exe");
@@ -548,7 +601,7 @@ mod tests {
 
   #[test]
   fn status_texts_match_the_web() {
-    let idle = if cfg!(feature = "store") { "Atualizações pela Microsoft Store." } else { "O Choc procura atualizações ao iniciar." };
+    let idle = if cfg!(feature = "store") { "Atualizações pela Microsoft Store." } else { "O Choc procura atualizações sozinho, ao iniciar e a cada 4 horas." };
     assert_eq!(status_text(&Status::Idle), idle);
     assert_eq!(status_text(&Status::Checking), "Procurando atualizações…");
     assert_eq!(status_text(&Status::Latest), "Você está na versão mais recente.");

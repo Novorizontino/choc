@@ -1,0 +1,21 @@
+// A tooltip of the bar: one line of text on an opaque rounded panel (DWM rounds the window).
+// Rust sizes the window to `tip-w` x `tip-h` and places it next to the bar (tooltip.rs).
+export component TipWindow inherits Window {
+    title: "Choc";
+    no-frame: true;
+    always-on-top: true;
+    in property <string> text;
+    in property <bool> dark: true;
+    out property <length> tip-w: label.preferred-width + 22px;
+    out property <length> tip-h: label.preferred-height + 14px;
+    background: root.dark ? #26262b : #f4f4f6;
+    preferred-width: root.tip-w;
+    preferred-height: root.tip-h;
+    label := Text {
+        x: 11px;
+        y: 7px;
+        text: root.text;
+        color: root.dark ? #f2f2f4 : #1c1c1f;
+        font-size: 12px;
+    }
+}

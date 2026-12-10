@@ -35,6 +35,7 @@ mod quick_view;
 mod settings_view;
 mod status;
 mod theme;
+mod tooltip;
 mod tray_menu_fix;
 mod tray_view;
 mod updater;
@@ -238,6 +239,7 @@ fn init_windows(timers: &'static Timers) {
   // Create the popups now (off screen) so showing one later is only a visibility change. Their
   // corners, material and gel capture are set once the OS windows exist (popups.rs).
   popups::init_windows();
+  tooltip::init();
   gel::apply();
 
   if diag::enabled() {
@@ -558,7 +560,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   power::start();
   watch_quit();
   watch_show();
-  updater::check_on_start();
+  updater::start_auto_check();
 
   if first_run {
     // After the bars are up, so the tour's changes show on them right away.

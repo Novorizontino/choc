@@ -475,7 +475,32 @@ impl Controller {
   fn push_state(&self, bar: &Bar) {
     let hidden = self.st.borrow().taskbar_hidden;
     bar.set_taskbar_hidden(hidden);
+    let update = crate::updater::status();
+    bar.set_update_shown(crate::updater::tip_text(&update).is_some());
+    bar.set_update_busy(matches!(update, crate::updater::Status::Installing(_)));
     self.refresh_status();
+  }
+
+  /// The updater's status changed: the update button shows on every bar while an update is
+  /// ready or downloading, and the tooltip on screen follows (the download's progress).
+  pub fn update_status(&self, s: &crate::updater::Status) {
+    let tip = crate::updater::tip_text(s);
+    let busy = matches!(s, crate::updater::Status::Installing(_));
+    self.each(|b| {
+      b.set_update_shown(tip.is_some());
+      b.set_update_busy(busy);
+    });
+    crate::tooltip::update(tip.as_deref());
+  }
+
+  /// The pointer came over (`over`) or left the update button, centred at `(x, y)` logical px
+  /// in the bar window of `device`.
+  fn update_hover(&self, device: &str, role: Role, over: bool, x: f32, y: f32) {
+    let tip = if over { crate::updater::tip_text(&crate::updater::status()) } else { None };
+    match (tip, self.bar_anchor(device, role, x, y)) {
+      (Some(text), Some(Anchor::Bar { hwnd, point, .. })) => crate::tooltip::show(&text, HWND(hwnd as *mut _), point),
+      _ => crate::tooltip::hide(),
+    }
   }
 
   /// Each menu bar names the app in front on its own monitor (and its menus act on that app's
@@ -577,6 +602,15 @@ impl Controller {
     {
       let dev = dev.clone();
       bar.on_spans(move |a0, l0, a1, l1, a2, l2| appbar::set_spans(&dev, role, Some([a0, l0, a1, l1, a2, l2])));
+    }
+    on!(on_update_clicked, |c| {
+      c.close_menu();
+      crate::tooltip::hide();
+      crate::updater::install();
+    });
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_update_hover(move |over, x, y| c.update_hover(&dev, role, over, x, y));
     }
     on!(on_taskbar_toggle_clicked, |c| c.taskbar_toggle());
     on!(on_sliver_clicked, |c| {
