@@ -23,9 +23,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::ABS_AUTOHIDE;
 use windows::Win32::UI::WindowsAndMessaging::{
   AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon,
-  DestroyWindow, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow,
-  KillTimer, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-  SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetTimer,
+  DestroyWindow, DispatchMessageW, GetMessageW, GetPropW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow,
+  KillTimer, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, RemovePropW,
+  SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetPropW, SetTimer,
   SetWindowPos, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
   WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSEXW,
   WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -219,6 +219,34 @@ fn raise(h: HWND) {
   }
 }
 
+/// The window property of `Shell_TrayWnd` that holds the task band's window. `ITaskbarList`
+/// (taskbar progress, thumbnail buttons, WPF's `TaskbarItemInfo`) reads it from the topmost
+/// `Shell_TrayWnd`, which is this host: without it `HrInit` fails with E_NOTIMPL, and a WPF
+/// window with a `TaskbarItemInfo` then dies of an unhandled exception (the splash of
+/// Squirrel installers: TIDAL's setup failed while Choc ran).
+const TASKBAND_PROP: PCWSTR = w!("TaskbandHWND");
+
+/// Keeps the host's `TaskbandHWND` equal to explorer's. Cheap enough for every tick: it only
+/// reads explorer's again when ours is missing or its window is gone (explorer restarted).
+fn mirror_taskband(h: HWND) {
+  unsafe {
+    let ours = GetPropW(h, TASKBAND_PROP);
+    if !ours.is_invalid() && IsWindow(Some(HWND(ours.0))).as_bool() {
+      return;
+    }
+    let band = crate::taskbar::explorer_tray().map(|t| GetPropW(t, TASKBAND_PROP)).filter(|b| !b.is_invalid());
+    match band {
+      Some(b) => {
+        let _ = SetPropW(h, TASKBAND_PROP, Some(b));
+      }
+      None if !ours.is_invalid() => {
+        let _ = RemovePropW(h, TASKBAND_PROP);
+      }
+      None => {}
+    }
+  }
+}
+
 /// Sends a message on to explorer's real Shell_TrayWnd and returns its answer.
 fn forward(msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
   let target = crate::taskbar::explorer_tray()?;
@@ -398,6 +426,7 @@ fn is_foreign_getstate(cds: &COPYDATASTRUCT) -> bool {
 
 fn tick(h: HWND) {
   raise(h);
+  mirror_taskband(h);
   crate::taskbar::enforce();
   let mut items = ITEMS.lock().unwrap();
   let before = items.len();
@@ -442,6 +471,7 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         LRESULT(0)
       }
       WM_DESTROY => {
+        let _ = RemovePropW(h, TASKBAND_PROP);
         TRAY_HWND.store(0, Ordering::SeqCst);
         PostQuitMessage(0);
         LRESULT(0)
@@ -496,6 +526,7 @@ pub fn start() {
       let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
       let _ = ChangeWindowMessageFilterEx(h, TASKBAR_CREATED.load(Ordering::SeqCst), MSGFLT_ALLOW, None);
       raise(h);
+      mirror_taskband(h);
       SetTimer(Some(h), TIMER_TICK, 250, None);
       broadcast_taskbar_created();
 
