@@ -58,7 +58,7 @@ impl Default for Settings {
       app_alignment: "center".into(),
       show_search_button: false,
       show_task_view_button: true,
-      show_taskbar_toggle: true,
+      show_taskbar_toggle: false,
       clock24h: false,
       clock_seconds: false,
       show_date: true,
@@ -97,7 +97,7 @@ pub const MAC_STYLE: usize = 6;
 /// Logical thickness of the mac style's menu bar (it ignores `bar_height`).
 pub const MENU_BAR_HEIGHT: f64 = 30.0;
 /// Logical height of the mac style's dock (fixed, whatever the bar height setting says).
-pub const MAC_DOCK_HEIGHT: f64 = 56.0;
+pub const MAC_DOCK_HEIGHT: f64 = 48.0;
 /// Magnification of the mac dock's icon under the pointer (the plain dock style uses 1.4).
 pub const MAC_DOCK_MAG: f64 = 1.7;
 /// Room kept above the largest magnified icon inside the dock window, logical px.
@@ -611,7 +611,7 @@ mod tests {
         assert_eq!(m.thickness(), MENU_BAR_HEIGHT);
         let d = spec_for(Role::Dock, MAC_STYLE, edge, hide, 48.0, false);
         assert_eq!((d.edge, d.auto_hide, d.apps_only, d.style, d.gaps), (EDGE_BOTTOM, true, true, DOCK_STYLE, (8.0, mac_dock_gap_in())));
-        assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 56.0 + 8.0 + 25.0));
+        assert_eq!((d.height, d.thickness()), (MAC_DOCK_HEIGHT, 48.0 + 8.0 + 22.0));
         // The magnified icon fits in the inner gap, with the margin to spare.
         assert!(mac_dock_overflow() + 3.0 <= d.gaps.1);
       }

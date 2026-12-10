@@ -552,7 +552,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   radios::start();
   tray::start();
   windows_list::start();
-  taskbar::init();
+  taskbar::init(first_run);
   keyhook::start();
   media::start();
   notifications::start();

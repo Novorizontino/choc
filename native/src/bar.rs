@@ -1512,9 +1512,9 @@ mod tests {
     assert_eq!(icon_pixels_for(FLOATING_STYLE, 40.0, 1.5), 34);
     assert_eq!(icon_pixels_for(DOCK_STYLE, 40.0, 1.0), 28);
     // The mac style's icons are the dock's.
-    // Fixed dock height (56 px), whatever the bar height says.
-    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 40.0, 1.0), 39);
-    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 20.0, 1.0), 39);
+    // Fixed dock height (48 px), whatever the bar height says.
+    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 40.0, 1.0), 34);
+    assert_eq!(icon_pixels_for(settings::MAC_STYLE, 20.0, 1.0), 34);
     // The largest dock on a high-DPI screen is no longer cut at 80 px.
     assert_eq!(icon_pixels_for(DOCK_STYLE, 56.0, 2.5), 98);
     assert_eq!(icon_pixels_for(DOCK_STYLE, 300.0, 3.0), ICON_MAX_PX);
@@ -1532,10 +1532,10 @@ mod tests {
     assert!(dock_ladder(150, 150, 1.4, 2).iter().all(|&s| s <= ICON_MAX_PX + 1));
     assert_eq!(dock_ladder(ICON_MAX_PX, ICON_MAX_PX, 1.4, 2), vec![ICON_MAX_PX]);
     assert_eq!(dock_ladder(20, 20, 1.0, 2), vec![20]);
-    // The mac dock: 39 px at rest (56 * 0.7 at 100 %) up to 39 * 1.7 = 66.3 -> 66, in 2 px steps.
-    let m = dock_ladder(39, 39, settings::MAC_DOCK_MAG as f32, 2);
-    assert_eq!((m[0], *m.last().unwrap(), m.len()), (39, 67, 15));
-    assert!(*m.last().unwrap() as f64 >= 39.0 * settings::MAC_DOCK_MAG - 1.0);
+    // The mac dock: 34 px at rest (48 * 0.7 at 100 %) up to 34 * 1.7 = 57.8 -> 58, in 2 px steps.
+    let m = dock_ladder(34, 34, settings::MAC_DOCK_MAG as f32, 2);
+    assert_eq!((m[0], *m.last().unwrap(), m.len()), (34, 58, 13));
+    assert!(*m.last().unwrap() as f64 >= 34.0 * settings::MAC_DOCK_MAG - 1.0);
   }
 
   #[test]

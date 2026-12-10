@@ -123,9 +123,13 @@ fn show_native() {
   show_all(true);
 }
 
-/// Called once in setup: loads the preference and applies it.
-pub fn init() {
-  let s = load();
+/// Called once in setup: loads the preference and applies it. On Choc's first run for this user
+/// (`first_run`, and no taskbar.json yet) the Windows taskbar starts hidden: Choc replaces it.
+pub fn init(first_run: bool) {
+  let mut s = load();
+  if first_run && !file().exists() {
+    s.hidden = true;
+  }
   PREF_HIDDEN.store(s.hidden, Ordering::SeqCst);
   if s.applied {
     // Last run didn't restore (crash): keep the original auto-hide state.
