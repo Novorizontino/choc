@@ -307,6 +307,9 @@ export component Bar inherits Window {
     callback status-menu(int, length, length);
     callback clock-menu(length, length);
     callback bar-menu(length, length);
+    // The capsules along the bar (start and length of up to three, 0 long when absent): Rust
+    // clips the window to them, so the empty strip beside a capsule is not the bar's.
+    callback spans(length, length, length, length, length, length);
 
     content := Rectangle {
         width: root.width;
@@ -630,6 +633,23 @@ export component Bar inherits Window {
             property <length> p-toggle: cap.p-gear + cap.btn + cap.sp;
             property <length> p-sliver: cap.t0 + cap.lt - 12px;
             property <length> round: root.bar-style == 1 ? Theme.bar-h * 0.36 : Theme.bar-h / 2;
+            // What `root.spans` tells: the one capsule, or the start, apps and tray ones.
+            property <length> h0-a: cap.one ? cap.one-a : cap.em;
+            property <length> h0-l: cap.one ? cap.one-l : root.apps-only ? 0px : cap.sc-l;
+            property <length> h1-a: cap.one ? 0px : cap.ac-a;
+            property <length> h1-l: cap.one || root.apps.length == 0 ? 0px : cap.ac-l;
+            property <length> h2-a: cap.one ? 0px : cap.tc-a;
+            property <length> h2-l: cap.one || root.apps-only ? 0px : cap.tc-l;
+            function tell-spans() {
+                root.spans(cap.h0-a, cap.h0-l, cap.h1-a, cap.h1-l, cap.h2-a, cap.h2-l);
+            }
+            init => { cap.tell-spans(); }
+            changed h0-a => { cap.tell-spans(); }
+            changed h0-l => { cap.tell-spans(); }
+            changed h1-a => { cap.tell-spans(); }
+            changed h1-l => { cap.tell-spans(); }
+            changed h2-a => { cap.tell-spans(); }
+            changed h2-l => { cap.tell-spans(); }
 
             width: root.width;
             height: root.height;

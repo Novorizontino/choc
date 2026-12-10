@@ -315,7 +315,7 @@ fn dock(h: HWND) {
   // Every style but classic keeps a full-size window region (no DWM shadow or frame around the
   // transparent parts); it follows the window size, which has just changed.
   if settings::bar_style() != 0 {
-    crate::dwm::clip_full(h);
+    apply_region(h);
   }
   finish(edge);
   release_taskbar_autohide();
@@ -581,6 +581,76 @@ pub fn geom(h: HWND) -> Option<BarGeom> {
   }
 }
 
+// --- Window region ----------------------------------------------------------------------------
+
+/// The capsules of a bar along it, logical px: up to three (start, length) pairs, 0 long when
+/// absent. Told by the bar's Slint side (bar.slint, `spans`); kept per (device, role).
+pub type Spans = [f32; 6];
+
+static SPANS: LazyLock<Mutex<Vec<(String, Role, Spans)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+/// Logical px kept round a capsule: the dock's magnified end icon and rounding.
+const SPAN_MARGIN: f64 = 2.0;
+
+/// Sets (or forgets, None: a style without capsules) the capsules of a bar and applies its
+/// window region. UI thread.
+pub fn set_spans(device: &str, role: Role, spans: Option<Spans>) {
+  {
+    let mut list = SPANS.lock().unwrap();
+    let at = list.iter().position(|s| s.0 == device && s.1 == role);
+    match (at, spans) {
+      (Some(i), Some(sp)) if list[i].2 == sp => return,
+      (Some(i), Some(sp)) => list[i].2 = sp,
+      (Some(i), None) => {
+        list.remove(i);
+      }
+      (None, Some(sp)) => list.push((device.to_string(), role, sp)),
+      (None, None) => return,
+    }
+  }
+  let h = bars().iter().find(|b| b.device == device && b.role == role).map(|b| b.hwnd);
+  if let Some(h) = h
+    && settings::bar_style() != 0
+  {
+    apply_region(hwnd(h));
+  }
+}
+
+/// The window rects (physical px, window coordinates) of the capsules in `spans`: each as long
+/// as its capsule plus the margin, and as thick as the whole window (the dock's icons grow
+/// across it, and the content slides across it for auto-hide).
+fn span_rects(spans: &Spans, vertical: bool, scale: f64, w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+  let ext = if vertical { h } else { w };
+  spans
+    .chunks(2)
+    .filter(|c| c[1] > 0.0)
+    .map(|c| {
+      let a = (((c[0] as f64 - SPAN_MARGIN) * scale).floor() as i32).clamp(0, ext);
+      let b = (((c[0] as f64 + c[1] as f64 + SPAN_MARGIN) * scale).ceil() as i32).clamp(0, ext);
+      if vertical { (0, a, w, b) } else { (a, 0, b, h) }
+    })
+    .collect()
+}
+
+/// Sets the window region of a bar of the styles other than classic. With capsules: only their
+/// stretch of the strip, so the empty parts beside them are not the bar's (clicks there reach
+/// what is behind). Without: the whole window. Either way a window with a region gets no DWM
+/// shadow or frame around its transparent parts.
+pub fn apply_region(h: HWND) {
+  let Some(g) = geom(h) else { return };
+  let (w, ht) = (g.bar.right - g.bar.left, g.bar.bottom - g.bar.top);
+  let key = bars().iter().find(|b| b.hwnd == hwnd_val(h)).map(|b| (b.device.clone(), b.role));
+  let spans =
+    key.and_then(|(d, r)| SPANS.lock().unwrap().iter().find(|s| s.0 == d && s.1 == r).map(|s| s.2));
+  match spans {
+    Some(sp) => {
+      let vertical = matches!(g.edge, EDGE_LEFT | EDGE_RIGHT);
+      crate::dwm::clip_rects(h, &span_rects(&sp, vertical, g.scale, w, ht));
+    }
+    None => crate::dwm::clip(h, Some((0, 0, w, ht))),
+  }
+}
+
 /// What the bar answers to WM_NCHITTEST, from what the default procedure said: frame and border
 /// codes become the client (the bar is never resized by hand); anything else (client,
 /// transparent, nowhere) stands.
@@ -724,6 +794,20 @@ mod tests {
     assert_eq!(edge_rect(q, EDGE_RIGHT, 54), RECT { left: 3738, top: 0, right: 3792, bottom: 1080 });
     let q = RECT { left: 1920, top: 48, right: 3840, bottom: 200 };
     assert_eq!(edge_rect(q, EDGE_TOP, 36), RECT { left: 1920, top: 48, right: 3840, bottom: 84 });
+  }
+
+  #[test]
+  fn region_follows_the_capsules() {
+    // Islands on a 1920 px bar at 100 %: three capsules, 2 px of margin each side.
+    let sp = [8.0, 100.0, 800.0, 320.0, 1600.0, 312.0];
+    assert_eq!(span_rects(&sp, false, 1.0, 1920, 50), vec![(6, 0, 110, 50), (798, 0, 1122, 50), (1598, 0, 1914, 50)]);
+    // The mac dock at 150 %: one capsule, the others absent; clamped to the window.
+    let sp = [500.0, 280.0, 0.0, 0.0, 0.0, 0.0];
+    assert_eq!(span_rects(&sp, false, 1.5, 1920, 120), vec![(747, 0, 1173, 120)]);
+    assert_eq!(span_rects(&[0.0, 2000.0, 0.0, 0.0, 0.0, 0.0], false, 1.0, 1920, 50), vec![(0, 0, 1920, 50)]);
+    // A vertical bar: the spans run down the window.
+    assert_eq!(span_rects(&[10.0, 50.0, 0.0, 0.0, 0.0, 0.0], true, 1.0, 50, 1080), vec![(0, 8, 50, 62)]);
+    assert!(span_rects(&[0.0; 6], false, 1.0, 1920, 50).is_empty());
   }
 
   #[test]

@@ -413,14 +413,13 @@ impl Controller {
     self.shadowless(h);
   }
 
-  /// While a bar slides or is out: a window region the size of the whole window. It clips
-  /// nothing (the content keeps its whole slide) but a window with a region gets no DWM shadow
-  /// or frame, which would outline the empty part of the strip. Following the content with the
-  /// region instead lags the software renderer's frames and cut the slide out short.
+  /// While a bar slides or is out: its window region (`appbar::apply_region`: the capsules'
+  /// stretch of the strip, or the whole window). Across the bar it clips nothing (the content
+  /// keeps its whole slide) but a window with a region gets no DWM shadow or frame, which would
+  /// outline the empty part of the strip. Following the content with the region instead lags the
+  /// software renderer's frames and cut the slide out short.
   fn shadowless(&self, h: isize) {
-    let Some(slot) = self.slot_by_hwnd(h) else { return };
-    let size = slot.bar.window().size();
-    dwm::clip(HWND(h as *mut _), Some((0, 0, size.width as i32, size.height as i32)));
+    appbar::apply_region(HWND(h as *mut _));
   }
 
   /// A bar finished sliding in: no region, and its system backdrop back.
@@ -575,6 +574,10 @@ impl Controller {
       let (c, dev) = (self.clone(), dev.clone());
       bar.on_bar_menu(move |x, y| c.taskbar_menu(&dev, role, x, y));
     }
+    {
+      let dev = dev.clone();
+      bar.on_spans(move |a0, l0, a1, l1, a2, l2| appbar::set_spans(&dev, role, Some([a0, l0, a1, l1, a2, l2])));
+    }
     on!(on_taskbar_toggle_clicked, |c| c.taskbar_toggle());
     on!(on_sliver_clicked, |c| {
       c.close_menu();
@@ -608,6 +611,11 @@ impl Controller {
       // The menu bar has no app buttons (they are the other bar's).
       bar.set_hide_apps(slot.role == Role::MenuBar);
       bar.set_menu_bar(slot.role == Role::MenuBar);
+      // A bar without capsules has no spans to clip its window to (the capsule styles tell
+      // theirs through `on_spans`).
+      if !(1..=4).contains(&spec.style) {
+        appbar::set_spans(&slot.device, slot.role, None);
+      }
       bar.set_show_search(s.show_search_button);
       bar.set_show_task_view(s.show_task_view_button);
       bar.set_show_taskbar_toggle(s.show_taskbar_toggle);
@@ -623,7 +631,7 @@ impl Controller {
       dwm::backdrop(hw, false, &material, dark);
       // The region of the capsule styles follows every dock (appbar.rs); classic has none.
       if region {
-        dwm::clip_full(hw);
+        appbar::apply_region(hw);
       } else if region_changed {
         dwm::clip(hw, None);
       }
