@@ -49,7 +49,7 @@ pub struct Settings {
 impl Default for Settings {
   fn default() -> Self {
     Self {
-      accent: "#8e8e93".into(),
+      accent: "#0f0f0f".into(),
       tint_opacity: 0.6,
       accent_tint: 0.45,
       material: "gel".into(),

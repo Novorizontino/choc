@@ -51,6 +51,8 @@ export global Ctl {
     in-out property <int> page: 0;
     // First-run tour step (welcome.slint), -1 when the window shows the normal pages.
     in-out property <int> wizard: -1;
+    // "Start with Windows" as the tour's last step first shows it.
+    in-out property <bool> wizard-autostart: true;
     // Recording mode (not saved): Choc shows in recordings, the gel glass holds still.
     in-out property <bool> recording;
     // Start with Windows (not saved in settings.json: the registry Run entry is the state).
@@ -86,4 +88,5 @@ export global Ctl {
     callback install-update();
     callback quit();
     callback open-logs();
+    callback redo-tour();
 }

@@ -388,5 +388,9 @@ export component AboutPage inherits VerticalLayout {
             label: "Abrir pasta de logs";
             clicked => { Ctl.open-logs(); }
         }
+        Btn {
+            label: "Refazer o tour";
+            clicked => { Ctl.redo-tour(); }
+        }
     }
 }

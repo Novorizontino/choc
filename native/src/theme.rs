@@ -69,11 +69,22 @@ fn rgba(c: [f32; 3], alpha: f32) -> Rgba {
   [c[0], c[1], c[2], (alpha * 255.0).clamp(0.0, 255.0)]
 }
 
+/// The accent as the controls draw it (toggles, selections, indicators): the chosen colour,
+/// moved towards white on a dark theme (black on a light one) until it stands out from the
+/// panels. A near-black accent such as the default #0f0f0f still tints the bar with itself, but
+/// its controls are a grey that can be seen on it.
+fn legible(accent: [f32; 3], dark: bool) -> [f32; 3] {
+  let (toward, ok): ([f32; 3], fn(f32) -> bool) = if dark { (WHITE, |l| l >= 0.55) } else { (BLACK, |l| l <= 0.8) };
+  (0..=20).map(|i| lerp3(accent, toward, i as f32 * 0.05)).find(|c| ok(oklab_l(*c))).unwrap_or(toward)
+}
+
 pub fn derive(s: &Settings, dark: bool) -> Colors {
-  let accent3 = parse_hex(&s.accent).unwrap_or([142.0, 142.0, 147.0]);
+  let chosen = parse_hex(&s.accent).unwrap_or([15.0, 15.0, 15.0]);
+  // `chosen` tints the surfaces; `accent3` is what the controls draw.
+  let accent3 = legible(chosen, dark);
   let accent = rgba(accent3, 1.0);
   let (base, white_hi) = if dark { ([24.0, 27.0, 33.0], WHITE) } else { ([248.0, 250.0, 252.0], WHITE) };
-  let tinted = lerp3(base, accent3, s.accent_tint.clamp(0.0, 1.0) as f32);
+  let tinted = lerp3(base, chosen, s.accent_tint.clamp(0.0, 1.0) as f32);
   let opacity = s.tint_opacity.clamp(0.0, 1.0) as f32;
   let panel = (opacity + 0.2).min(1.0);
   let (hover, active) = if dark {
@@ -160,6 +171,21 @@ pub(crate) use apply_colors;
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn a_near_black_accent_keeps_its_controls_visible() {
+    let s = Settings { accent: "#0f0f0f".into(), ..Settings::default() };
+    // Dark theme: the controls turn to a grey, the bar's tint still goes towards the black.
+    let d = derive(&s, true);
+    assert!(oklab_l([d.accent[0], d.accent[1], d.accent[2]]) >= 0.55);
+    assert!(d.tint[0] < 24.0);
+    // Light theme: black stands out as it is.
+    assert_eq!(&derive(&s, false).accent[..3], &[15.0, 15.0, 15.0]);
+    // A colour that already stands out is left alone, and a near-white one darkens on light.
+    assert_eq!(&derive(&Settings { accent: "#3b82f6".into(), ..Settings::default() }, true).accent[..3], &[59.0, 130.0, 246.0]);
+    let w = derive(&Settings { accent: "#ffffff".into(), ..Settings::default() }, false);
+    assert!(oklab_l([w.accent[0], w.accent[1], w.accent[2]]) <= 0.8);
+  }
 
   #[test]
   fn text_on_accent_follows_the_accent_lightness() {

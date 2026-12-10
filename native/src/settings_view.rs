@@ -37,7 +37,7 @@ const ENGINES: [&str; 3] = ["google", "bing", "duckduckgo"];
 const REVEALS: [&str; 3] = ["fast", "normal", "slow"];
 /// The accent presets (src/settings/Sections.tsx SWATCHES; the names were tooltips).
 const SWATCHES: [&str; 11] = [
-  "#8e8e93", "#3b82f6", "#2f6bff", "#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#f59e0b", "#22c55e", "#14b8a6", "#64748b",
+  "#0f0f0f", "#3b82f6", "#8e8e93", "#8b5cf6", "#ec4899", "#ef4444", "#f97316", "#f59e0b", "#22c55e", "#14b8a6", "#64748b",
 ];
 
 // --- Window hooks used by main.rs and the core ---------------------------------------------------------
@@ -318,7 +318,10 @@ pub fn toggle() {
 pub fn open_welcome() {
   let existing = VIEW.with(|v| v.borrow().clone());
   let Some(view) = existing.or_else(create) else { return };
-  view.win.global::<Ctl>().set_wizard(0);
+  let ctl = view.win.global::<Ctl>();
+  // A taskbar is expected at sign-in: the tour offers "start with Windows" switched on.
+  ctl.set_wizard_autostart(true);
+  ctl.set_wizard(0);
   view.show();
 }
 
@@ -472,6 +475,15 @@ impl View {
     ctl.on_check_update(crate::updater::check);
     ctl.on_install_update(crate::updater::install);
     ctl.on_open_logs(open_logs);
+    // "Refazer o tour" (About): the tour again, in the open window, with the settings as they
+    // are. Its last step shows "start with Windows" as it is now.
+    ctl.on_redo_tour(|| {
+      with_view(|view| {
+        let ctl = view.win.global::<Ctl>();
+        ctl.set_wizard_autostart(choc_core::autostart::is_enabled());
+        ctl.set_wizard(0);
+      })
+    });
     ctl.on_quit(crate::quit);
     win.on_drag(|| {
       with_view(|v| {
