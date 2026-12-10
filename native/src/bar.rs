@@ -28,8 +28,9 @@ use crate::icon_cache::{self, IconPixels, Lru};
 use crate::popups::{self, Anchor, PopupKind};
 use crate::{AppItem, Bar, Theme, appbar, clock, dwm, menu_bar, status, theme};
 
-/// Entries (one per icon and size): a dock keeps a ladder of sizes for each app.
-const ICON_CACHE_CAP: usize = 480;
+/// Entries (one per icon and size): a dock keeps a ladder of sizes for each app, longer when the
+/// bars are on monitors with different scales (about 30 sizes an app at 100 % and 150 %).
+const ICON_CACHE_CAP: usize = 1600;
 /// Largest bitmap ever rendered, in physical px.
 const ICON_MAX_PX: u32 = 160;
 /// Step of the dock's size ladder in physical px (BarLook.ico-step in look.slint).
@@ -111,7 +112,7 @@ pub struct Controller {
   icons: RefCell<Lru<Image>>,
   pending: RefCell<HashSet<String>>,
   failed: RefCell<HashMap<String, Instant>>,
-  /// Resting size of the icons in physical px (the first of `icon_sizes`).
+  /// Resting size of the icons at the largest display scale, physical px (one of `icon_sizes`).
   icon_px: Cell<u32>,
   /// Every size rendered for an icon: just the resting one, or the dock's ladder up to its
   /// fully magnified size.
@@ -159,22 +160,35 @@ fn icon_pixels_for(style: usize, bar_h: f64, scale: f32) -> u32 {
   ((h * factor * scale as f64).round() as u32).clamp(16, ICON_MAX_PX)
 }
 
-/// Bitmap sizes of a dock icon: from its resting size to the fully magnified one in `step`
-/// physical px (the last one may overshoot by less than a step). Capped at `ICON_MAX_PX`.
-fn dock_ladder(rest: u32, max: f32, step: u32) -> Vec<u32> {
-  let top = ((rest as f32 * max).round() as u32).min(ICON_MAX_PX).max(rest);
-  (0..=(top - rest).div_ceil(step.max(1))).map(|i| rest + i * step.max(1)).collect()
+/// Bitmap sizes of an icon, in `step` physical px: from `rest_lo`, its resting size on the bar
+/// with the smallest display scale, to its largest size on the one with the largest scale
+/// (`rest_hi` times the dock's magnification `max`; the last one may overshoot by less than a
+/// step). Capped at `ICON_MAX_PX`. Every bar finds a bitmap within a pixel of each size it draws:
+/// the software renderer scales by nearest neighbour, so a bitmap made for another monitor's
+/// scale looked jagged at rest on the lower-scale monitor.
+fn dock_ladder(rest_lo: u32, rest_hi: u32, max: f32, step: u32) -> Vec<u32> {
+  let top = ((rest_hi as f32 * max).round() as u32).min(ICON_MAX_PX).max(rest_lo);
+  (0..=(top - rest_lo).div_ceil(step.max(1))).map(|i| rest_lo + i * step.max(1)).collect()
 }
 
-/// Every bitmap size to render at a display scale for the current style.
-fn icon_sizes(scale: f32) -> Vec<u32> {
+/// Every bitmap size to render for the current style, for bars whose display scales run from
+/// `lo` to `hi`: one size when all the bars share a scale and the style does not magnify.
+fn icon_sizes(lo: f32, hi: f32) -> Vec<u32> {
   let style = settings::bar_style();
-  let rest = icon_pixels_for(style, settings::bar_height(), scale);
-  match style {
-    DOCK_STYLE => dock_ladder(rest, DOCK_MAX, LADDER_STEP),
-    settings::MAC_STYLE => dock_ladder(rest, settings::MAC_DOCK_MAG as f32, LADDER_STEP),
-    _ => vec![rest],
-  }
+  let rest = |scale: f32| icon_pixels_for(style, settings::bar_height(), scale);
+  let max = match style {
+    DOCK_STYLE => DOCK_MAX,
+    settings::MAC_STYLE => settings::MAC_DOCK_MAG as f32,
+    _ => 1.0,
+  };
+  dock_ladder(rest(lo), rest(hi), max, LADDER_STEP)
+}
+
+/// The size in `sizes` closest to the resting size at the largest scale `hi`: what the menus
+/// draw (`Controller::icon`).
+fn rest_size(sizes: &[u32], hi: f32) -> u32 {
+  let want = icon_pixels_for(settings::bar_style(), settings::bar_height(), hi);
+  sizes.iter().copied().min_by_key(|s| s.abs_diff(want)).unwrap_or(want)
 }
 
 /// Key of one size of an icon in the cache.
@@ -191,7 +205,7 @@ const DOCK_STYLE: usize = settings::DOCK_STYLE;
 /// from `choc_core::events::subscribe()`.
 pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
   let settings = settings::current();
-  let sizes = icon_sizes(1.0);
+  let sizes = icon_sizes(1.0, 1.0);
   let (icon_tx, icon_rx) = channel::<(String, Vec<u32>)>();
   let ctl = Rc::new(Controller {
     bars: RefCell::new(Vec::new()),
@@ -455,14 +469,17 @@ impl Controller {
     }
   }
 
-  /// Sizes the icons for the sharpest bar: each icon is rendered once, at the largest scale of
-  /// any bar (a lower-DPI monitor scales it down a little, which stays sharp). Called when a
-  /// bar opens, moves between monitors or changes DPI.
+  /// Sizes the icons for every bar: each icon is rendered at the sizes the bars draw it, from
+  /// the smallest display scale to the largest (`icon_sizes`), so each monitor gets a bitmap
+  /// made for it. Called when a bar opens, moves between monitors or changes DPI.
   pub fn rescale(&self) {
-    let scale = self.bars.borrow().iter().map(|s| s.bar.window().scale_factor()).fold(1.0f32, f32::max);
-    let sizes = icon_sizes(scale);
+    let scales: Vec<f32> = self.bars.borrow().iter().map(|s| s.bar.window().scale_factor()).collect();
+    let lo = scales.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = scales.iter().copied().fold(1.0f32, f32::max);
+    let lo = if lo.is_finite() { lo } else { hi };
+    let sizes = icon_sizes(lo, hi);
     if sizes != *self.icon_sizes.borrow() {
-      self.icon_px.set(sizes[0]);
+      self.icon_px.set(rest_size(&sizes, hi));
       *self.icon_sizes.borrow_mut() = sizes;
       self.icons.borrow_mut().clear();
       self.pending.borrow_mut().clear();
@@ -1506,18 +1523,35 @@ mod tests {
 
   #[test]
   fn dock_ladder_runs_from_rest_to_magnified_in_steps() {
-    assert_eq!(dock_ladder(28, 1.4, 2), vec![28, 30, 32, 34, 36, 38, 40]);
+    assert_eq!(dock_ladder(28, 28, 1.4, 2), vec![28, 30, 32, 34, 36, 38, 40]);
     // 39 * 1.4 = 54.6 -> 55: the last step overshoots by one pixel.
-    let l = dock_ladder(39, 1.4, 2);
+    let l = dock_ladder(39, 39, 1.4, 2);
     assert_eq!((l[0], *l.last().unwrap(), l.len()), (39, 55, 9));
     assert!(l.windows(2).all(|w| w[1] - w[0] == 2));
     // Never past the cap, and a rest size at the cap has a ladder of one.
-    assert!(dock_ladder(150, 1.4, 2).iter().all(|&s| s <= ICON_MAX_PX + 1));
-    assert_eq!(dock_ladder(ICON_MAX_PX, 1.4, 2), vec![ICON_MAX_PX]);
-    assert_eq!(dock_ladder(20, 1.0, 2), vec![20]);
+    assert!(dock_ladder(150, 150, 1.4, 2).iter().all(|&s| s <= ICON_MAX_PX + 1));
+    assert_eq!(dock_ladder(ICON_MAX_PX, ICON_MAX_PX, 1.4, 2), vec![ICON_MAX_PX]);
+    assert_eq!(dock_ladder(20, 20, 1.0, 2), vec![20]);
     // The mac dock: 39 px at rest (56 * 0.7 at 100 %) up to 39 * 1.7 = 66.3 -> 66, in 2 px steps.
-    let m = dock_ladder(39, settings::MAC_DOCK_MAG as f32, 2);
+    let m = dock_ladder(39, 39, settings::MAC_DOCK_MAG as f32, 2);
     assert_eq!((m[0], *m.last().unwrap(), m.len()), (39, 67, 15));
     assert!(*m.last().unwrap() as f64 >= 39.0 * settings::MAC_DOCK_MAG - 1.0);
+  }
+
+  #[test]
+  fn ladder_covers_every_monitor_scale() {
+    // The mac dock on a 100 % monitor and a 150 % one: 39 px at rest on the first, 59 on the
+    // second, up to 59 * 1.7 = 100. Before, the ladder started at 59 and the 100 % monitor drew
+    // that bitmap squeezed into 39 px.
+    let m = dock_ladder(39, 59, settings::MAC_DOCK_MAG as f32, 2);
+    assert_eq!((m[0], *m.last().unwrap()), (39, 101));
+    // Each monitor's resting and magnified sizes have a bitmap within a pixel.
+    for want in [39u32, 66, 59, 100] {
+      assert!(m.iter().any(|s| s.abs_diff(want) <= 1), "{want}");
+    }
+    // A style that does not magnify: just the resting sizes between the two scales.
+    assert_eq!(dock_ladder(24, 36, 1.0, 2), vec![24, 26, 28, 30, 32, 34, 36]);
+    // The menus keep the bitmap of the largest scale, or its neighbour (100 % and 200 %: 39 and 78).
+    assert_eq!(dock_ladder(39, 78, 1.0, 2).iter().copied().min_by_key(|s| s.abs_diff(78)), Some(77));
   }
 }
