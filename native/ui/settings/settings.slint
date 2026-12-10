@@ -158,11 +158,20 @@ export component SettingsWindow inherits Window {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 4px;
-                        alignment: start;
                         for label[i] in root.nav: NavItem {
                             label: label;
                             current: Ctl.page == i;
                             clicked => { Ctl.page = i; }
+                        }
+                        // Quit stays at the bottom of the window, whatever the page.
+                        Rectangle { vertical-stretch: 1; }
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.line;
+                        }
+                        NavItem {
+                            label: "Sair do Choc";
+                            clicked => { Ctl.quit(); }
                         }
                     }
                     Rectangle {
