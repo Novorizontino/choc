@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel, Weak};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, GetWindowRect, SM_SWAPBUTTON};
 
 use crate::menus::{Key, Nav, Out};
@@ -370,6 +370,26 @@ struct View {
 thread_local! {
   static VIEW: RefCell<Option<Rc<View>>> = const { RefCell::new(None) };
   static ON_CLOSED: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+  /// Counts the keys the menu got: the menu bar's pointer-leave rule stands down on key navigation.
+  static KEYS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Keys the menu has got so far (wraps); a change means the user is navigating by keyboard.
+pub fn keys() -> u32 {
+  KEYS.with(Cell::get)
+}
+
+/// Whether any mouse button is down.
+pub fn any_button_down() -> bool {
+  [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|vk| unsafe { GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000 != 0 })
+}
+
+/// Where the menu window is now (physical screen px); None when closed.
+pub fn window_area() -> Option<Area> {
+  let hwnd = popups::hwnd_of(PopupKind::ContextMenu)?;
+  let mut r = RECT::default();
+  unsafe { GetWindowRect(HWND(hwnd as *mut _), &mut r).ok()? };
+  Some(Area { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
 }
 
 fn with_view<R>(f: impl FnOnce(&Rc<View>) -> R) -> Option<R> {
@@ -385,6 +405,7 @@ impl View {
 
   fn key(&self, code: i32) {
     let Some(key) = Key::from_code(code) else { return };
+    KEYS.with(|k| k.set(k.get().wrapping_add(1)));
     let depth = self.drill.borrow().depth();
     match key {
       Key::Left | Key::Escape if depth > 0 => return self.back(),

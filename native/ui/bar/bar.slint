@@ -280,6 +280,10 @@ export component Bar inherits Window {
     // knows where its titles are); bumping `menu-request-gen` asks again. It answers `menu-placed`.
     in property <int> menu-request: -1;
     in property <int> menu-request-gen: 0;
+    // Where the titles are (first to last, window coordinates): the pointer leaving this span (and
+    // the open menu) closes the menu (src/bar.rs menu_watch). Published by the title row.
+    in-out property <length> menu-span-x;
+    in-out property <length> menu-span-w;
     // Front app name crossfade: the old name fades out (60 ms), the text swaps, the new one fades
     // in. `label-text` is what is drawn; `swap` only runs during the change.
     property <string> label-text;
@@ -471,6 +475,13 @@ export component Bar inherits Window {
             if root.has-app: HorizontalLayout {
                 spacing: 1px;
                 cross-axis-alignment: center;
+                // Also when a menu opens: the layout has settled by then.
+                property <length> span-x: self.absolute-position.x;
+                property <length> span-w: self.width;
+                property <int> span-open: root.menu-open;
+                changed span-x => { root.menu-span-x = self.span-x; }
+                changed span-w => { root.menu-span-w = self.span-w; }
+                changed span-open => { root.menu-span-x = self.absolute-position.x; root.menu-span-w = self.width; }
                 for title[i] in root.menu-titles: MenuTitle {
                     text: title;
                     bold: root.app-menu-first && i == 0;

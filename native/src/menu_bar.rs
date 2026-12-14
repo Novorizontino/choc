@@ -3,6 +3,7 @@
 
 use crate::context_menu::Item;
 use crate::groups::AppGroup;
+use crate::popups::Area;
 use choc_core::windows_list::AppWindow;
 
 /// Shown when no app window is in front.
@@ -28,6 +29,96 @@ pub fn beside(i: usize, dir: i32, n: usize) -> usize {
 /// bar and title, so a click on another title or another monitor's bar is told apart.
 pub fn owner(device: &str, i: usize) -> String {
   format!("menubar:{device}:{i}")
+}
+
+/// How long the pointer may stay out of the menus' region before the open menu closes.
+pub const LEAVE_GRACE_MS: u64 = 350;
+/// Poll period of the pointer while a menu-bar menu is open.
+pub const WATCH_EVERY_MS: u64 = 50;
+/// Extra px around the region, so brushing its edge never counts as leaving.
+pub const REGION_SLACK: i32 = 6;
+
+fn grow(a: Area, by: i32) -> Area {
+  Area { left: a.left - by, top: a.top - by, right: a.right + by, bottom: a.bottom + by }
+}
+
+fn has(a: Area, (x, y): (i32, i32)) -> bool {
+  x >= a.left && x < a.right && y >= a.top && y < a.bottom
+}
+
+/// Whether `pt` (physical px) is in the menus' region: the titles' span (`titles`, the bar's full
+/// height), the open menu window (`menu`) and the gap between them, all with `slack` around.
+/// The gap is bridged by the hull of both x-ranges, so going from a title to the menu in a
+/// diagonal never leaves.
+pub fn in_region(pt: (i32, i32), titles: Area, menu: Option<Area>, slack: i32) -> bool {
+  if has(grow(titles, slack), pt) {
+    return true;
+  }
+  let Some(m) = menu else { return false };
+  if has(grow(m, slack), pt) {
+    return true;
+  }
+  // Between the bar and the menu (the menu below a top bar, above a bottom one).
+  let (top, bottom) = if m.top >= titles.bottom {
+    (titles.bottom, m.top)
+  } else if m.bottom <= titles.top {
+    (m.bottom, titles.top)
+  } else {
+    return false;
+  };
+  has(Area { left: titles.left.min(m.left), top, right: titles.right.max(m.right), bottom }, pt)
+}
+
+/// Decides when an open menu-bar menu closes because the pointer left its region. Fed one
+/// sample per poll; `now_ms` is any monotonic clock.
+#[derive(Debug)]
+pub struct Leave {
+  /// The pointer has been in the region since the menu opened (or since the last key).
+  armed: bool,
+  /// After a key, only a pointer move re-arms: the pointer resting out of the region while the
+  /// user navigates with the arrows must not close the menu.
+  need_move: bool,
+  /// When the pointer went out (None while inside).
+  out_since: Option<u64>,
+  keys: u32,
+  pos: (i32, i32),
+}
+
+impl Leave {
+  pub fn new(keys: u32, pos: (i32, i32)) -> Self {
+    Leave { armed: false, need_move: false, out_since: None, keys, pos }
+  }
+
+  /// True when the menu should close now. `keys`: the menu's key counter (any change is key
+  /// navigation); `held`: a mouse button is down (press-drag from a title in progress).
+  pub fn tick(&mut self, now_ms: u64, pos: (i32, i32), inside: bool, held: bool, keys: u32) -> bool {
+    let moved = pos != self.pos;
+    self.pos = pos;
+    if keys != self.keys {
+      self.keys = keys;
+      self.armed = false;
+      self.need_move = true;
+      self.out_since = None;
+      return false;
+    }
+    if held {
+      self.out_since = None;
+      return false;
+    }
+    if inside {
+      if !self.need_move || moved {
+        self.armed = true;
+        self.need_move = false;
+      }
+      self.out_since = None;
+      return false;
+    }
+    if !self.armed {
+      return false;
+    }
+    let since = *self.out_since.get_or_insert(now_ms);
+    now_ms.saturating_sub(since) >= LEAVE_GRACE_MS
+  }
 }
 
 pub const NEW_WINDOW: &str = "mb-new-window";
@@ -151,6 +242,67 @@ mod tests {
     assert!(items(titles().len(), false, true).is_empty());
     assert_ne!(owner("A", 0), owner("B", 0));
     assert_ne!(owner("A", 0), owner("A", 1));
+  }
+
+  const TITLES: Area = Area { left: 100, top: 0, right: 220, bottom: 30 };
+  const MENU: Area = Area { left: 110, top: 34, right: 300, bottom: 200 };
+
+  #[test]
+  fn region_is_titles_menu_and_the_gap_between() {
+    let r = |p| in_region(p, TITLES, Some(MENU), 4);
+    assert!(r((150, 10)));
+    assert!(r((150, 32))); // the gap under the bar
+    assert!(r((250, 32))); // gap, right of the titles but within the menu's x-range
+    assert!(r((250, 100))); // the menu
+    assert!(r((303, 100))); // slack
+    assert!(!r((350, 100)));
+    assert!(!r((50, 10))); // the bar, left of the titles
+    assert!(!r((250, 10))); // the bar, right of the titles
+    assert!(!r((150, 210)));
+    assert!(!in_region((250, 100), TITLES, None, 4));
+  }
+
+  #[test]
+  fn region_bridges_a_menu_above_the_bar() {
+    let bar = Area { left: 100, top: 970, right: 220, bottom: 1000 };
+    let menu = Area { left: 110, top: 800, right: 300, bottom: 966 };
+    assert!(in_region((150, 968), bar, Some(menu), 0));
+    assert!(!in_region((150, 700), bar, Some(menu), 0));
+  }
+
+  #[test]
+  fn menu_closes_only_after_the_grace_out_of_the_region() {
+    let mut l = Leave::new(0, (0, 0));
+    assert!(!l.tick(0, (1, 1), true, false, 0)); // arms
+    assert!(!l.tick(100, (900, 900), false, false, 0)); // out, grace starts
+    assert!(!l.tick(400, (900, 901), false, false, 0)); // 300 ms
+    assert!(!l.tick(420, (5, 5), true, false, 0)); // back: cancelled
+    assert!(!l.tick(450, (900, 900), false, false, 0));
+    assert!(!l.tick(790, (900, 900), false, false, 0));
+    assert!(l.tick(800, (900, 900), false, false, 0)); // 350 ms
+  }
+
+  #[test]
+  fn menu_stays_while_never_entered_held_or_after_keys() {
+    // Never inside since opening: not armed.
+    let mut l = Leave::new(0, (900, 900));
+    assert!(!l.tick(0, (900, 900), false, false, 0));
+    assert!(!l.tick(5000, (900, 900), false, false, 0));
+    // A button held: no close, and the grace restarts after the release.
+    let mut l = Leave::new(0, (0, 0));
+    l.tick(0, (1, 1), true, false, 0);
+    assert!(!l.tick(100, (900, 900), false, true, 0));
+    assert!(!l.tick(2000, (900, 900), false, true, 0));
+    assert!(!l.tick(2100, (900, 900), false, false, 0));
+    assert!(l.tick(2450, (900, 900), false, false, 0));
+    // A key disarms until the pointer moves back inside.
+    let mut l = Leave::new(0, (0, 0));
+    l.tick(0, (1, 1), true, false, 0);
+    assert!(!l.tick(10, (900, 900), false, false, 1));
+    assert!(!l.tick(5000, (900, 900), false, false, 1));
+    assert!(!l.tick(5010, (1, 1), true, false, 1)); // moved inside: armed again
+    assert!(!l.tick(5100, (900, 900), false, false, 1));
+    assert!(l.tick(5450, (900, 900), false, false, 1));
   }
 
   #[test]

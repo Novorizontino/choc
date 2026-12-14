@@ -175,6 +175,10 @@ pub struct Controller {
   update_timer: Timer,
   /// Whether the bar windows keep a full-size window region (every style but classic).
   region: Cell<bool>,
+  /// Polls the pointer while a menu-bar menu is open (`menu_watch`); stopped otherwise.
+  menu_watch: Timer,
+  /// The leave rule's state and the clock it counts in (None while no menu-bar menu is open).
+  menu_leave: RefCell<Option<(Instant, menu_bar::Leave)>>,
 }
 
 thread_local! {
@@ -192,6 +196,13 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
   if let Err(e) = std::thread::Builder::new().name(format!("choc-{name}")).spawn(f) {
     log::warn!("[bar] could not start {name}: {e}");
   }
+}
+
+/// The pointer in physical screen px.
+fn cursor_pos() -> (i32, i32) {
+  let mut p = windows::Win32::Foundation::POINT::default();
+  let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p) };
+  (p.x, p.y)
 }
 
 /// Whether Esc is held (the bar never has keyboard focus, so a drag polls it).
@@ -296,6 +307,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     leave_timer: Timer::default(),
     update_timer: Timer::default(),
     region: Cell::new(false),
+    menu_watch: Timer::default(),
+    menu_leave: RefCell::new(None),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
   // The lit menu-bar title follows the menu, however it closes.
@@ -1585,6 +1598,60 @@ impl Controller {
         s.bar.set_menu_open(v);
       }
     }
+    self.sync_menu_watch(cur.is_some());
+  }
+
+  /// Runs the pointer poll only while a menu-bar menu is open (no idle timer).
+  fn sync_menu_watch(&self, open: bool) {
+    if !open {
+      self.menu_watch.stop();
+      self.menu_leave.borrow_mut().take();
+      return;
+    }
+    if self.menu_watch.running() {
+      return;
+    }
+    *self.menu_leave.borrow_mut() = Some((Instant::now(), menu_bar::Leave::new(crate::context_menu::keys(), cursor_pos())));
+    self.menu_watch.start(TimerMode::Repeated, Duration::from_millis(menu_bar::WATCH_EVERY_MS), || {
+      with_ctl(|c| c.menu_watch_tick());
+    });
+  }
+
+  /// One poll: closes the open menu-bar menu when the pointer has been out of the menus' region
+  /// (the titles' span and the menu window) for the grace.
+  fn menu_watch_tick(&self) {
+    let Some((device, role, _)) = self.st.borrow().bar_menu.clone() else { return };
+    let Some(titles) = self.titles_span(&device, role) else { return };
+    let pos = cursor_pos();
+    let inside = menu_bar::in_region(pos, titles, crate::context_menu::window_area(), menu_bar::REGION_SLACK);
+    let held = crate::context_menu::any_button_down();
+    let close = {
+      let mut guard = self.menu_leave.borrow_mut();
+      let Some((t0, leave)) = guard.as_mut() else { return };
+      leave.tick(t0.elapsed().as_millis() as u64, pos, inside, held, crate::context_menu::keys())
+    };
+    if close {
+      self.menu_watch.stop();
+      crate::context_menu::hide();
+    }
+  }
+
+  /// The span of the bar's menu titles on screen (physical px), over the bar's full height; the
+  /// whole bar when the titles haven't reported their place yet.
+  fn titles_span(&self, device: &str, role: Role) -> Option<popups::Area> {
+    let slot = self.slot_of(device, role)?;
+    let g = appbar::geom(HWND(slot.hwnd.get() as *mut _))?;
+    let (x, w) = (slot.bar.get_menu_span_x(), slot.bar.get_menu_span_w());
+    if w <= 0.0 {
+      return Some(popups::Area { left: g.bar.left, top: g.bar.top, right: g.bar.right, bottom: g.bar.bottom });
+    }
+    let scale = slot.bar.window().scale_factor();
+    Some(popups::Area {
+      left: g.bar.left + (x * scale).round() as i32,
+      top: g.bar.top,
+      right: g.bar.left + ((x + w) * scale).round() as i32,
+      bottom: g.bar.bottom,
+    })
   }
 
   /// An entry of a menu-bar menu was chosen: it acts on the window `hwnd` (the app in front when
