@@ -23,7 +23,8 @@
 //! Start opens. That happens when Choc is occluded by a fullscreen game and Windows throttles
 //! it (EcoQoS / efficiency cores), and after lock or sleep. So: the hook thread runs at
 //! TIME_CRITICAL priority with power throttling disabled, and the hook is re-installed on
-//! session unlock and resume from sleep.
+//! session unlock, resume from sleep, and when startguard.rs catches Windows Start / search
+//! opening while replaced (the clearest sign the hook is gone).
 //!
 //! **Never register raw keyboard input in this process.** While any window of the process has
 //! a keyboard raw-input registration (Tao does it for focused windows unless
@@ -420,7 +421,9 @@ fn install_hook() {
   });
 }
 
-fn request_reinstall(why: &str) {
+/// Asks the hook thread to re-install the hook (it may have been dropped silently after a
+/// timeout). Cheap: logs and posts a message. Callers outside the session watch rate-limit it.
+pub fn request_reinstall(why: &str) {
   log::warn!("[choc] keyboard hook: re-installing ({why})");
   post_hook(WM_REINSTALL, 0, 0);
 }

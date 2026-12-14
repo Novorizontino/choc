@@ -692,7 +692,13 @@ pub fn toggle_window(hwnd: isize) -> Result<(), String> {
       return Err("window no longer exists".into());
     }
     let minimized = IsIconic(h).as_bool();
-    if !minimized && (last_foreground() == hwnd || GetForegroundWindow() == h) {
+    // "Already active" is the real foreground window. LAST_FG only stands in for it while a
+    // Choc window other than the settings holds the foreground (a popup): Choc's own windows
+    // send no foreground events, so with the settings in front LAST_FG is stale, and the click
+    // must bring the app back instead of minimizing it.
+    let fg = GetForegroundWindow();
+    let choc_popup_in_front = !fg.is_invalid() && is_ours(fg) && !is_settings_window(fg);
+    if !minimized && (fg == h || (choc_popup_in_front && last_foreground() == hwnd)) {
       let _ = ShowWindowAsync(h, SW_MINIMIZE);
     } else {
       focus(h);

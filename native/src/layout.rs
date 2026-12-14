@@ -27,6 +27,17 @@ fn wanted() -> Vec<appbar::Monitor> {
 /// Creates / destroys bars to match the monitors and the `barAllMonitors` setting.
 pub fn sync() {
   let wanted = wanted();
+  if wanted.is_empty() {
+    // No monitor for a moment (display off, dock / undock, RDP switch). Dropping every bar would
+    // leave no window to hear the next WM_DISPLAYCHANGE: keep them and look again shortly.
+    if !SYNC_PENDING.swap(true, Ordering::SeqCst) {
+      Timer::single_shot(Duration::from_secs(1), || {
+        SYNC_PENDING.store(false, Ordering::SeqCst);
+        sync();
+      });
+    }
+    return;
+  }
   bar::with_ctl(|c| c.sync_bars(&wanted));
 }
 

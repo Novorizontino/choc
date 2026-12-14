@@ -330,6 +330,9 @@ impl Controller {
       bar.window().set_position(PhysicalPosition::new(rc.left, rc.top));
       bar.window().set_size(PhysicalSize::new((rc.right - rc.left).max(1) as u32, (rc.bottom - rc.top).max(1) as u32));
     }
+    // A WM_CLOSE from outside (Task Manager's "End task", a script) must not hide the bar: it
+    // would stay registered, an empty strip with no taskbar in it.
+    bar.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
     bar.set_apps(ModelRc::from(self.model.clone()));
     self.wire(&bar, device, role);
     self.bars.borrow_mut().push(Rc::new(Slot {

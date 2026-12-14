@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, IsWindowVisible, SW_HIDE, SW_SHOWNA, ShowWindow, ShowWindowAsync};
 use windows::core::{PCWSTR, w};
 
 /// User preference: Windows taskbar hidden while Choc runs.
@@ -158,7 +158,9 @@ pub fn enforce() {
     for h in all_taskbars() {
       unsafe {
         if IsWindowVisible(h).as_bool() {
-          let _ = ShowWindow(h, SW_HIDE);
+          // Async: this runs every 250 ms on the tray thread, which must not wait on a hung
+          // explorer.
+          let _ = ShowWindowAsync(h, SW_HIDE);
         }
       }
     }

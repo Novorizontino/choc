@@ -44,6 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
   HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_BOTTOM, HWND_TOPMOST, MA_NOACTIVATE, MONITORINFOF_PRIMARY,
   PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW,
   SetWindowPos, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_WINDOWPOSCHANGED,
+  KillTimer, SetTimer, WM_ENDSESSION, WM_QUERYENDSESSION, WM_TIMER,
   WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
@@ -54,6 +55,10 @@ const WM_REREGISTER: u32 = WM_APP + 0x103;
 const WM_ZORDER: u32 = WM_APP + 0x104;
 const SUBCLASS_ID: usize = 0xC40C;
 const NO_EDGE: u32 = u32::MAX;
+/// Timer on a bar window that retries a failed ABM_NEW.
+const REGISTER_RETRY_TIMER: usize = 0xC40C_0001;
+const REGISTER_RETRY_MAX: u32 = 15;
+static REGISTER_RETRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct Bar {
   hwnd: isize,
@@ -289,8 +294,16 @@ fn dock(h: HWND) {
     if !registered {
       if register(h) {
         set_registered(h, true);
+        REGISTER_RETRIES.store(0, Ordering::SeqCst);
       } else {
         log::warn!("[appbar] SHAppBarMessage(ABM_NEW) failed");
+        // Explorer is not up yet or is restarting: without a registration maximized windows
+        // cover the bar. Try again in a moment, a few times.
+        if REGISTER_RETRIES.fetch_add(1, Ordering::SeqCst) < REGISTER_RETRY_MAX {
+          unsafe {
+            SetTimer(Some(h), REGISTER_RETRY_TIMER, 2000, None);
+          }
+        }
       }
     }
     let mut data = abd(h);
@@ -720,12 +733,28 @@ unsafe extern "system" fn subclass_proc(
           let mut list = bars();
           list.iter_mut().find(|b| b.hwnd == hwnd_val(h)).map(|b| std::mem::replace(&mut b.registered, false))
         };
-        if was == Some(true) {
-          unregister(h);
-          if register(h) {
-            set_registered(h, true);
+        // A bar whose registration had failed (Choc started before explorer) gets it here too:
+        // `dock` registers what is not registered, unless the bar auto-hides.
+        if let Some(was) = was {
+          if was {
+            unregister(h);
           }
           dock(h);
+        }
+        return LRESULT(0);
+      }
+      WM_TIMER if wparam.0 == REGISTER_RETRY_TIMER => {
+        let _ = KillTimer(Some(h), REGISTER_RETRY_TIMER);
+        dock(h);
+        return LRESULT(0);
+      }
+      // Logoff, shutdown, a Store update or uninstall (Restart Manager): Windows ends the process
+      // without running main's exit path. Give the Windows taskbar and the work area back first,
+      // then leave cleanly (exit code 0, so the watchdog leaves too).
+      WM_QUERYENDSESSION => return LRESULT(1),
+      WM_ENDSESSION => {
+        if wparam.0 != 0 {
+          crate::quit();
         }
         return LRESULT(0);
       }

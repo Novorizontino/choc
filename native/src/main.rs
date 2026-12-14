@@ -377,9 +377,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     taskbar::restore_for_exit();
     appbar::remove();
     default_panic(info);
+    // With panic = "unwind" a panic in a worker thread would only end that thread: Choc would
+    // keep running with no AppBar and the Windows taskbar back. End the process instead, so the
+    // watchdog starts a healthy Choc.
+    std::process::abort();
   }));
   unsafe {
     let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(Some(console_ctrl), true);
+  }
+
+  // A Store update or the Restart Manager closes Choc (WM_ENDSESSION, see appbar.rs): ask Windows
+  // to start it again afterwards. Not after a crash or a hang: that is the watchdog's job.
+  unsafe {
+    use windows::Win32::System::Recovery::{RESTART_NO_CRASH, RESTART_NO_HANG, RegisterApplicationRestart};
+    let _ = RegisterApplicationRestart(windows::core::PCWSTR::null(), RESTART_NO_CRASH | RESTART_NO_HANG);
   }
 
   let mut selector = slint::BackendSelector::new()

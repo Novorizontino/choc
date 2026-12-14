@@ -6,8 +6,9 @@
 //! that get uncloaked and take the foreground when they open. The window-event hook in
 //! windows_list.rs forwards those events here.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -48,12 +49,33 @@ fn send_escape() {
   }
 }
 
+/// Last hook re-install requested from here, so a Start window that keeps reopening can't
+/// turn into a re-install loop.
+static LAST_REINSTALL: Mutex<Option<Instant>> = Mutex::new(None);
+const REINSTALL_EVERY: Duration = Duration::from_secs(5);
+
+/// Windows Start/search showing up while replaced usually means the keyboard hook was silently
+/// removed after a timeout (Win then reaches the system and Choc's launcher never opens): ask
+/// for a fresh hook, at most once every few seconds.
+fn reinstall_hook_rate_limited() {
+  let mut last = LAST_REINSTALL.lock().unwrap_or_else(|e| e.into_inner());
+  if last.is_some_and(|t| t.elapsed() < REINSTALL_EVERY) {
+    return;
+  }
+  *last = Some(Instant::now());
+  drop(last);
+  crate::keyhook::request_reinstall("Windows Start/search opened while replaced");
+}
+
 /// Called from the WinEvent hook for foreground / uncloak / show events of top-level windows.
 pub fn on_window_shown(h: HWND) {
   let pid = pid_of(h);
   if pid == 0 || !guarded(pid) || BUSY.swap(true, Ordering::SeqCst) {
     return;
   }
+  // The window-event hook notes the new foreground right after this call, so read the
+  // previous app now; later it would be the Start window itself.
+  let prev = crate::windows_list::last_foreground();
   std::thread::spawn(move || {
     // Let it take the foreground, then dismiss it: Esc closes Start/search, and handing the
     // foreground back to the previous app makes sure it doesn't linger.
@@ -63,9 +85,11 @@ pub fn on_window_shown(h: HWND) {
       if pid_of(fg) == pid {
         log::info!("[choc] Windows Start/search opened while replaced: closing it");
         send_escape();
+        reinstall_hook_rate_limited();
         std::thread::sleep(Duration::from_millis(30));
-        let prev = crate::windows_list::last_foreground();
-        if prev != 0 {
+        // An earlier event may already have noted Start/search as the foreground: never hand
+        // the focus back to it.
+        if prev != 0 && pid_of(HWND(prev as *mut _)) != pid {
           crate::windows_list::force_foreground(HWND(prev as *mut _));
         }
         break;

@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
   DestroyWindow, DispatchMessageW, GetMessageW, GetPropW, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_TOPMOST, IsWindow,
   KillTimer, MSG, MSGFLT_ALLOW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, RemovePropW,
   SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SendMessageTimeoutW, SendNotifyMessageW, SetPropW, SetTimer,
-  SetWindowPos, TranslateMessage, WM_APP, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+  SetWindowPos, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
   WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSEXW,
   WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -483,6 +483,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         LRESULT(0)
       }
       m if (WM_USER..0x8000).contains(&m) => forward(m, wparam, lparam).unwrap_or(LRESULT(0)),
+      // Someone else closing "the taskbar" must not end the tray host: DefWindowProc would
+      // destroy it and the tray icons and taskbar enforcement would die for the session.
+      // Choc's own shutdown destroys the window through WM_CHOC_QUIT, not WM_CLOSE.
+      WM_CLOSE => LRESULT(0),
+      // Commands other programs post to Shell_TrayWnd (minimize all, toggle desktop) belong to
+      // explorer, which still implements them.
+      WM_COMMAND => {
+        if let Some(target) = crate::taskbar::explorer_tray() {
+          let _ = PostMessageW(Some(target), WM_COMMAND, wparam, lparam);
+        }
+        LRESULT(0)
+      }
       _ => DefWindowProcW(h, msg, wparam, lparam),
     }
   }
