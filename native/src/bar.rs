@@ -1362,8 +1362,9 @@ impl Controller {
   }
 
   /// The jump list read for the app menu `owner`: its rows are replaced when it changed, the
-  /// menu is still open at its top level and it opened moments ago (later, rows shifting under
-  /// the pointer would be worse than a list one read behind; the next open has it anyway).
+  /// menu is still open (its open submenus follow, `context_menu::refresh`) and it opened moments
+  /// ago (later, rows shifting under the pointer would be worse than a list one read behind; the
+  /// next open has it anyway).
   fn jumplist_read(&self, owner: &str, jl: choc_core::jumplist::JumpList) {
     let rows = APP_MENU.with(|m| {
       let m = m.borrow();
@@ -1618,12 +1619,14 @@ impl Controller {
   }
 
   /// One poll: closes the open menu-bar menu when the pointer has been out of the menus' region
-  /// (the titles' span and the menu window) for the grace.
+  /// (the titles' span, the menu window and its open submenus) for the grace.
   fn menu_watch_tick(&self) {
     let Some((device, role, _)) = self.st.borrow().bar_menu.clone() else { return };
     let Some(titles) = self.titles_span(&device, role) else { return };
     let pos = cursor_pos();
-    let inside = menu_bar::in_region(pos, titles, crate::context_menu::window_area(), menu_bar::REGION_SLACK);
+    // The submenus beside the menu count too.
+    let inside = menu_bar::in_region(pos, titles, crate::context_menu::window_area(), menu_bar::REGION_SLACK)
+      || crate::context_menu::on_submenu(pos, menu_bar::REGION_SLACK);
     let held = crate::context_menu::any_button_down();
     let close = {
       let mut guard = self.menu_leave.borrow_mut();

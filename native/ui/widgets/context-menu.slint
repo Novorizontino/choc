@@ -16,7 +16,7 @@ export struct CtxItem {
     danger: bool,
     disabled: bool,
     // Shortcut text, right-aligned and dim; a check mark or a radio dot in the leading column;
-    // a chevron when the row drills into a submenu.
+    // a chevron when the row opens a submenu (beside the menu).
     accel: string,
     checked: bool,
     radio: bool,
@@ -95,7 +95,8 @@ component CtxRow inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
-        if root.item.accel != "": Text {
+        // A submenu row shows its chevron instead of a shortcut.
+        if root.item.accel != "" && !root.item.has-sub: Text {
             text: root.item.accel;
             color: root.red ? #fcfcfc : Theme.muted;
             font-size: 12px;

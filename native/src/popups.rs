@@ -405,6 +405,8 @@ struct Popup {
 
 struct Mgr {
   popups: RefCell<Vec<Rc<Popup>>>,
+  /// Satellite windows (`register_child`).
+  children: RefCell<Vec<Rc<Child>>>,
   /// Foreground window before the first popup opened, given back on hide.
   prev_fg: Cell<isize>,
   /// Foreground window and focused control when a `NearCaret` popup opened (focus give-back).
@@ -420,6 +422,7 @@ struct Mgr {
 thread_local! {
   static MGR: Mgr = Mgr {
     popups: RefCell::new(Vec::new()),
+    children: RefCell::new(Vec::new()),
     prev_fg: Cell::new(0),
     target: Cell::new(caret::Target { fg: 0, focus: 0, caret: None }),
     blur_hidden: Cell::new(None),
@@ -435,6 +438,39 @@ fn all() -> Vec<Rc<Popup>> {
 
 fn find(kind: PopupKind) -> Option<Rc<Popup>> {
   all().into_iter().find(|p| p.kind == kind)
+}
+
+fn children() -> Vec<Rc<Child>> {
+  MGR.with(|m| m.children.borrow().clone())
+}
+
+/// A window dressed like a popup (theme tokens, material, gel, rounded corners, tool window,
+/// never activated) that the manager neither opens, places nor hides: the context menu's
+/// submenu windows. Their owner shows and hides them; they are never "the open popup", so the
+/// one-at-a-time rule, the focus give-back and the blur handling don't see them.
+struct Child {
+  win: Box<dyn PopupWindow>,
+  hwnd: Cell<isize>,
+}
+
+/// Registers a satellite window (see `Child`), created right after `set_no_activate_next()`.
+/// Unlike `register` it may come late (created on first use): the current theme is written to it
+/// now and its OS window is created off screen and set up (corners, material, non-activating
+/// style, gel target) as soon as it exists.
+pub fn register_child<W: PopupWindow + ComponentHandle + 'static>(win: &W) {
+  ComponentHandle::window(win).set_position(PhysicalPosition::new(-32000, -32000));
+  if take_no_activate_next() {
+    log::warn!("[popup] child window: set_no_activate_next was not consumed, it may take the foreground");
+  }
+  let s = choc_core::settings::current();
+  let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
+  win.apply_theme(&theme::derive(&s, dark), s.bar_height as f32);
+  if let Err(e) = ComponentHandle::window(win).show() {
+    log::warn!("[popup] create child window failed: {e}");
+  }
+  let _ = ComponentHandle::window(win).hide();
+  MGR.with(|m| m.children.borrow_mut().push(Rc::new(Child { win: Box::new(win.clone_strong()), hwnd: Cell::new(0) })));
+  attach_pending(0);
 }
 
 /// Registers a popup window. Call once per kind at startup, before `init_windows`. The window
@@ -485,8 +521,13 @@ pub fn init_windows() {
 fn attach_pending(tries: u32) {
   let mut attached = false;
   let mut missing = false;
-  for p in all() {
-    match attach(&p) {
+  let found = all()
+    .iter()
+    .map(|p| attach(p))
+    .chain(children().iter().map(|c| attach_window(c.win.as_ref(), &c.hwnd, true, "child")))
+    .collect::<Vec<_>>();
+  for a in found {
+    match a {
       Attach::New => attached = true,
       Attach::Missing => missing = true,
       Attach::Already => {}
@@ -513,43 +554,50 @@ enum Attach {
 /// Records the popup's window handle once the OS window exists and sets it up: material,
 /// rounded corners, tool window. The caller tells the gel capture (`gel::update_targets`).
 fn attach(p: &Popup) -> Attach {
-  if p.hwnd.get() != 0 {
+  attach_window(p.win.as_ref(), &p.hwnd, p.hooks.no_activate, &format!("{:?}", p.kind))
+}
+
+/// `attach` for any dressed window (a popup or a `Child`): `hwnd` is filled once it exists.
+fn attach_window(win: &dyn PopupWindow, hwnd: &Cell<isize>, no_activate: bool, what: &str) -> Attach {
+  if hwnd.get() != 0 {
     return Attach::Already;
   }
-  let Some(h) = crate::hwnd_of(p.win.window()) else { return Attach::Missing };
-  p.hwnd.set(h.0 as isize);
+  let Some(h) = crate::hwnd_of(win.window()) else { return Attach::Missing };
+  hwnd.set(h.0 as isize);
   let s = choc_core::settings::current();
   let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
   dwm::backdrop(h, true, &s.effective_material(), dark);
   // WS_EX_NOACTIVATE survives winit's style rewrites: dwm's frame subclass keeps it.
-  appbar::make_tool_window(h, p.hooks.no_activate);
-  if p.hooks.no_activate
-    && !unsafe { SetWindowSubclass(h, Some(no_activate_subclass), NO_ACTIVATE_SUBCLASS_ID, 0) }.as_bool()
-  {
-    log::warn!("[popup] {:?}: SetWindowSubclass failed", p.kind);
+  appbar::make_tool_window(h, no_activate);
+  if no_activate && !unsafe { SetWindowSubclass(h, Some(no_activate_subclass), NO_ACTIVATE_SUBCLASS_ID, 0) }.as_bool() {
+    log::warn!("[popup] {what}: SetWindowSubclass failed");
   }
   Attach::New
 }
 
 /// Re-applies the system material (and the dark / light frame) to every popup window.
 pub fn apply_material(material: &str, dark: bool) {
-  for p in all() {
-    let h = p.hwnd.get();
+  let hs: Vec<isize> = all().iter().map(|p| p.hwnd.get()).chain(children().iter().map(|c| c.hwnd.get())).collect();
+  for h in hs {
     if h != 0 {
       dwm::backdrop(HWND(h as *mut _), true, material, dark);
     }
   }
 }
 
-/// The popups' window handles (for the gel capture).
+/// The popups' window handles, satellites included (for the gel capture).
 pub fn hwnds() -> Vec<isize> {
-  all().iter().map(|p| p.hwnd.get()).filter(|&h| h != 0).collect()
+  all().iter().map(|p| p.hwnd.get()).chain(children().iter().map(|c| c.hwnd.get())).filter(|&h| h != 0).collect()
 }
 
-/// Puts a gel frame on the popup whose window is `hwnd`; false when none is.
+/// Puts a gel frame on the popup (or satellite) whose window is `hwnd`; false when none is.
 pub fn set_gel(hwnd: isize, img: &slint::Image) -> bool {
-  let Some(p) = all().into_iter().find(|p| p.hwnd.get() == hwnd) else { return false };
-  p.win.set_gel(img.clone());
+  if let Some(p) = all().into_iter().find(|p| p.hwnd.get() == hwnd) {
+    p.win.set_gel(img.clone());
+    return true;
+  }
+  let Some(c) = children().into_iter().find(|c| c.hwnd.get() == hwnd) else { return false };
+  c.win.set_gel(img.clone());
   true
 }
 
@@ -558,12 +606,18 @@ pub fn clear_gel(img: &slint::Image) {
   for p in all() {
     p.win.set_gel(img.clone());
   }
+  for c in children() {
+    c.win.set_gel(img.clone());
+  }
 }
 
 /// Writes the theme tokens to every popup window (each has its own `Theme` global).
 pub fn apply_theme(colors: &theme::Colors, bar_h: f32) {
   for p in all() {
     p.win.apply_theme(colors, bar_h);
+  }
+  for c in children() {
+    c.win.apply_theme(colors, bar_h);
   }
 }
 
