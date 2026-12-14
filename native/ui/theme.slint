@@ -41,6 +41,10 @@ export global Theme {
     out property <duration> exit-time: motion ? 110ms : 0ms;
     // A page change inside a popup (crossfade + small offset).
     out property <duration> page-time: motion ? 200ms : 0ms;
+    // The settings window (a large surface): in 240 ms, out 140 ms (src/settings_view.rs hides the
+    // OS window after `window-exit-time`, its EXIT_TIME must match).
+    out property <duration> window-enter-time: motion ? 240ms : 0ms;
+    out property <duration> window-exit-time: motion ? 140ms : 0ms;
     // Windows 11 rounds popup windows by 8 px (DWMWCP_ROUND): panels clip to the same radius.
     out property <length> radius-panel: 8px;
 }

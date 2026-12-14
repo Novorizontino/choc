@@ -1,5 +1,5 @@
 import { GelLayer } from "../widgets/gel.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { CloseIcon } from "../widgets/icons.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 import { Ctl, SView } from "state.slint";
@@ -80,6 +80,33 @@ export component SettingsWindow inherits Window {
     callback minimize();
     callback close();
 
+    // The open and close motion: Rust sets `shown` (src/settings_view.rs) and hides the OS window
+    // after the exit. One animated value drives the fade of the glass and the 12 px rise of the
+    // content. Rust reads `content-opacity` before setting `shown`: an unevaluated binding would
+    // make the first open animate from 1 to 1. No scale: nearest-neighbour on images.
+    in property <bool> shown;
+    out property <float> content-opacity: root.t;
+    property <float> t: root.shown ? 1 : 0;
+    animate t {
+        duration: root.shown ? Theme.window-enter-time : Theme.window-exit-time;
+        easing: root.shown ? Curves.enter : Curves.exit;
+    }
+
+    // Page switch: `page-t` snaps to 0 (duration 0) and then to 1, so the new page animates in
+    // (quick.slint `go` does the same). The leaving page just vanishes.
+    property <bool> page-snap: false;
+    property <float> page-t: 1;
+    animate page-t {
+        duration: root.page-snap ? 0ms : Theme.page-time;
+        easing: Curves.enter;
+    }
+    property <int> page: Ctl.page;
+    changed page => {
+        root.page-snap = true;
+        root.page-t = 0;
+        root.page-snap = false;
+        root.page-t = 1;
+    }
 
     property <[string]> nav: ["Aparência", "Barra", "Relógio", "Atalhos", "Notificações", "Sobre"];
 
@@ -90,14 +117,17 @@ export component SettingsWindow inherits Window {
         height: root.height;
         source: root.gel-backdrop;
         radius: Theme.radius-panel;
+        opacity: root.t;
     }
 
     Rectangle {
         background: Theme.panel-tint;
         border-radius: Theme.radius-panel;
         clip: true;
+        opacity: root.t;
 
         VerticalLayout {
+            y: (1 - root.t) * 12px;
             // Title bar (drag area + caption buttons)
             Rectangle {
                 height: 40px;
@@ -197,24 +227,29 @@ export component SettingsWindow inherits Window {
                         content-width: self.width;
                         content-height: max(self.height, col.preferred-height + 48px);
 
-                        col := VerticalLayout {
-                            x: 24px;
+                        // The page comes in from the right, fading in (`page-t`).
+                        pg := Rectangle {
+                            x: 24px + (1 - root.page-t) * 18px;
                             y: 20px;
                             width: parent.width - 48px;
-                            spacing: 16px;
-                            alignment: start;
-                            Text {
-                                text: root.nav[Ctl.page];
-                                color: Theme.text;
-                                font-size: 20px;
-                                font-weight: 650;
+                            height: col.preferred-height;
+                            opacity: root.page-t;
+                            col := VerticalLayout {
+                                spacing: 16px;
+                                alignment: start;
+                                Text {
+                                    text: root.nav[Ctl.page];
+                                    color: Theme.text;
+                                    font-size: 20px;
+                                    font-weight: 650;
+                                }
+                                if Ctl.page == 0: AppearancePage { }
+                                if Ctl.page == 1: BarPage { }
+                                if Ctl.page == 2: ClockPage { }
+                                if Ctl.page == 3: ShortcutsPage { }
+                                if Ctl.page == 4: NotificationsPage { }
+                                if Ctl.page == 5: AboutPage { }
                             }
-                            if Ctl.page == 0: AppearancePage { }
-                            if Ctl.page == 1: BarPage { }
-                            if Ctl.page == 2: ClockPage { }
-                            if Ctl.page == 3: ShortcutsPage { }
-                            if Ctl.page == 4: NotificationsPage { }
-                            if Ctl.page == 5: AboutPage { }
                         }
                     }
                     OverlayScrollbar {

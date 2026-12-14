@@ -1,7 +1,7 @@
 // First-run tour: a few steps with the basic settings, shown in the settings window instead of
 // the navigation and pages (Ctl.wizard >= 0). Every choice is applied at once through the same
 // keyed callbacks as the pages; only "start with Windows" waits for "Concluir".
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Ctl } from "state.slint";
 import { SRow, STog, SSeg, SStack, Btn, Group, Divider } from "parts.slint";
 import { Toggle } from "../widgets/toggle.slint";
@@ -176,7 +176,25 @@ export component WelcomeView inherits Rectangle {
     // for the bar's edge and the apps' alignment is left out while it is the chosen style.
     property <bool> mac: Ctl.v.style == 6;
     pure function skipped(i: int) -> bool { return i == 2 && root.mac; }
-    changed step => { flick.content-y = 0px; }
+    // Step change: the new step slides in from the right (forward) or the left (back) while it
+    // fades in; `step-t` snaps to 0 (duration 0) and then to 1, like the page switch.
+    property <bool> step-snap: false;
+    property <float> step-t: 1;
+    property <float> step-dir: 1;
+    property <int> prev-step: root.step;
+    animate step-t {
+        duration: root.step-snap ? 0ms : Theme.page-time;
+        easing: Curves.enter;
+    }
+    changed step => {
+        flick.content-y = 0px;
+        root.step-dir = root.step >= root.prev-step ? 1 : -1;
+        root.prev-step = root.step;
+        root.step-snap = true;
+        root.step-t = 0;
+        root.step-snap = false;
+        root.step-t = 1;
+    }
 
     VerticalLayout {
         Rectangle {
@@ -190,116 +208,120 @@ export component WelcomeView inherits Rectangle {
                 content-width: self.width;
                 content-height: max(self.height, col.preferred-height + 48px);
 
-                col := VerticalLayout {
-                    x: 40px;
+                pg := Rectangle {
+                    x: 40px + (1 - root.step-t) * root.step-dir * 18px;
                     y: 28px;
                     width: parent.width - 80px;
-                    spacing: 16px;
-                    alignment: start;
-                    Text {
-                        text: root.titles[root.step];
-                        color: Theme.text;
-                        font-size: 24px;
-                        font-weight: 650;
-                    }
-                    Text {
-                        text: root.intros[root.step];
-                        color: Theme.muted;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    if root.step == 0 || root.step == 2 || root.step == 3: MiniBar { }
-                    // The styles fill what is left of the window, so this step never scrolls.
-                    if root.step == 1: VerticalLayout {
-                        // 82px: the title and the one-line intro above, with their spacing.
-                        height: max(250px, flick.height - 28px - 24px - 82px);
-                        spacing: 10px;
-                        StyleCard {
-                            style: 6;
-                            label: "Mac";
-                            featured: true;
-                            vertical-stretch: 4;
+                    height: col.preferred-height;
+                    opacity: root.step-t;
+                    col := VerticalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        Text {
+                            text: root.titles[root.step];
+                            color: Theme.text;
+                            font-size: 24px;
+                            font-weight: 650;
                         }
-                        HorizontalLayout {
+                        Text {
+                            text: root.intros[root.step];
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if root.step == 0 || root.step == 2 || root.step == 3: MiniBar { }
+                        // The styles fill what is left of the window, so this step never scrolls.
+                        if root.step == 1: VerticalLayout {
+                            // 82px: the title and the one-line intro above, with their spacing.
+                            height: max(250px, flick.height - 28px - 24px - 82px);
                             spacing: 10px;
-                            vertical-stretch: 3;
-                            for st in [{ i: 0, name: "Clássico" }, { i: 1, name: "Flutuante" }, { i: 2, name: "Dock" }]: StyleCard {
-                                style: st.i;
-                                label: st.name;
+                            StyleCard {
+                                style: 6;
+                                label: "Mac";
+                                featured: true;
+                                vertical-stretch: 4;
                             }
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            vertical-stretch: 3;
-                            for st in [{ i: 3, name: "Ilhas" }, { i: 4, name: "Compacta" }, { i: 5, name: "Transparente" }]: StyleCard {
-                                style: st.i;
-                                label: st.name;
-                            }
-                        }
-                    }
-                    if root.step == 2: Group {
-                        SSeg {
-                            label: "Posição da barra";
-                            key: "barPosition";
-                            options: ["Topo", "Embaixo", "Esquerda", "Direita"];
-                            current: Ctl.v.position;
-                        }
-                        Divider { }
-                        SSeg {
-                            label: "Alinhamento dos aplicativos";
-                            key: "appAlignment";
-                            options: ["Esquerda", "Centro"];
-                            current: Ctl.v.align;
-                        }
-                    }
-                    if root.step == 3: Group {
-                        SSeg {
-                            label: "Tema";
-                            key: "theme";
-                            options: ["Automático", "Escuro", "Claro"];
-                            current: Ctl.v.theme;
-                        }
-                        Divider { }
-                        SStack {
-                            label: "Cor de destaque";
                             HorizontalLayout {
-                                spacing: 12px;
-                                alignment: start;
-                                for c[i] in Ctl.swatches: Dot {
-                                    c: c;
-                                    selected: Ctl.v.accent-idx == i;
-                                    transform-scale-x: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
-                                    transform-scale-y: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
-                                    animate transform-scale-x, transform-scale-y { duration: Theme.dur-2; easing: ease-out; }
-                                    sw := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { Ctl.index-changed("accent", i); }
+                                spacing: 10px;
+                                vertical-stretch: 3;
+                                for st in [{ i: 0, name: "Clássico" }, { i: 1, name: "Flutuante" }, { i: 2, name: "Dock" }]: StyleCard {
+                                    style: st.i;
+                                    label: st.name;
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                vertical-stretch: 3;
+                                for st in [{ i: 3, name: "Ilhas" }, { i: 4, name: "Compacta" }, { i: 5, name: "Transparente" }]: StyleCard {
+                                    style: st.i;
+                                    label: st.name;
+                                }
+                            }
+                        }
+                        if root.step == 2: Group {
+                            SSeg {
+                                label: "Posição da barra";
+                                key: "barPosition";
+                                options: ["Topo", "Embaixo", "Esquerda", "Direita"];
+                                current: Ctl.v.position;
+                            }
+                            Divider { }
+                            SSeg {
+                                label: "Alinhamento dos aplicativos";
+                                key: "appAlignment";
+                                options: ["Esquerda", "Centro"];
+                                current: Ctl.v.align;
+                            }
+                        }
+                        if root.step == 3: Group {
+                            SSeg {
+                                label: "Tema";
+                                key: "theme";
+                                options: ["Automático", "Escuro", "Claro"];
+                                current: Ctl.v.theme;
+                            }
+                            Divider { }
+                            SStack {
+                                label: "Cor de destaque";
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    for c[i] in Ctl.swatches: Dot {
+                                        c: c;
+                                        selected: Ctl.v.accent-idx == i;
+                                        transform-scale-x: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                                        transform-scale-y: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
+                                        animate transform-scale-x, transform-scale-y { duration: Theme.dur-2; easing: ease-out; }
+                                        sw := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { Ctl.index-changed("accent", i); }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if root.step == 4: Group {
-                        STog {
-                            label: "Tecla Windows abre o Choc";
-                            hint: "Substitui o menu Iniciar pelo lançador do Choc";
-                            key: "replaceStartMenu";
-                            checked: Ctl.v.r-start;
+                        if root.step == 4: Group {
+                            STog {
+                                label: "Tecla Windows abre o Choc";
+                                hint: "Substitui o menu Iniciar pelo lançador do Choc";
+                                key: "replaceStartMenu";
+                                checked: Ctl.v.r-start;
+                            }
+                            Divider { }
+                            STog {
+                                label: "Win+S abre a busca do Choc";
+                                key: "replaceSearch";
+                                checked: Ctl.v.r-search;
+                            }
                         }
-                        Divider { }
-                        STog {
-                            label: "Win+S abre a busca do Choc";
-                            key: "replaceSearch";
-                            checked: Ctl.v.r-search;
-                        }
-                    }
-                    if root.step == 5: Group {
-                        SRow {
-                            label: "Iniciar com o Windows";
-                            hint: "Abre o Choc ao entrar na sua conta";
-                            Toggle {
-                                checked: root.autostart;
-                                toggled(v) => { root.autostart = v; }
+                        if root.step == 5: Group {
+                            SRow {
+                                label: "Iniciar com o Windows";
+                                hint: "Abre o Choc ao entrar na sua conta";
+                                Toggle {
+                                    checked: root.autostart;
+                                    toggled(v) => { root.autostart = v; }
+                                }
                             }
                         }
                     }

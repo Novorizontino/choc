@@ -23,6 +23,17 @@ use crate::{Ctl, SView, SettingsWindow, dwm, theme};
 
 /// Slider changes are saved this long after the last one.
 const SLIDER_DELAY: u64 = 150;
+/// The window's exit animation (theme.slint `window-exit-time`, keep them equal): the OS window
+/// hides after it.
+const EXIT_TIME: Duration = Duration::from_millis(140);
+/// Extra time so the exit's last frame is painted before the window goes.
+const EXIT_MARGIN: Duration = Duration::from_millis(20);
+
+/// How long a closed window stays on screen for its exit; zero when Windows' animation effects
+/// are off (`motion`): it hides at once.
+fn hide_delay(motion: bool) -> Duration {
+  if motion { EXIT_TIME + EXIT_MARGIN } else { Duration::ZERO }
+}
 /// Logical size of the window (the web: 760 x 560).
 const SIZE: (f32, f32) = (760.0, 560.0);
 /// The smallest logical size the layout supports (min-width/min-height in settings.slint).
@@ -263,6 +274,12 @@ struct View {
   /// The pending slider save.
   timer: Timer,
   placed: Cell<bool>,
+  /// Hides the OS window once the exit has played.
+  hide_timer: Timer,
+  /// The exit is playing: the window is still on screen but already closed (a toggle reopens it).
+  closing: Cell<bool>,
+  /// The close of the tour is waiting for the exit to end to put the pages back (`settle`).
+  reset_after_hide: Cell<bool>,
 }
 
 thread_local! {
@@ -290,6 +307,7 @@ pub fn open() {
       None => return,
     },
   };
+  view.settle();
   view.show();
 }
 
@@ -302,7 +320,9 @@ pub fn open_page(page: i32) {
 /// The bar's gear: closes the window when it is on screen (not minimized), else opens it. UI thread.
 pub fn toggle() {
   let h = hwnd();
-  let shown = h != 0 && {
+  // A window still playing its exit counts as closed: the gear reopens it.
+  let closing = VIEW.with(|v| v.borrow().as_ref().is_some_and(|v| v.closing.get()));
+  let shown = h != 0 && !closing && {
     use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
     let w = windows::Win32::Foundation::HWND(h as *mut _);
     unsafe { IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() }
@@ -318,6 +338,7 @@ pub fn toggle() {
 pub fn open_welcome() {
   let existing = VIEW.with(|v| v.borrow().clone());
   let Some(view) = existing.or_else(create) else { return };
+  view.settle();
   let ctl = view.win.global::<Ctl>();
   // A taskbar is expected at sign-in: the tour offers "start with Windows" switched on.
   ctl.set_wizard_autostart(true);
@@ -328,6 +349,8 @@ pub fn open_welcome() {
 /// Hides the window if it was opened (quit path). UI thread.
 pub fn hide() {
   with_view(|v| {
+    v.hide_timer.stop();
+    v.closing.set(false);
     let _ = v.win.hide();
   });
 }
@@ -394,7 +417,14 @@ fn create() -> Option<Rc<View>> {
     }
   };
   let s = settings::current();
-  let view = Rc::new(View { win, draft: RefCell::new(s.clone()), timer: Timer::default(), placed: Cell::new(false) });
+  let view = Rc::new(View { win, draft: RefCell::new(s.clone()), timer: Timer::default(),
+    placed: Cell::new(false),
+    hide_timer: Timer::default(),
+    closing: Cell::new(false),
+    reset_after_hide: Cell::new(false),
+  });
+  // Evaluate the exit binding once, closed: the first open must animate from 0 (settings.slint).
+  let _ = view.win.get_content_opacity();
   view.wire();
   let ctl = view.win.global::<Ctl>();
   ctl.set_swatches(ModelRc::new(VecModel::from(SWATCHES.iter().map(|h| color_of(h)).collect::<Vec<_>>())));
@@ -512,8 +542,39 @@ impl View {
     if self.win.global::<Ctl>().get_wizard() >= 0 {
       self.finish_wizard(false, false);
     } else {
-      let _ = self.win.hide();
+      self.hide_animated();
     }
+  }
+
+  /// Plays the exit and hides the OS window after it (at once when the animations are off). The
+  /// DWM backdrop can't fade: only the glass tint and the content do.
+  fn hide_animated(&self) {
+    self.win.set_shown(false);
+    let delay = hide_delay(crate::motion::enabled());
+    if delay.is_zero() {
+      self.finish_hide();
+    } else {
+      self.closing.set(true);
+      self.hide_timer.start(TimerMode::SingleShot, delay, || with_view(|v| v.finish_hide()));
+    }
+  }
+
+  /// The exit played: the window goes.
+  fn finish_hide(&self) {
+    self.closing.set(false);
+    let _ = self.win.hide();
+    self.settle();
+  }
+
+  /// Puts the pages back after a closed tour. Held until the window is gone (or about to open
+  /// again), so the exit doesn't show the settings pages flashing in under the fading tour.
+  fn settle(&self) {
+    if !self.reset_after_hide.replace(false) {
+      return;
+    }
+    let ctl = self.win.global::<Ctl>();
+    ctl.set_wizard(-1);
+    ctl.set_page(0);
   }
 
   /// Ends the first-run tour: applies the start-with-Windows choice when it was completed, saves
@@ -526,15 +587,16 @@ impl View {
     if let Err(e) = settings::save_current() {
       log::warn!("[settings] save failed: {e}");
     }
-    let ctl = self.win.global::<Ctl>();
-    ctl.set_wizard(-1);
-    ctl.set_page(0);
-    ctl.set_autostart(choc_core::autostart::is_enabled());
-    let _ = self.win.hide();
+    self.win.global::<Ctl>().set_autostart(choc_core::autostart::is_enabled());
+    self.reset_after_hide.set(true);
+    self.hide_animated();
   }
 
   /// Shows the window with the saved settings and brings it to the front.
   fn show(self: &Rc<Self>) {
+    // Reopened during the exit: the window is still up, the animation turns back from where it is.
+    self.hide_timer.stop();
+    self.closing.set(false);
     let s = settings::current();
     *self.draft.borrow_mut() = s.clone();
     self.push(&s);
@@ -564,6 +626,9 @@ impl View {
       log::warn!("[settings] show failed: {e}");
       return;
     }
+    // Read before the write: see `create`.
+    let _ = self.win.get_content_opacity();
+    self.win.set_shown(true);
     self.finish_show(0);
     self.refresh_access();
   }
@@ -692,6 +757,13 @@ fn primary_placement() -> Option<(PhysicalPosition, PhysicalSize)> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn the_window_waits_for_its_exit_only_with_motion() {
+    assert_eq!(hide_delay(false), Duration::ZERO);
+    assert!(hide_delay(true) > EXIT_TIME);
+    assert!(hide_delay(true) < Duration::from_millis(250));
+  }
 
   #[test]
   fn window_fits_the_work_area() {

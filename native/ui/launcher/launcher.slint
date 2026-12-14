@@ -280,7 +280,8 @@ export component LauncherWindow inherits Window {
             }
             // Right edge on the power button's (footer: 10 px margin, then the gear and the power
             // button, 32 px each with 2 px between), just above the footer (44 px).
-            if root.power-open: CtxSheet {
+            CtxSheet {
+                open: root.power-open;
                 width: 196px;
                 x: parent.width - 10px - 34px - self.width;
                 y: parent.height - 44px - 4px - self.height;
