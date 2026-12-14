@@ -70,12 +70,22 @@ impl TrayItem {
     if let Some(g) = self.guid {
       return format!("guid:{g:?}");
     }
+    format!("exe:{}:{}", self.exe_name(), self.uid)
+  }
+
+  /// The file name of the owner window's executable, lowercase ("" when unknown).
+  fn exe_name(&self) -> String {
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(hwnd(self.owner), Some(&mut pid)) };
     let exe = crate::windows_list::process_path(pid).unwrap_or_default();
-    let name = exe.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
-    format!("exe:{name}:{}", self.uid)
+    exe.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase()
   }
+}
+
+/// Icons Windows' own shell registers (volume, network, battery, ...): in Choc's tray they do
+/// nothing when clicked, and Choc's bar already shows that status itself.
+fn is_shell_icon(exe_name: &str) -> bool {
+  exe_name == "explorer.exe"
 }
 
 // --- SHELLTRAYDATA (32-bit NOTIFYICONDATAW layout: every handle is 32 bits) ---------------------
@@ -163,7 +173,7 @@ fn visible_icons() -> Vec<TrayIcon> {
     .lock()
     .unwrap()
     .iter()
-    .filter(|i| !i.hidden)
+    .filter(|i| !i.hidden && !is_shell_icon(&i.exe_name()))
     .filter_map(|i| Some(TrayIcon { id: i.id(), key: i.key(), tooltip: i.tooltip.clone(), icon: i.icon.clone()? }))
     .collect::<Vec<_>>();
   crate::tray_order::sort_by_saved(&mut icons, &crate::tray_order::get(), |t| t.key.as_str());
@@ -632,4 +642,17 @@ pub fn tray_click(id: String, button: String, x: i32, y: i32) -> Result<(), Stri
       post(m);
     }
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn only_the_shells_own_icons_are_dropped() {
+    assert!(is_shell_icon("explorer.exe"));
+    assert!(!is_shell_icon("onedrive.exe"));
+    assert!(!is_shell_icon("securityhealthsystray.exe"));
+    assert!(!is_shell_icon(""));
+  }
 }
