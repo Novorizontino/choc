@@ -114,6 +114,8 @@ component TaskbarToggleButton inherits GlassButton {
 component MenuTitle inherits GlassButton {
     in property <string> text;
     in property <bool> open;
+    // The app menu (named after the app, in place of its bold name).
+    in property <bool> bold;
     callback hover(bool);
     // Left button down on the title.
     callback press();
@@ -130,7 +132,7 @@ component MenuTitle inherits GlassButton {
         text: root.text;
         color: Theme.text;
         font-size: 13px;
-        font-weight: 500;
+        font-weight: root.bold ? 700 : 500;
     }
 }
 
@@ -269,8 +271,10 @@ export component Bar inherits Window {
     in property <string> app-name;
     // Whether an app window is in front (its menus are shown).
     in property <bool> has-app;
-    // The titles of the front app's menus (src/menu_bar.rs) and the one whose menu is open (-1: none).
+    // The titles of the front app's menus (src/app_menus.rs) and the one whose menu is open (-1: none).
     in property <[string]> menu-titles;
+    // The first title is the app's own menu, named after it: it takes the bold name's place.
+    in property <bool> app-menu-first;
     in property <int> menu-open: -1;
     // Rust asks title `menu-request` for its centre (Left / Right in an open menu: only the bar
     // knows where its titles are); bumping `menu-request-gen` asks again. It answers `menu-placed`.
@@ -451,7 +455,7 @@ export component Bar inherits Window {
                     if e.kind == PointerEventKind.up && e.button == PointerEventButton.right { root.start-menu(); }
                 }
             }
-            Text {
+            if !root.has-app || !root.app-menu-first: Text {
                 text: root.label-text;
                 opacity: root.name-a;
                 color: Theme.text;
@@ -467,6 +471,7 @@ export component Bar inherits Window {
                 cross-axis-alignment: center;
                 for title[i] in root.menu-titles: MenuTitle {
                     text: title;
+                    bold: root.app-menu-first && i == 0;
                     open: root.menu-open == i;
                     reach-t: root.edge-reach;
                     reach-b: root.edge-reach;

@@ -52,9 +52,12 @@ const DRAG_EVERY: Duration = Duration::from_millis(16);
 /// ("Ctrl+T"), right-aligned and dim. `checked` / `radio`: a check mark / a dot in a leading column
 /// (shown for every row once any row of the level has one). `submenu`: non-empty makes the row a
 /// drill-in (its own id is never chosen; the chosen submenu item reports its index in its level).
+/// `key`: the caller's own handle for the row (the front app's menus key into a per-open action
+/// table, since their entries aren't known at compile time); 0 when unused.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
   pub id: &'static str,
+  pub key: u32,
   pub label: String,
   pub glyph: &'static str,
   pub sep: bool,
@@ -77,14 +80,17 @@ impl Item {
   }
 }
 
+/// What a menu does with the chosen entry: the entry and its row index in its level.
+pub type OnChoose = Box<dyn Fn(&Item, usize)>;
+
 /// A menu to show: heading (empty: none) with an optional icon, the entries, and what to do
-/// with the chosen entry (its id and its row index in the level it was chosen from). `on_side`: Left (-1) / Right (+1) pressed
+/// with the chosen entry (the entry, and its row index in the level it was chosen from). `on_side`: Left (-1) / Right (+1) pressed
 /// in the menu (the menu bar opens the menu beside); None ignores those keys.
 pub struct Menu {
   pub heading: String,
   pub icon: Option<Image>,
   pub items: Vec<Item>,
-  pub on_choose: Box<dyn Fn(&'static str, usize)>,
+  pub on_choose: OnChoose,
   pub on_side: Option<Rc<dyn Fn(i32)>>,
 }
 
@@ -374,10 +380,10 @@ impl View {
     if self.drill.borrow().has_sub(i) {
       return self.drill_in(i, false);
     }
-    let Some(id) = self.drill.borrow().cur.get(i).map(|it| it.id) else { return };
+    let Some(item) = self.drill.borrow().cur.get(i).cloned() else { return };
     let Some(menu) = self.menu.borrow_mut().take() else { return };
     popups::hide(PopupKind::ContextMenu, false);
-    (menu.on_choose)(id, i);
+    (menu.on_choose)(&item, i);
   }
 
   /// Drills into row `i`'s submenu; `first`: highlight its first row (keyboard).
@@ -584,6 +590,37 @@ pub fn switch(menu: Menu, anchor: Anchor, owner: &str, first: bool) -> bool {
     v.fill();
   });
   popups::retarget(PopupKind::ContextMenu, anchor)
+}
+
+/// Replaces the rows of `owner`'s open menu in place (the app brought its menu states up to date
+/// while it was showing), keeping the highlighted row. Only at the top level: a submenu on screen
+/// holds rows of the old menu, so nothing changes then. True when the rows were replaced (the
+/// caller's keys then refer to the new rows).
+pub fn refresh(owner: &str, items: Vec<Item>) -> bool {
+  if items.is_empty() || open_owner().as_deref() != Some(owner) {
+    return false;
+  }
+  let done = with_view(|v| {
+    if v.drill.borrow().depth() > 0 {
+      return false;
+    }
+    match v.menu.borrow_mut().as_mut() {
+      Some(m) => m.items = items.clone(),
+      None => return false,
+    }
+    // The highlight stays when the same row is still there and can be chosen.
+    let same = |i: usize| v.drill.borrow().cur.get(i).map(|it| it.label.clone());
+    let sel = v.sel.get().filter(|&i| items.get(i).is_some_and(|it| !it.disabled && Some(&it.label) == same(i).as_ref()));
+    v.drill.borrow_mut().reset(items);
+    v.apply(sel, None);
+    true
+  })
+  .unwrap_or(false);
+  if done {
+    // The height may have changed: a menu above its button grows upward.
+    popups::reposition(PopupKind::ContextMenu);
+  }
+  done
 }
 
 /// The owner of the menu on screen (None when closed, or opened by `show`).

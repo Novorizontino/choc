@@ -26,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_A, VK_D, 
 use crate::groups::{self, AppGroup, ClickAction};
 use crate::icon_cache::{self, IconPixels, Lru};
 use crate::popups::{self, Anchor, PopupKind};
-use crate::{AppItem, Bar, Theme, appbar, clock, dwm, menu_bar, status, theme};
+use crate::{AppItem, Bar, Theme, app_menus, appbar, clock, dwm, menu_bar, status, theme};
 
 /// Entries (one per icon and size): a dock keeps a ladder of sizes for each app, longer when the
 /// bars are on monitors with different scales (about 30 sizes an app at 100 % and 150 %).
@@ -134,6 +134,8 @@ struct State {
   menu_bar: Option<(String, Role)>,
   /// The menu-bar menu open (monitor device, bar role, title index): its title is lit.
   bar_menu: Option<(String, Role, usize)>,
+  /// What the rows of the open menu-bar menu do (their `Item::key`s index it).
+  app_actions: Vec<app_menus::Action>,
   /// The user's order of the app buttons (app keys, see `groups::order_key`), shared by every bar.
   order: Vec<String>,
   /// Group key of the button being dragged (indices may shift if apps open or close meanwhile).
@@ -154,6 +156,8 @@ struct Slot {
   bar: Bar,
   /// 0 until the window exists.
   hwnd: Cell<isize>,
+  /// The menus of the window in front on its monitor (the menu bar's titles).
+  front: RefCell<Option<app_menus::Front>>,
 }
 
 pub struct Controller {
@@ -278,6 +282,7 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       menu_key: None,
       menu_bar: None,
       bar_menu: None,
+      app_actions: Vec::new(),
       order: Vec::new(),
       drag_key: None,
       taskbar_hidden: false,
@@ -403,6 +408,7 @@ impl Controller {
       role,
       bar: bar.clone_strong(),
       hwnd: Cell::new(0),
+      front: RefCell::new(None),
     }));
     self.apply_settings();
     self.push_state(&bar);
@@ -619,15 +625,40 @@ impl Controller {
         continue;
       }
       let monitor = windows_list::monitor_of(h);
-      let (name, has_app): (SharedString, bool) = {
+      let (name, front): (SharedString, Option<(isize, String, String)>) = {
         let st = self.st.borrow();
-        (menu_bar::front_name(&st.groups, monitor).into(), menu_bar::front(&st.groups, monitor).is_some())
+        let front = menu_bar::front(&st.groups, monitor).map(|(_, w)| (w.hwnd, w.exe.clone(), w.app_id.clone()));
+        (menu_bar::front_name(&st.groups, monitor).into(), front)
       };
       if slot.bar.get_app_name() != name {
         slot.bar.set_app_name(name);
       }
-      slot.bar.set_has_app(has_app);
+      slot.bar.set_has_app(front.is_some());
+      self.sync_front_menus(&slot, front);
     }
+  }
+
+  /// The menu bar's titles follow the window in front (`app_menus::detect`, only when it changed:
+  /// the items are read when a menu opens). A menu of this bar open for the old window closes.
+  fn sync_front_menus(&self, slot: &Slot, front: Option<(isize, String, String)>) {
+    let Some((hwnd, exe, app_id)) = front else { return };
+    if slot.role != Role::MenuBar {
+      return;
+    }
+    if slot.front.borrow().as_ref().is_some_and(|f| app_menus::still(f, hwnd)) {
+      return;
+    }
+    let f = app_menus::detect(hwnd, &exe, &app_id);
+    let same_titles = slot.front.borrow().as_ref().is_some_and(|o| o.titles == f.titles && o.app_menu == f.app_menu);
+    if self.bar_menu_on(&slot.device, slot.role).is_some() {
+      self.close_menu();
+    }
+    if !same_titles {
+      let titles: Vec<SharedString> = f.titles.iter().map(|t| SharedString::from(t.as_str())).collect();
+      slot.bar.set_menu_titles(ModelRc::new(VecModel::from(titles)));
+      slot.bar.set_app_menu_first(f.app_menu);
+    }
+    *slot.front.borrow_mut() = Some(f);
   }
 
   fn wire(self: &Rc<Self>, bar: &Bar, device: &str, role: Role) {
@@ -1156,8 +1187,8 @@ impl Controller {
       heading: g.name.clone(),
       icon: self.icon(&g.icon_key),
       items,
-      on_choose: Box::new(move |id, i| {
-        let h = (id == PICK_WINDOW).then(|| hwnds.get(i).copied()).flatten();
+      on_choose: Box::new(move |it, i| {
+        let h = (it.id == PICK_WINDOW).then(|| hwnds.get(i).copied()).flatten();
         with_ctl(|c| c.picker_chosen(&key, h));
       }),
       on_side: None,
@@ -1272,7 +1303,7 @@ impl Controller {
       heading: g.name.clone(),
       icon: self.icon(&g.icon_key),
       items,
-      on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_chosen(&key, id))),
+      on_choose: Box::new(move |it, _| with_ctl(|c| c.menu_chosen(&key, it.id))),
       on_side: None,
     };
     crate::context_menu::show(menu, anchor);
@@ -1283,28 +1314,103 @@ impl Controller {
   fn menu_bar_menu(&self, i: usize, device: &str, role: Role) -> Option<crate::context_menu::Menu> {
     let slot = self.slot_of(device, role)?;
     let monitor = windows_list::monitor_of(slot.hwnd.get());
-    let (key, hwnd, exe) = {
+    let (key, hwnd, exe, app_id) = {
       let st = self.st.borrow();
       let (g, w) = menu_bar::front(&st.groups, monitor)?;
-      (g.key.clone(), w.hwnd, w.exe.clone())
+      (g.key.clone(), w.hwnd, w.exe.clone(), w.app_id.clone())
     };
-    let items = menu_bar::items(i, windows_list::is_maximized(hwnd), !exe.is_empty());
-    if items.is_empty() {
-      return None;
+    // The titles on screen were made for this window; if it changed meanwhile, they follow first.
+    self.sync_front_menus(&slot, Some((hwnd, exe.clone(), app_id)));
+    let front = slot.front.borrow().clone()?;
+    let (items, actions) = self.front_items(&front, i, !exe.is_empty())?;
+    if matches!(front.kind, app_menus::Kind::Hmenu(_)) && !front.blocked {
+      // The app brings the menu's states up to date (as before showing it); the rows follow.
+      let owner = menu_bar::owner(device, i);
+      app_menus::refresh(hwnd, i, move || {
+        let _ = slint::invoke_from_event_loop(move || with_ctl(|c| c.app_menu_refreshed(&owner, hwnd, i)));
+      });
     }
     {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(key.clone());
       st.menu_bar = Some((device.to_string(), role));
+      st.app_actions = actions;
     }
     let dev = device.to_string();
     Some(crate::context_menu::Menu {
       heading: String::new(),
       icon: None,
       items,
-      on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_bar_chosen(&key, hwnd, id))),
+      on_choose: Box::new(move |it, _| with_ctl(|c| c.app_menu_chosen(&key, hwnd, it.key))),
       on_side: Some(Rc::new(move |dir| with_ctl(|c| c.menu_bar_side(&dev, role, i, dir)))),
     })
+  }
+
+  /// The rows of menu `i` for the front window `front` and what they do (None: no such menu).
+  /// `has_exe`: the generic menus offer "Mostrar na pasta".
+  fn front_items(&self, front: &app_menus::Front, i: usize, has_exe: bool) -> Option<(Vec<crate::context_menu::Item>, Vec<app_menus::Action>)> {
+    let hwnd = front.hwnd;
+    let maximized = windows_list::is_maximized(hwnd);
+    let mut actions = Vec::new();
+    let items = match front.kind {
+      app_menus::Kind::Profile(b) => {
+        let menu = app_menus::profile(b).into_iter().nth(i)?;
+        app_menus::to_items(&menu.nodes, maximized, front.blocked, &mut actions)
+      }
+      app_menus::Kind::Hmenu(_) => app_menus::hmenu_items(hwnd, i, front.blocked, &mut actions)?,
+      app_menus::Kind::Generic => {
+        let mut items = menu_bar::items(i, maximized, has_exe);
+        app_menus::keyed_generic(&mut items, &mut actions);
+        if i == 1 {
+          // Janela: the window's own system menu entries (Mover, Tamanho, an app's extras) before
+          // "Fechar todas as janelas".
+          let mut sys = app_menus::system_items(hwnd, front.blocked, &mut actions);
+          if let Some(first) = sys.first_mut() {
+            first.sep = true;
+          }
+          let at = items.len().saturating_sub(1);
+          items.splice(at..at, sys);
+        }
+        items
+      }
+    };
+    (!items.is_empty()).then_some((items, actions))
+  }
+
+  /// The app answered the refresh of its menu `i` (`app_menus::refresh`): when that menu is still
+  /// open for the same window, its rows are read again in place.
+  fn app_menu_refreshed(&self, owner: &str, hwnd: isize, i: usize) {
+    if crate::context_menu::open_owner().as_deref() != Some(owner) {
+      return;
+    }
+    let front = {
+      let bars = self.bars.borrow();
+      bars.iter().find_map(|s| s.front.borrow().clone().filter(|f| f.hwnd == hwnd))
+    };
+    let Some(front) = front else { return };
+    let Some((items, actions)) = self.front_items(&front, i, true) else { return };
+    if crate::context_menu::refresh(owner, items) {
+      self.st.borrow_mut().app_actions = actions;
+    }
+  }
+
+  /// A row of a menu-bar menu was chosen (`key` into the actions of the menu open): Choc's generic
+  /// entries run here, the app's own commands go to it (`app_menus::run`).
+  fn app_menu_chosen(&self, group: &str, hwnd: isize, key: u32) {
+    let action = app_menus::action_of(&self.st.borrow().app_actions, key).cloned();
+    self.st.borrow_mut().app_actions.clear();
+    match action {
+      Some(app_menus::Action::Generic(id)) => self.menu_bar_chosen(group, hwnd, id),
+      Some(a) => {
+        {
+          let mut st = self.st.borrow_mut();
+          st.menu_bar = None;
+          st.menu_key = None;
+        }
+        app_menus::run(a, hwnd);
+      }
+      None => {}
+    }
   }
 
   /// The menu-bar menu open on the bar `(device, role)`: its title index.
@@ -1528,7 +1634,7 @@ impl Controller {
       heading: String::new(),
       icon: None,
       items,
-      on_choose: Box::new(|id, _| with_ctl(|c| c.bar_menu_chosen(id))),
+      on_choose: Box::new(|it, _| with_ctl(|c| c.bar_menu_chosen(it.id))),
       on_side: None,
     };
     crate::context_menu::show_for(menu, anchor, owner);
