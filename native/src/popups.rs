@@ -771,6 +771,20 @@ pub fn reposition(kind: PopupKind) {
   p.pos.set((x, y));
 }
 
+/// Moves the open `kind` to `anchor` at once, without the exit and enter (the menu bar's menu
+/// switching to another title: high-frequency, so instant). False when it is not open.
+pub fn retarget(kind: PopupKind, anchor: Anchor) -> bool {
+  let Some(p) = find(kind) else { return false };
+  if !p.open.get() {
+    return false;
+  }
+  *p.anchor.borrow_mut() = Some(anchor);
+  reposition(kind);
+  // The gel backdrop behind it changed: ask for the new frame now.
+  crate::gel::wake();
+  true
+}
+
 /// Hides `kind`. `blur`: because it lost the focus (arms the reopen guard).
 pub fn hide(kind: PopupKind, blur: bool) {
   if let Some(p) = find(kind) {

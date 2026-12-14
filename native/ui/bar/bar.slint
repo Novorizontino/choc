@@ -109,10 +109,20 @@ component TaskbarToggleButton inherits GlassButton {
 }
 
 // A title of the mac menu bar: plain text on the glass button surface, lit while its menu is open.
+// Its menu opens on the press (src/bar.rs), so it doesn't shrink while held: the drag to an
+// entry keeps it pressed.
 component MenuTitle inherits GlassButton {
     in property <string> text;
     in property <bool> open;
+    callback hover(bool);
+    // Left button down on the title.
+    callback press();
     active: root.open;
+    press-scale: false;
+    changed has-hover => { root.hover(root.has-hover); }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.press(); }
+    }
     width: label.preferred-width + Theme.bar-h * 0.6;
     label := Text {
         x: (parent.width - self.width) / 2;
@@ -259,6 +269,13 @@ export component Bar inherits Window {
     in property <string> app-name;
     // Whether an app window is in front (its menus are shown).
     in property <bool> has-app;
+    // The titles of the front app's menus (src/menu_bar.rs) and the one whose menu is open (-1: none).
+    in property <[string]> menu-titles;
+    in property <int> menu-open: -1;
+    // Rust asks title `menu-request` for its centre (Left / Right in an open menu: only the bar
+    // knows where its titles are); bumping `menu-request-gen` asks again. It answers `menu-placed`.
+    in property <int> menu-request: -1;
+    in property <int> menu-request-gen: 0;
     // Front app name crossfade: the old name fades out (60 ms), the text swaps, the new one fades
     // in. `label-text` is what is drawn; `swap` only runs during the change.
     property <string> label-text;
@@ -335,8 +352,13 @@ export component Bar inherits Window {
     callback search-clicked();
     callback task-view-clicked();
     callback app-clicked(int, length, length);
-    // A menu-bar title: its index and centre (logical px in the bar window).
-    callback menu-clicked(int, length, length);
+    // A menu-bar title pressed (left button down): its index, centre and size (logical px in the
+    // bar window).
+    callback menu-pressed(int, length, length, length, length);
+    // The pointer entered a menu-bar title: its index and centre (switches an open menu to it).
+    callback menu-hovered(int, length, length);
+    // Answer to `menu-request`: that title's index and centre.
+    callback menu-placed(int, length, length);
     callback app-middle(int);
     // An app button's right-click: its index and centre (logical px in the bar window).
     callback app-menu(int, length, length);
@@ -443,11 +465,17 @@ export component Bar inherits Window {
             if root.has-app: HorizontalLayout {
                 spacing: 1px;
                 cross-axis-alignment: center;
-                MenuTitle { text: "Arquivo"; reach-t: root.edge-reach; reach-b: root.edge-reach;
-                    clicked => { root.menu-clicked(0, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
-                }
-                MenuTitle { text: "Janela"; reach-t: root.edge-reach; reach-b: root.edge-reach;
-                    clicked => { root.menu-clicked(1, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                for title[i] in root.menu-titles: MenuTitle {
+                    text: title;
+                    open: root.menu-open == i;
+                    reach-t: root.edge-reach;
+                    reach-b: root.edge-reach;
+                    press => { root.menu-pressed(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2, self.width, self.height); }
+                    hover(h) => { if h { root.menu-hovered(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                    property <int> asked: root.menu-request == i ? root.menu-request-gen : -1;
+                    changed asked => {
+                        if self.asked >= 0 { root.menu-placed(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                    }
                 }
             }
             Rectangle { horizontal-stretch: 1; }

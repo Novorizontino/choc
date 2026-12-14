@@ -8,7 +8,27 @@ use choc_core::windows_list::AppWindow;
 /// Shown when no app window is in front.
 pub const DESKTOP_NAME: &str = "Área de trabalho";
 
-// Menu indexes (the `menu-clicked` argument of bar.slint): 0 Arquivo, 1 Janela.
+// Menu indexes (the index of bar.slint's `menu-titles`): 0 Arquivo, 1 Janela.
+
+/// The menu titles shown after the app name, in order (`items` takes their index).
+pub fn titles() -> Vec<&'static str> {
+  vec!["Arquivo", "Janela"]
+}
+
+/// The menu beside `i` going `dir` (-1 left, +1 right) among `n`, wrapping around (Left / Right
+/// in an open menu).
+pub fn beside(i: usize, dir: i32, n: usize) -> usize {
+  if n == 0 {
+    return 0;
+  }
+  (i as i64 + i64::from(dir)).rem_euclid(n as i64) as usize
+}
+
+/// The owner (`context_menu::show_for`) of menu `i` of the menu bar on monitor `device`: one per
+/// bar and title, so a click on another title or another monitor's bar is told apart.
+pub fn owner(device: &str, i: usize) -> String {
+  format!("menubar:{device}:{i}")
+}
 
 pub const NEW_WINDOW: &str = "mb-new-window";
 pub const REVEAL: &str = "mb-reveal";
@@ -117,6 +137,20 @@ mod tests {
     let ids: Vec<_> = items(0, false, false).iter().map(|i| i.id).collect();
     assert_eq!(ids, [NEW_WINDOW, CLOSE]);
     assert!(items(0, false, true).last().unwrap().sep);
+  }
+
+  #[test]
+  fn left_and_right_wrap_around_the_titles() {
+    assert_eq!(beside(0, 1, 2), 1);
+    assert_eq!(beside(1, 1, 2), 0);
+    assert_eq!(beside(0, -1, 2), 1);
+    assert_eq!(beside(2, -1, 5), 1);
+    assert_eq!(beside(0, -1, 1), 0);
+    assert_eq!(beside(3, 1, 0), 0);
+    assert_eq!(titles().len(), 2);
+    assert!(items(titles().len(), false, true).is_empty());
+    assert_ne!(owner("A", 0), owner("B", 0));
+    assert_ne!(owner("A", 0), owner("A", 1));
   }
 
   #[test]

@@ -7,12 +7,13 @@ import { PinIcon, PlusIcon, CloseIcon } from "icons.slint";
 // them in step. The keyboard and the actions live in Rust (src/context_menu.rs, menus::Nav).
 
 // One entry. `glyph`: a Glyph id (ui/launcher/glyph.slint) or "pin", "plus", "close"; empty for
-// no icon. `sep`: a separator line above.
+// no icon. `sep`: a separator line above. `disabled`: dimmed, never highlighted nor clicked.
 export struct CtxItem {
     label: string,
     glyph: string,
     sep: bool,
     danger: bool,
+    disabled: bool,
 }
 
 component CtxRow inherits Rectangle {
@@ -21,16 +22,18 @@ component CtxRow inherits Rectangle {
     callback hovered();
     callback clicked();
     property <bool> red: root.item.danger && root.selected;
-    property <color> ink: root.red ? #fcfcfc : Theme.text;
+    property <color> ink: root.red ? #fcfcfc : root.item.disabled ? Theme.muted : Theme.text;
     height: 32px;
     border-radius: 6px;
     background: root.red ? #c42b1c : root.selected ? Theme.hover : transparent;
     animate background { duration: Theme.dur-1; easing: ease-out; }
 
     TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.item.disabled ? default : pointer;
+        // Rust ignores a disabled row (no highlight, no choice): the hover still goes there, so
+        // the row lit before goes dark.
         changed has-hover => { if (self.has-hover) { root.hovered(); } }
-        clicked => { root.clicked(); }
+        clicked => { if (!root.item.disabled) { root.clicked(); } }
     }
     HorizontalLayout {
         padding-left: 10px;

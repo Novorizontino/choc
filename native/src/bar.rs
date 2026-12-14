@@ -132,6 +132,8 @@ struct State {
   menu_key: Option<String>,
   /// The bar (monitor device, role) the app context menu was opened from.
   menu_bar: Option<(String, Role)>,
+  /// The menu-bar menu open (monitor device, bar role, title index): its title is lit.
+  bar_menu: Option<(String, Role, usize)>,
   /// The user's order of the app buttons (app keys, see `groups::order_key`), shared by every bar.
   order: Vec<String>,
   /// Group key of the button being dragged (indices may shift if apps open or close meanwhile).
@@ -275,6 +277,7 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       leaving: HashSet::new(),
       menu_key: None,
       menu_bar: None,
+      bar_menu: None,
       order: Vec::new(),
       drag_key: None,
       taskbar_hidden: false,
@@ -296,6 +299,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     region: Cell::new(false),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
+  // The lit menu-bar title follows the menu, however it closes.
+  crate::context_menu::on_closed(|| with_ctl(|c| c.sync_menu_titles()));
 
   // Icon worker: Shell icon extraction is slow, so it runs on one background thread. The decoded
   // pixels (Send) come back to the UI thread, which builds the `slint::Image`.
@@ -655,8 +660,18 @@ impl Controller {
     }
     {
       let (c, dev) = (self.clone(), dev.clone());
-      bar.on_menu_clicked(move |i, x, y| c.menu_bar_clicked(i, &dev, role, x, y));
+      bar.on_menu_pressed(move |i, x, y, w, h| c.menu_bar_pressed(i, &dev, role, (x, y), (w, h)));
     }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_menu_hovered(move |i, x, y| c.menu_bar_hovered(i, &dev, role, x, y));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
+      bar.on_menu_placed(move |i, x, y| c.menu_bar_placed(i, &dev, role, x, y));
+    }
+    let titles: Vec<SharedString> = menu_bar::titles().into_iter().map(SharedString::from).collect();
+    bar.set_menu_titles(ModelRc::new(VecModel::from(titles)));
     on!(on_app_middle, |c, i| c.app_middle(i));
     {
       let (c, dev) = (self.clone(), dev.clone());
@@ -1145,6 +1160,7 @@ impl Controller {
         let h = (id == PICK_WINDOW).then(|| hwnds.get(i).copied()).flatten();
         with_ctl(|c| c.picker_chosen(&key, h));
       }),
+      on_side: None,
     };
     crate::context_menu::show_for(menu, anchor, &format!("pick:{}", g.key));
   }
@@ -1257,36 +1273,151 @@ impl Controller {
       icon: self.icon(&g.icon_key),
       items,
       on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_chosen(&key, id))),
+      on_side: None,
     };
     crate::context_menu::show(menu, anchor);
   }
 
-  /// Click on title `i` of the menu bar on `device` (centre `(x, y)` logical px): opens that menu
-  /// below it for the app in front on that monitor, or closes it when it is the one open. The bar never takes
-  /// the activation, so the foreground window is still the target.
-  fn menu_bar_clicked(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
-    let Ok(menu_idx) = usize::try_from(i) else { return };
-    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
-    let Some(slot) = self.slot_of(device, role) else { return };
+  /// Menu `i` of the menu bar on `device` for the app in front on that monitor (None: no app
+  /// in front, or no such menu). Records it as the app menu open, so other bar actions close it.
+  fn menu_bar_menu(&self, i: usize, device: &str, role: Role) -> Option<crate::context_menu::Menu> {
+    let slot = self.slot_of(device, role)?;
     let monitor = windows_list::monitor_of(slot.hwnd.get());
     let (key, hwnd, exe) = {
       let st = self.st.borrow();
-      let Some((g, w)) = menu_bar::front(&st.groups, monitor) else { return };
+      let (g, w) = menu_bar::front(&st.groups, monitor)?;
       (g.key.clone(), w.hwnd, w.exe.clone())
     };
-    let items = menu_bar::items(menu_idx, windows_list::is_maximized(hwnd), !exe.is_empty());
+    let items = menu_bar::items(i, windows_list::is_maximized(hwnd), !exe.is_empty());
+    if items.is_empty() {
+      return None;
+    }
     {
       let mut st = self.st.borrow_mut();
       st.menu_key = Some(key.clone());
       st.menu_bar = Some((device.to_string(), role));
     }
-    let menu = crate::context_menu::Menu {
+    let dev = device.to_string();
+    Some(crate::context_menu::Menu {
       heading: String::new(),
       icon: None,
       items,
       on_choose: Box::new(move |id, _| with_ctl(|c| c.menu_bar_chosen(&key, hwnd, id))),
+      on_side: Some(Rc::new(move |dir| with_ctl(|c| c.menu_bar_side(&dev, role, i, dir)))),
+    })
+  }
+
+  /// The menu-bar menu open on the bar `(device, role)`: its title index.
+  fn bar_menu_on(&self, device: &str, role: Role) -> Option<usize> {
+    let open = self.st.borrow().bar_menu.clone();
+    let (d, _, i) = open.filter(|(d, r, _)| d == device && *r == role)?;
+    (crate::context_menu::open_owner() == Some(menu_bar::owner(&d, i))).then_some(i)
+  }
+
+  /// Opens menu `i` of the bar in place of the one open there (no exit and enter): the panel
+  /// gets the new entries and jumps under the title centred at `(x, y)`.
+  fn switch_bar_menu(&self, i: usize, device: &str, role: Role, x: f32, y: f32, first: bool) -> bool {
+    let Some(anchor) = self.bar_anchor(device, role, x, y) else { return false };
+    let Some(menu) = self.menu_bar_menu(i, device, role) else { return false };
+    let done = crate::context_menu::switch(menu, anchor, &menu_bar::owner(device, i), first);
+    if done {
+      self.st.borrow_mut().bar_menu = Some((device.to_string(), role, i));
+    }
+    self.sync_menu_titles();
+    done
+  }
+
+  /// Left button down on title `i` of the menu bar on `device` (centre `c`, size `size`, logical
+  /// px): opens that menu below it for the app in front on that monitor, or closes it when it is
+  /// the one open (a menu of this bar open on another title switches to it in place). The menu
+  /// opens on the press, not the release, so a drag to an entry and a release there runs it
+  /// (`context_menu::track_press`). The bar never takes the activation, so the foreground window
+  /// is still the target.
+  fn menu_bar_pressed(&self, i: i32, device: &str, role: Role, c: (f32, f32), size: (f32, f32)) {
+    let Ok(idx) = usize::try_from(i) else { return };
+    let owner = menu_bar::owner(device, idx);
+    let open_here = self.bar_menu_on(device, role);
+    let opened = if open_here.is_some_and(|j| j != idx) {
+      self.switch_bar_menu(idx, device, role, c.0, c.1, false)
+    } else {
+      let Some(anchor) = self.bar_anchor(device, role, c.0, c.1) else { return };
+      let Some(menu) = self.menu_bar_menu(idx, device, role) else { return };
+      crate::context_menu::show_for(menu, anchor, &owner);
+      let opened = crate::context_menu::open_owner().as_deref() == Some(owner.as_str());
+      self.st.borrow_mut().bar_menu = opened.then(|| (device.to_string(), role, idx));
+      self.sync_menu_titles();
+      opened
     };
-    crate::context_menu::show_for(menu, anchor, &format!("menubar:{i}"));
+    if opened && let Some(title) = self.title_area(device, role, c, size) {
+      crate::context_menu::track_press(&owner, title);
+    }
+  }
+
+  /// Where a title is on screen (physical px): its width, and the whole bar's thickness (the
+  /// pointer released on the screen's edge above it is still on it).
+  fn title_area(&self, device: &str, role: Role, c: (f32, f32), size: (f32, f32)) -> Option<popups::Area> {
+    let slot = self.slot_of(device, role)?;
+    let g = appbar::geom(HWND(slot.hwnd.get() as *mut _))?;
+    let scale = slot.bar.window().scale_factor();
+    let px = |v: f32| (v * scale).round() as i32;
+    Some(popups::Area {
+      left: g.bar.left + px(c.0 - size.0 / 2.0),
+      top: g.bar.top,
+      right: g.bar.left + px(c.0 + size.0 / 2.0),
+      bottom: g.bar.bottom,
+    })
+  }
+
+  /// The pointer entered title `i` (centre `(x, y)`): while a menu of this bar is open on another
+  /// title, that title's menu takes its place at once, without a click.
+  fn menu_bar_hovered(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
+    let Ok(idx) = usize::try_from(i) else { return };
+    if self.bar_menu_on(device, role).is_some_and(|j| j != idx) {
+      self.switch_bar_menu(idx, device, role, x, y, false);
+    }
+  }
+
+  /// Left / Right in the open menu `i` of the bar: asks the title beside for its place (it
+  /// answers with `menu_bar_placed`, the bar knows where its titles are, Rust doesn't).
+  fn menu_bar_side(&self, device: &str, role: Role, i: usize, dir: i32) {
+    let Some(slot) = self.slot_of(device, role) else { return };
+    let next = menu_bar::beside(i, dir, slot.bar.get_menu_titles().row_count());
+    if next == i {
+      return;
+    }
+    slot.bar.set_menu_request(next as i32);
+    slot.bar.set_menu_request_gen(slot.bar.get_menu_request_gen().wrapping_add(1).max(0));
+  }
+
+  /// Title `i` answered `menu_bar_side` with its centre: the open menu moves there, with its
+  /// first entry highlighted (the keyboard got there).
+  fn menu_bar_placed(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
+    let Ok(idx) = usize::try_from(i) else { return };
+    if self.bar_menu_on(device, role).is_some_and(|j| j != idx) {
+      self.switch_bar_menu(idx, device, role, x, y, true);
+    }
+  }
+
+  /// Lights the title of the menu-bar menu that is open (and none when it closed).
+  pub fn sync_menu_titles(&self) {
+    let open = crate::context_menu::open_owner();
+    let cur = {
+      let mut st = self.st.borrow_mut();
+      if st.bar_menu.as_ref().is_some_and(|(d, _, i)| open.as_deref() != Some(menu_bar::owner(d, *i).as_str())) {
+        st.bar_menu = None;
+      }
+      st.bar_menu.clone()
+    };
+    let slots: Vec<Rc<Slot>> = self.bars.borrow().clone();
+    for s in slots {
+      let v = match &cur {
+        Some((d, r, i)) if *d == s.device && *r == s.role => *i as i32,
+        _ => -1,
+      };
+      if s.bar.get_menu_open() != v {
+        s.bar.set_menu_open(v);
+      }
+    }
   }
 
   /// An entry of a menu-bar menu was chosen: it acts on the window `hwnd` (the app in front when
@@ -1398,6 +1529,7 @@ impl Controller {
       icon: None,
       items,
       on_choose: Box::new(|id, _| with_ctl(|c| c.bar_menu_chosen(id))),
+      on_side: None,
     };
     crate::context_menu::show_for(menu, anchor, owner);
   }
