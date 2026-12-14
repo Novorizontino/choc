@@ -45,4 +45,4 @@ Como compilar, testar e publicar: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Licença
 
-[MIT](LICENSE).
+Software proprietário, todos os direitos reservados. Veja [LICENSE](LICENSE).

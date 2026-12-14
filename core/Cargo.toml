@@ -5,6 +5,7 @@ description = "Choc: UI-independent Windows system modules (audio, network, tray
 edition = "2024"
 rust-version = "1.95"
 publish = false
+license = "LicenseRef-Proprietary"
 
 [lib]
 name = "choc_core"

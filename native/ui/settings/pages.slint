@@ -3,6 +3,8 @@ import { Ctl } from "state.slint";
 import { SStack, SRow, STog, SSlider, SSeg, Btn, Group, Divider, Section } from "parts.slint";
 import { Toggle } from "../widgets/toggle.slint";
 import { MiniBar } from "minibar.slint";
+// Only for AboutSlint: the Slint Royalty-free license requires it in the About screen.
+import { AboutSlint } from "std-widgets.slint";
 
 // A colour dot of the accent picker, with the selection ring around the current one.
 export component Dot inherits Rectangle {
@@ -358,6 +360,18 @@ export component AboutPage inherits VerticalLayout {
         }
         Divider { }
         SStack {
+            label: "© 2026 Freddy Albert Baier";
+            hint: "Todos os direitos reservados.";
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                Btn { label: "Termos de uso"; clicked => { Ctl.open-url("https://choc.fooyer.com/termos"); } }
+                Btn { label: "Política de privacidade"; clicked => { Ctl.open-url("https://choc.fooyer.com/privacidade"); } }
+                Btn { label: "Licenças de terceiros"; clicked => { Ctl.open-url("https://choc.fooyer.com/licencas"); } }
+            }
+        }
+        Divider { }
+        SStack {
             label: "Atualizações";
             hint: Ctl.update-text;
             hint-lines: 2;
@@ -394,5 +408,9 @@ export component AboutPage inherits VerticalLayout {
             label: "Refazer o tour";
             clicked => { Ctl.redo-tour(); }
         }
+    }
+    // Required attribution (Slint Royalty-free license, section 2a).
+    AboutSlint {
+        height: 110px;
     }
 }

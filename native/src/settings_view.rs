@@ -511,6 +511,19 @@ impl View {
     ctl.on_check_update(crate::updater::check);
     ctl.on_install_update(crate::updater::install);
     ctl.on_open_logs(open_logs);
+    // Legal links (About): only the fixed https addresses of the page, in the default browser.
+    ctl.on_open_url(|url| {
+      let url = url.to_string();
+      if !url.starts_with("https://choc.fooyer.com/") {
+        return;
+      }
+      // shellexec talks to Explorer over COM, so it runs off the UI thread.
+      std::thread::spawn(move || {
+        if let Err(e) = choc_core::shellexec::open(&url, None, None) {
+          log::warn!("[settings] could not open {url}: {e}");
+        }
+      });
+    });
     // "Refazer o tour" (About): the tour again, in the open window, with the settings as they
     // are. Its last step shows "start with Windows" as it is now.
     ctl.on_redo_tour(|| {

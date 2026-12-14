@@ -3,6 +3,7 @@ name = "choc-native"
 version = "0.3.29"
 edition = "2024"
 publish = false
+license = "LicenseRef-Proprietary"
 
 [[bin]]
 name = "choc-native"
