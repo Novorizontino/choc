@@ -82,6 +82,20 @@ pub fn is_web_app_id(app_id: &str) -> bool {
   app_id.contains("_crx_")
 }
 
+/// Chromium browsers whose windows can belong to a web app.
+const BROWSER_EXES: [&str; 6] = ["msedge.exe", "chrome.exe", "brave.exe", "vivaldi.exe", "opera.exe", "chromium.exe"];
+
+/// True for a web app window or pin: a `_crx_` AUMID, or a package AUMID (`name_hash!App`) on a
+/// browser's exe. Edge gives each installed site its own package identity, so its PWAs carry no
+/// `_crx_`; by exe alone they would all fall under the Edge pin.
+pub fn is_web_app(app_id: &str, exe: &str) -> bool {
+  if is_web_app_id(app_id) {
+    return true;
+  }
+  let base = exe.rsplit('\\').next().unwrap_or(exe).to_ascii_lowercase();
+  app_id.contains('!') && BROWSER_EXES.contains(&base.as_str())
+}
+
 /// `C:\x\app.ico,0` -> `C:\x\app.ico`; `@`-resource strings are not files.
 fn icon_file(resource: &str) -> Option<String> {
   let r = resource.trim();
@@ -358,7 +372,7 @@ pub fn app_info(h: HWND) -> AppInfo {
   let app_id = aumid.clone().unwrap_or_else(|| exe_lower.clone());
   let app_name = match relaunch_name {
     Some(n) => n,
-    None => match aumid.as_deref().filter(|_| packaged).and_then(apps_folder_name) {
+    None => match aumid.as_deref().filter(|a| packaged || is_web_app(a, &exe_lower)).and_then(apps_folder_name) {
       Some(n) => n,
       None if exe.is_empty() => window_title(h),
       None => app_name_for(&exe),
@@ -865,6 +879,11 @@ mod tests {
   fn web_app_ids() {
     assert!(super::is_web_app_id("Chrome._crx_abcdef.UserData.Profile1"));
     assert!(!super::is_web_app_id("Chrome"));
+    let edge = r"c:\program files (x86)\microsoft\edge\application\msedge.exe";
+    assert!(super::is_web_app("www.youtube.com-54E21B02_pd8mbgmqs65xy!App", edge));
+    assert!(super::is_web_app("MSEdge._crx_abcdef", edge));
+    assert!(!super::is_web_app("MSEdge", edge));
+    assert!(!super::is_web_app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", r"c:\x\calc.exe"));
   }
 
   #[test]

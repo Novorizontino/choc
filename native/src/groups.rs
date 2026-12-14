@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use choc_core::pinned::PinnedApp;
-use choc_core::windows_list::{AppWindow, is_web_app_id};
+use choc_core::windows_list::{AppWindow, is_web_app};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppGroup {
@@ -80,8 +80,8 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
       let by_exe = !pin_exe.is_empty()
         && !exe.is_empty()
         && base_name(exe) == base_name(pin_exe)
-        && !is_web_app_id(app_id)
-        && !is_web_app_id(&p.app_id);
+        && !is_web_app(app_id, exe)
+        && !is_web_app(&p.app_id, pin_exe);
       if *app_id == p.app_id || by_exe {
         ws.extend(list.iter().cloned());
         used[i] = true;
@@ -296,6 +296,18 @@ mod tests {
     let g = build_groups(&pins, &ws);
     assert_eq!(g.len(), 1);
     assert!(g[0].running);
+  }
+
+  #[test]
+  fn edge_pin_leaves_packaged_web_apps_apart() {
+    let edge = "c:\\program files (x86)\\microsoft\\edge\\application\\msedge.exe";
+    let yt = "www.youtube.com-54E21B02_pd8mbgmqs65xy!App";
+    let wa = "web.whatsapp.com-8F3C1A20_pd8mbgmqs65xy!App";
+    let pins = [pin("e", "MSEdge", edge)];
+    let ws = [win(1, "MSEdge", edge, false), win(2, yt, edge, false), win(3, wa, edge, false)];
+    let g = build_groups(&pins, &ws);
+    assert_eq!(g.len(), 3);
+    assert_eq!(g[0].windows.iter().map(|w| w.hwnd).collect::<Vec<_>>(), vec![1]);
   }
 
   #[test]
