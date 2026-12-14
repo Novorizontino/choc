@@ -46,19 +46,44 @@ fn new_id() -> String {
 fn with_list<R>(f: impl FnOnce(&mut Vec<PinnedApp>) -> R) -> R {
   let mut guard = PINNED.lock().unwrap();
   let list = guard.get_or_insert_with(|| {
-    if let Some(list) = std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()) {
-      return list;
+    let path = file();
+    match std::fs::read_to_string(&path) {
+      // First run only: seed from the Windows taskbar pins.
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        let seeded = seed_from_windows();
+        let _ = write_atomic(&path, &serde_json::to_string_pretty(&seeded).unwrap_or_default());
+        seeded
+      }
+      Ok(s) => match serde_json::from_str(&s) {
+        Ok(list) => list,
+        Err(e) => unreadable(&path, &e.to_string()),
+      },
+      Err(e) => unreadable(&path, &e.to_string()),
     }
-    let seeded = seed_from_windows();
-    let _ = std::fs::write(file(), serde_json::to_string_pretty(&seeded).unwrap_or_default());
-    seeded
   });
   f(list)
 }
 
+/// pinned.json exists but can't be read or parsed: keep a copy and start empty, without
+/// touching the file (it is only rewritten when the user changes the pins). Reseeding from the
+/// Windows pins here would silently replace the user's own list.
+fn unreadable(path: &Path, why: &str) -> Vec<PinnedApp> {
+  log::warn!("pinned.json unreadable ({why}): starting with no pins, copy kept as pinned.json.bak");
+  let _ = std::fs::copy(path, path.with_extension("json.bak"));
+  Vec::new()
+}
+
+/// Writes `contents` to a temp file next to `path`, then renames it over `path`, so a crash or
+/// power loss mid-write never leaves a truncated file.
+fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+  let tmp = path.with_extension("json.tmp");
+  std::fs::write(&tmp, contents)?;
+  std::fs::rename(&tmp, path)
+}
+
 fn save_and_emit(list: &[PinnedApp]) {
   if let Ok(json) = serde_json::to_string_pretty(list) {
-    let _ = std::fs::write(file(), json);
+    let _ = write_atomic(&file(), &json);
   }
   crate::events::emit(crate::Event::PinnedChanged(list.to_vec()));
 }
@@ -154,7 +179,12 @@ pub fn get_pinned() -> Vec<PinnedApp> {
 /// Blocking.
 pub fn pin_window_app(hwnd: isize) -> Result<Vec<PinnedApp>, String> {
   com_init();
-  let info = app_info(crate::hwnd(hwnd));
+  let mut info = app_info(crate::hwnd(hwnd));
+  // A minimized UWP window reports ApplicationFrameHost.exe, the host shared by every UWP app:
+  // stored on the pin it would match (and launch) the wrong thing, so the pin keeps no exe.
+  if info.exe.rsplit('\\').next().is_some_and(|n| n.eq_ignore_ascii_case("applicationframehost.exe")) {
+    info.exe.clear();
+  }
   if info.exe.is_empty() && info.aumid.is_none() {
     return Err("cannot identify the app of this window".to_string());
   }
@@ -232,7 +262,7 @@ pub fn get_order() -> Vec<String> {
 /// order.json).
 pub fn save_order(list: Vec<String>) {
   if let Ok(json) = serde_json::to_string_pretty(&list) {
-    let _ = std::fs::write(order_file(), json);
+    let _ = write_atomic(&order_file(), &json);
   }
   *ORDER.lock().unwrap() = Some(list);
 }

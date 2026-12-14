@@ -24,6 +24,11 @@ fn base_name(s: &str) -> String {
   s.rsplit('\\').next().unwrap_or(s).to_lowercase()
 }
 
+/// The shared host of UWP windows: never an app's own exe.
+fn is_frame_host(exe: &str) -> bool {
+  base_name(exe) == "applicationframehost.exe"
+}
+
 /// `^[a-z]:\\.*\.exe$` (case-insensitive).
 fn is_exe_path(s: &str) -> bool {
   is_drive_path(s) && s.len() >= 7 && s.to_lowercase().ends_with(".exe")
@@ -77,9 +82,12 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
         ""
       };
       // A browser pin must not take its web apps (PWAs) by exe, nor a PWA pin the browser.
+      // ApplicationFrameHost.exe hosts every UWP app (it is the exe of a minimized one): by exe
+      // it would pull all of them under one pin.
       let by_exe = !pin_exe.is_empty()
         && !exe.is_empty()
         && base_name(exe) == base_name(pin_exe)
+        && !is_frame_host(exe)
         && !is_web_app(app_id, exe)
         && !is_web_app(&p.app_id, pin_exe);
       if *app_id == p.app_id || by_exe {
@@ -296,6 +304,16 @@ mod tests {
     let g = build_groups(&pins, &ws);
     assert_eq!(g.len(), 1);
     assert!(g[0].running);
+  }
+
+  #[test]
+  fn frame_host_exe_never_matches_by_exe() {
+    let afh = "C:\\Windows\\System32\\ApplicationFrameHost.exe";
+    let pins = [pin("c", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", &afh.to_lowercase())];
+    let ws = [win(1, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", afh, false), win(2, "Microsoft.Photos_8wekyb3d8bbwe!App", afh, false)];
+    let g = build_groups(&pins, &ws);
+    assert_eq!(g.len(), 2);
+    assert_eq!(g[0].windows.iter().map(|w| w.hwnd).collect::<Vec<_>>(), vec![1]);
   }
 
   #[test]
