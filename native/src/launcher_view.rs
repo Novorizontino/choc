@@ -916,7 +916,7 @@ pub fn install(win: &LauncherWindow) {
   });
   let power_items: Vec<CtxItem> = power_menu_items()
     .into_iter()
-    .map(|(label, glyph)| CtxItem { label: label.into(), glyph: glyph.into(), sep: false, danger: false, disabled: false })
+    .map(|(label, glyph)| CtxItem { label: label.into(), glyph: glyph.into(), ..Default::default() })
     .collect();
   win.set_power_items(ModelRc::new(VecModel::from(power_items)));
   win.on_power_clicked(|| {

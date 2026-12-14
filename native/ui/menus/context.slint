@@ -1,5 +1,5 @@
 import { PopupSurface } from "../widgets/popup-surface.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { MenuKeys } from "parts.slint";
 import { CtxItem, CtxList } from "../widgets/context-menu.slint";
 
@@ -33,6 +33,29 @@ export component ContextMenuWindow inherits Window {
     callback key(int);
     callback hovered(int);
     callback chosen(int);
+    // Drill-in: a submenu level shows `back-label` as a clickable "‹ label" header and replaces
+    // the heading; `has-check` reserves the check column.
+    in property <bool> back-open: false;
+    in property <string> back-label;
+    in property <bool> has-check: false;
+    callback back();
+
+    // Level slide (like quick.slint `go`): `slide` snaps `slide-t` to 0 and then sets it to 1, an
+    // assignment animates from the current value. dir 1: the new level comes from the right.
+    property <bool> slide-snap: false;
+    property <float> slide-t: 1;
+    property <float> slide-dir: 1;
+    animate slide-t {
+        duration: root.slide-snap ? 0ms : Theme.page-time;
+        easing: Curves.enter;
+    }
+    public function slide(dir: int) {
+        root.slide-snap = true;
+        root.slide-t = 0;
+        root.slide-snap = false;
+        root.slide-dir = dir;
+        root.slide-t = 1;
+    }
 
     public function focus-panel() {
         fs.focus();
@@ -50,9 +73,44 @@ export component ContextMenuWindow inherits Window {
             gel: root.gel-backdrop;
             from-x: root.enter-dx;
             from-y: root.enter-dy;
-            VerticalLayout {
+            pager := Rectangle {
+              x: (1 - root.slide-t) * 16px * root.slide-dir;
+              opacity: root.slide-t;
+              VerticalLayout {
                 padding: 5px;
                 spacing: 0;
+                if root.back-open: Rectangle {
+                    height: 36px;
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width;
+                        height: parent.height - 4px;
+                        border-radius: 6px;
+                        background: back-touch.has-hover ? Theme.hover : transparent;
+                    }
+                    back-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.back(); }
+                    }
+                    Text {
+                        x: 10px;
+                        width: parent.width - 22px;
+                        height: parent.height - 4px;
+                        text: "‹  " + root.back-label;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        y: parent.height - 1px;
+                        height: 1px;
+                        background: Theme.line;
+                    }
+                }
                 if root.heading != "": Rectangle {
                     height: 36px;
                     HorizontalLayout {
@@ -87,9 +145,11 @@ export component ContextMenuWindow inherits Window {
                 CtxList {
                     items: root.items;
                     sel: root.sel;
+                    has-check: root.has-check;
                     hovered(i) => { root.hovered(i); }
                     chosen(i) => { root.chosen(i); }
                 }
+              }
             }
         }
     }

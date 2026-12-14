@@ -6,6 +6,11 @@
 //! over the disabled rows), Enter / Space activate, Esc closes, Left / Right go to the menu
 //! beside (`Menu::on_side`, the menu bar's); a click outside closes it (focus loss).
 //!
+//! Rows can carry a shortcut text (`accel`), a check mark / radio dot, and a `submenu`: activating
+//! such a row (click, Enter, Right, or resting the pointer on it) drills in: the content is replaced
+//! by the submenu under a "back" header, sliding in from the right; Left, Esc or the header go
+//! back to the parent row. Submenus nest (a stack of `Frame`s, see `Drill`).
+//!
 //! The bar's app buttons use it for their right-click menu, the mac menu bar for its menus: those
 //! also switch in place (`switch`) and follow a press-drag-release from their title (`track_press`).
 //! UI thread only.
@@ -29,13 +34,25 @@ pub const SEP_H: f32 = 9.0;
 pub const PAD: f32 = 5.0;
 pub const HEADING_H: f32 = 36.0;
 pub const WIDTH: f32 = 220.0;
+/// The widest a menu grows to fit its labels and shortcuts.
+pub const MAX_WIDTH: f32 = 360.0;
+
+/// Rough text widths at the row's 13 px (labels) and 12 px (shortcuts), logical px per char. Slint
+/// can't measure text from Rust, and a slightly generous estimate only costs a few px of air.
+const CHAR_W: f32 = 7.0;
+const ACCEL_CHAR_W: f32 = 6.5;
+/// How long the pointer rests on a submenu row before it opens.
+const SUB_DELAY: Duration = Duration::from_millis(250);
 
 /// How often a press-drag from a menu title looks at the pointer (only while the button is down).
 const DRAG_EVERY: Duration = Duration::from_millis(16);
 
 /// One entry. `glyph`: a Glyph id or "pin" / "plus" / "close", empty for none; `sep`: a line
-/// above; `disabled`: shown dimmed, skipped by the keyboard, not clickable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// above; `disabled`: shown dimmed, skipped by the keyboard, not clickable. `accel`: shortcut text
+/// ("Ctrl+T"), right-aligned and dim. `checked` / `radio`: a check mark / a dot in a leading column
+/// (shown for every row once any row of the level has one). `submenu`: non-empty makes the row a
+/// drill-in (its own id is never chosen; the chosen submenu item reports its index in its level).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
   pub id: &'static str,
   pub label: String,
@@ -43,16 +60,25 @@ pub struct Item {
   pub sep: bool,
   pub danger: bool,
   pub disabled: bool,
+  pub accel: String,
+  pub checked: bool,
+  pub radio: bool,
+  pub submenu: Vec<Item>,
 }
 
 impl Item {
   pub fn new(id: &'static str, label: impl Into<String>, glyph: &'static str) -> Item {
-    Item { id, label: label.into(), glyph, sep: false, danger: false, disabled: false }
+    Item { id, label: label.into(), glyph, ..Item::default() }
+  }
+
+  /// Whether activating the row opens a submenu.
+  fn drills(&self) -> bool {
+    !self.disabled && !self.submenu.is_empty()
   }
 }
 
 /// A menu to show: heading (empty: none) with an optional icon, the entries, and what to do
-/// with the chosen entry (its id and its row index). `on_side`: Left (-1) / Right (+1) pressed
+/// with the chosen entry (its id and its row index in the level it was chosen from). `on_side`: Left (-1) / Right (+1) pressed
 /// in the menu (the menu bar opens the menu beside); None ignores those keys.
 pub struct Menu {
   pub heading: String,
@@ -68,10 +94,93 @@ pub fn menu_height(items: &[Item], heading: bool) -> f32 {
   PAD * 2.0 + if heading { HEADING_H } else { 0.0 } + rows
 }
 
+/// Width of the menu in logical px: `WIDTH` at least, grown to fit the widest row (label, leading
+/// columns, shortcut, chevron) or the header text, `MAX_WIDTH` at most.
+pub fn menu_width(items: &[Item], header: &str) -> f32 {
+  let has_check = items.iter().any(|i| i.checked || i.radio);
+  let rows = items.iter().map(|i| {
+    // Paddings 10 + 12, then each column with its 10 px gap.
+    let mut w = 22.0 + i.label.chars().count() as f32 * CHAR_W;
+    if has_check {
+      w += 26.0;
+    }
+    if !i.glyph.is_empty() {
+      w += 26.0;
+    }
+    if !i.accel.is_empty() {
+      w += 24.0 + i.accel.chars().count() as f32 * ACCEL_CHAR_W;
+    }
+    if !i.submenu.is_empty() {
+      w += 20.0;
+    }
+    w
+  });
+  // The header is bold and may hold an icon or a back chevron.
+  let head = if header.is_empty() { 0.0 } else { 60.0 + header.chars().count() as f32 * 7.5 };
+  (rows.fold(head, f32::max) + PAD * 2.0).clamp(WIDTH, MAX_WIDTH)
+}
+
+/// The levels of a menu with submenus: `cur` is on screen, `stack` the parents it was drilled from.
+#[derive(Default)]
+struct Drill {
+  cur: Vec<Item>,
+  stack: Vec<Frame>,
+}
+
+/// A parent level: its rows, the row that was drilled into, and that row's label (the header).
+struct Frame {
+  items: Vec<Item>,
+  sel: usize,
+  title: String,
+}
+
+impl Drill {
+  fn reset(&mut self, items: Vec<Item>) {
+    self.cur = items;
+    self.stack.clear();
+  }
+
+  fn depth(&self) -> usize {
+    self.stack.len()
+  }
+
+  /// The label of the row the level on screen was drilled from (None at the top).
+  fn title(&self) -> Option<&str> {
+    self.stack.last().map(|f| f.title.as_str())
+  }
+
+  fn has_sub(&self, i: usize) -> bool {
+    self.cur.get(i).is_some_and(Item::drills)
+  }
+
+  /// Drills into row `i`'s submenu. False when the row has none (or is disabled).
+  fn push(&mut self, i: usize) -> bool {
+    if !self.has_sub(i) {
+      return false;
+    }
+    let sub = self.cur[i].submenu.clone();
+    let title = self.cur[i].label.clone();
+    let items = std::mem::replace(&mut self.cur, sub);
+    self.stack.push(Frame { items, sel: i, title });
+    true
+  }
+
+  /// Goes back one level; returns the parent row to highlight (None at the top).
+  fn pop(&mut self) -> Option<usize> {
+    let f = self.stack.pop()?;
+    self.cur = f.items;
+    Some(f.sel)
+  }
+}
+
+fn enabled_of(items: &[Item]) -> Vec<bool> {
+  items.iter().map(|i| !i.disabled).collect()
+}
+
 /// The row under `(x, y)` logical px from the menu window's top-left (None: padding, heading,
-/// a separator, or outside).
-pub fn row_at(items: &[Item], heading: bool, x: f32, y: f32) -> Option<usize> {
-  if !(PAD..WIDTH - PAD).contains(&x) {
+/// a separator, or outside). `width`: the menu's width.
+pub fn row_at(items: &[Item], heading: bool, width: f32, x: f32, y: f32) -> Option<usize> {
+  if !(PAD..width - PAD).contains(&x) {
     return None;
   }
   let mut top = PAD + if heading { HEADING_H } else { 0.0 };
@@ -163,8 +272,14 @@ struct View {
   model: Rc<VecModel<CtxItem>>,
   /// The highlighted row (keyboard or pointer), None until one is picked.
   sel: Cell<Option<usize>>,
-  /// Which rows of the menu on screen can be chosen.
+  /// Which rows of the level on screen can be chosen.
   enabled: RefCell<Vec<bool>>,
+  /// The level on screen and the parents above it.
+  drill: RefCell<Drill>,
+  /// Width of the window now (logical px), for hit testing.
+  width: Cell<f32>,
+  /// Opens the submenu the pointer rests on.
+  sub: Timer,
   /// The menu being shown (or about to be).
   menu: RefCell<Option<Menu>>,
   /// Who asked for the last menu shown (`show_for`), empty for `show`.
@@ -199,10 +314,22 @@ impl View {
 
   fn key(&self, code: i32) {
     let Some(key) = Key::from_code(code) else { return };
+    let depth = self.drill.borrow().depth();
+    match key {
+      Key::Left | Key::Escape if depth > 0 => return self.back(),
+      Key::Right => {
+        let i = self.sel.get().filter(|&i| self.drill.borrow().has_sub(i));
+        if let Some(i) = i {
+          return self.drill_in(i, true);
+        }
+      }
+      _ => {}
+    }
     if let Key::Left | Key::Right = key {
-      // Cloned out: the handler replaces the menu (`switch`).
+      // The menu bar's neighbour switch: top level only. Cloned out: the handler replaces the menu
+      // (`switch`).
       let side = self.menu.borrow().as_ref().and_then(|m| m.on_side.clone());
-      if let Some(side) = side {
+      if let (Some(side), 0) = (side, depth) {
         side(if key == Key::Left { -1 } else { 1 });
       }
       return;
@@ -213,18 +340,30 @@ impl View {
         self.sel.set(Some(i));
         self.push_sel();
       }
+      Out::Activate(i) if self.drill.borrow().has_sub(i) => self.drill_in(i, true),
       Out::Activate(i) => self.choose(i),
       Out::Close => popups::hide(PopupKind::ContextMenu, false),
       Out::None | Out::Delete(_) => {}
     }
   }
 
-  /// The pointer is over row `i` (None: over no row). A disabled row is not highlighted.
+  /// The pointer is over row `i` (None: over no row). A disabled row is not highlighted; resting
+  /// on a submenu row opens it after `SUB_DELAY`.
   fn hover(&self, i: Option<usize>) {
     let i = i.filter(|&i| self.enabled.borrow().get(i) == Some(&true));
     if i != self.sel.get() {
       self.sel.set(i);
       self.push_sel();
+      self.sub.stop();
+      if let Some(i) = i.filter(|&i| self.drill.borrow().has_sub(i)) {
+        self.sub.start(TimerMode::SingleShot, SUB_DELAY, move || {
+          with_view(|v| {
+            if v.sel.get() == Some(i) {
+              v.drill_in(i, false);
+            }
+          });
+        });
+      }
     }
   }
 
@@ -232,39 +371,88 @@ impl View {
     if self.enabled.borrow().get(i) != Some(&true) {
       return;
     }
+    if self.drill.borrow().has_sub(i) {
+      return self.drill_in(i, false);
+    }
+    let Some(id) = self.drill.borrow().cur.get(i).map(|it| it.id) else { return };
     let Some(menu) = self.menu.borrow_mut().take() else { return };
-    let Some(id) = menu.items.get(i).map(|it| it.id) else { return };
     popups::hide(PopupKind::ContextMenu, false);
     (menu.on_choose)(id, i);
   }
 
-  /// Puts the pending menu on the window and sizes it.
+  /// Drills into row `i`'s submenu; `first`: highlight its first row (keyboard).
+  fn drill_in(&self, i: usize, first: bool) {
+    if !self.drill.borrow_mut().push(i) {
+      return;
+    }
+    let sel = if first { next_enabled(&enabled_of(&self.drill.borrow().cur), None, 1) } else { None };
+    self.apply(sel, Some(1));
+  }
+
+  /// Back to the parent level, its drilled row highlighted.
+  fn back(&self) {
+    let Some(sel) = self.drill.borrow_mut().pop() else { return };
+    self.apply(Some(sel), Some(-1));
+  }
+
+  /// Puts the pending menu (top level) on the window and sizes it.
   fn fill(&self) {
+    let items = match self.menu.borrow().as_ref() {
+      Some(m) => m.items.clone(),
+      None => return,
+    };
+    let sel = if self.first.take() { next_enabled(&enabled_of(&items), None, 1) } else { None };
+    self.drill.borrow_mut().reset(items);
+    self.apply(sel, None);
+  }
+
+  /// Shows the level on screen (`drill.cur`) with `sel` highlighted and resizes the window to it.
+  /// `slide`: 1 / -1 plays the drill animation from the right / left.
+  fn apply(&self, sel: Option<usize>, slide: Option<i32>) {
     let Some(win) = self.win.upgrade() else { return };
-    let menu = self.menu.borrow();
-    let Some(menu) = menu.as_ref() else { return };
-    let rows: Vec<CtxItem> = menu
-      .items
-      .iter()
-      .map(|i| CtxItem {
-        label: i.label.as_str().into(),
-        glyph: i.glyph.into(),
-        sep: i.sep,
-        danger: i.danger,
-        disabled: i.disabled,
-      })
-      .collect();
-    self.model.set_vec(rows);
-    win.set_heading(menu.heading.as_str().into());
-    win.set_heading_has_icon(menu.icon.is_some());
-    win.set_heading_icon(menu.icon.clone().unwrap_or_default());
-    win.set_content_w(WIDTH);
-    win.set_content_h(menu_height(&menu.items, !menu.heading.is_empty()));
-    let enabled: Vec<bool> = menu.items.iter().map(|i| !i.disabled).collect();
-    let sel = if self.first.take() { next_enabled(&enabled, None, 1) } else { None };
-    *self.enabled.borrow_mut() = enabled;
+    self.sub.stop();
+    {
+      let drill = self.drill.borrow();
+      let menu = self.menu.borrow();
+      let (heading, icon) = menu.as_ref().map_or(("", None), |m| (m.heading.as_str(), m.icon.clone()));
+      let nested = drill.depth() > 0;
+      let heading = if nested { "" } else { heading };
+      let rows: Vec<CtxItem> = drill
+        .cur
+        .iter()
+        .map(|i| CtxItem {
+          label: i.label.as_str().into(),
+          glyph: i.glyph.into(),
+          sep: i.sep,
+          danger: i.danger,
+          disabled: i.disabled,
+          accel: i.accel.as_str().into(),
+          checked: i.checked,
+          radio: i.radio,
+          has_sub: !i.submenu.is_empty(),
+        })
+        .collect();
+      self.model.set_vec(rows);
+      let back = drill.title().unwrap_or("");
+      win.set_back_open(nested);
+      win.set_back_label(back.into());
+      win.set_heading(heading.into());
+      win.set_heading_has_icon(!nested && icon.is_some());
+      win.set_heading_icon(if nested { Image::default() } else { icon.unwrap_or_default() });
+      win.set_has_check(drill.cur.iter().any(|i| i.checked || i.radio));
+      let w = menu_width(&drill.cur, if nested { back } else { heading });
+      self.width.set(w);
+      win.set_content_w(w);
+      win.set_content_h(menu_height(&drill.cur, nested || !heading.is_empty()));
+      *self.enabled.borrow_mut() = enabled_of(&drill.cur);
+    }
     self.sel.set(sel);
     self.push_sel();
+    if let Some(dir) = slide {
+      win.invoke_slide(dir);
+      // The height changed: a menu above its button grows upward.
+      popups::reposition(PopupKind::ContextMenu);
+    }
   }
 
   /// One tick of a press-drag: highlights the row under the pointer; on release runs it, keeps
@@ -281,11 +469,10 @@ impl View {
     let menu_area = Area { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
     let row = if menu_area.contains(p) {
       let scale = self.win.upgrade().map_or(1.0, |w| w.window().scale_factor());
-      let menu = self.menu.borrow();
-      menu.as_ref().and_then(|m| {
-        let (x, y) = ((p.0 - rect.left) as f32 / scale, (p.1 - rect.top) as f32 / scale);
-        row_at(&m.items, !m.heading.is_empty(), x, y)
-      })
+      let drill = self.drill.borrow();
+      let heading = drill.depth() > 0 || self.menu.borrow().as_ref().is_some_and(|m| !m.heading.is_empty());
+      let (x, y) = ((p.0 - rect.left) as f32 / scale, (p.1 - rect.top) as f32 / scale);
+      row_at(&drill.cur, heading, self.width.get(), x, y)
     } else {
       None
     };
@@ -312,6 +499,9 @@ pub fn install(win: &ContextMenuWindow) {
     model,
     sel: Cell::new(None),
     enabled: RefCell::new(Vec::new()),
+    drill: RefCell::new(Drill::default()),
+    width: Cell::new(WIDTH),
+    sub: Timer::default(),
     menu: RefCell::new(None),
     owner: RefCell::new(String::new()),
     first: Cell::new(false),
@@ -328,6 +518,9 @@ pub fn install(win: &ContextMenuWindow) {
   });
   win.on_chosen(|i| {
     with_view(|v| v.choose(i.max(0) as usize));
+  });
+  win.on_back(|| {
+    with_view(|v| v.back());
   });
 }
 
@@ -439,6 +632,7 @@ pub fn hidden() {
   with_view(|v| {
     v.menu.borrow_mut().take();
     v.drag.stop();
+    v.sub.stop();
   });
   if let Some(f) = ON_CLOSED.with(|c| c.borrow().clone()) {
     Timer::single_shot(Duration::ZERO, move || f());
@@ -517,13 +711,71 @@ mod tests {
   #[test]
   fn row_under_the_pointer_skips_padding_heading_and_separators() {
     let it = items(&[false, true]);
-    assert_eq!(row_at(&it, false, 50.0, 2.0), None);
-    assert_eq!(row_at(&it, false, 50.0, PAD + 1.0), Some(0));
-    assert_eq!(row_at(&it, false, 50.0, PAD + ROW_H + 4.0), None);
-    assert_eq!(row_at(&it, false, 50.0, PAD + ROW_H + SEP_H + 1.0), Some(1));
-    assert_eq!(row_at(&it, false, 50.0, PAD + 2.0 * ROW_H + SEP_H + 1.0), None);
-    assert_eq!(row_at(&it, true, 50.0, PAD + 1.0), None);
-    assert_eq!(row_at(&it, true, 50.0, PAD + HEADING_H + 1.0), Some(0));
-    assert_eq!(row_at(&it, false, 1.0, PAD + 1.0), None);
+    let w = WIDTH;
+    assert_eq!(row_at(&it, false, w, 50.0, 2.0), None);
+    assert_eq!(row_at(&it, false, w, 50.0, PAD + 1.0), Some(0));
+    assert_eq!(row_at(&it, false, w, 50.0, PAD + ROW_H + 4.0), None);
+    assert_eq!(row_at(&it, false, w, 50.0, PAD + ROW_H + SEP_H + 1.0), Some(1));
+    assert_eq!(row_at(&it, false, w, 50.0, PAD + 2.0 * ROW_H + SEP_H + 1.0), None);
+    assert_eq!(row_at(&it, true, w, 50.0, PAD + 1.0), None);
+    assert_eq!(row_at(&it, true, w, 50.0, PAD + HEADING_H + 1.0), Some(0));
+    assert_eq!(row_at(&it, false, w, 1.0, PAD + 1.0), None);
+  }
+
+  fn sub_items() -> Vec<Item> {
+    let leaf = |id, d| Item { disabled: d, ..Item::new(id, id, "") };
+    let deep = Item { submenu: vec![leaf("deep-a", false)], ..Item::new("deep", "Deep", "") };
+    vec![
+      leaf("a", false),
+      Item { submenu: vec![leaf("s0", true), leaf("s1", false), deep], ..Item::new("sub", "Mais", "") },
+      Item { submenu: vec![leaf("x", false)], disabled: true, ..Item::new("off", "Off", "") },
+    ]
+  }
+
+  #[test]
+  fn drill_pushes_pops_and_restores_the_parent_row() {
+    let mut d = Drill::default();
+    d.reset(sub_items());
+    assert!(!d.has_sub(0));
+    assert!(!d.push(0));
+    assert!(!d.push(2), "a disabled submenu row does not open");
+    assert!(!d.push(9));
+    assert!(d.push(1));
+    assert_eq!((d.depth(), d.title()), (1, Some("Mais")));
+    assert_eq!(d.cur.len(), 3);
+    assert!(d.push(2));
+    assert_eq!((d.depth(), d.title()), (2, Some("Deep")));
+    assert_eq!(d.cur[0].id, "deep-a");
+    assert_eq!(d.pop(), Some(2));
+    assert_eq!(d.cur[1].id, "s1");
+    assert_eq!(d.pop(), Some(1));
+    assert_eq!((d.depth(), d.title(), d.cur.len()), (0, None, 3));
+    assert_eq!(d.pop(), None);
+  }
+
+  #[test]
+  fn nav_skips_disabled_rows_inside_a_submenu() {
+    let mut d = Drill::default();
+    d.reset(sub_items());
+    d.push(1);
+    let en = enabled_of(&d.cur);
+    assert_eq!(en, [false, true, true]);
+    assert_eq!(next_enabled(&en, None, 1), Some(1));
+    assert_eq!(next_enabled(&en, Some(2), 1), Some(1));
+    assert_eq!(next_enabled(&en, Some(1), -1), Some(2));
+  }
+
+  #[test]
+  fn width_fits_labels_and_shortcuts_within_limits() {
+    assert_eq!(menu_width(&items(&[false]), ""), WIDTH);
+    let long = Item { accel: "Ctrl+Shift+Alt+Del".into(), ..Item::new("x", "Uma opcao com nome comprido", "") };
+    let w = menu_width(std::slice::from_ref(&long), "");
+    assert!(w > WIDTH && w <= MAX_WIDTH, "{w}");
+    let huge = Item { label: "x".repeat(200), ..long.clone() };
+    assert_eq!(menu_width(&[huge], ""), MAX_WIDTH);
+    let plain = Item::new("x", "Uma opcao com nome comprido", "");
+    assert!(menu_width(&[long], "") > menu_width(std::slice::from_ref(&plain), ""));
+    let checked = Item { checked: true, ..plain.clone() };
+    assert!(menu_width(&[checked], "") >= menu_width(&[plain], ""));
   }
 }
