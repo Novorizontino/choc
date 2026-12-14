@@ -1,3 +1,4 @@
+import { Press, PressFill } from "../widgets/press.slint";
 // First-run tour: a few steps with the basic settings, shown in the settings window instead of
 // the navigation and pages (Ctl.wizard >= 0). Every choice is applied at once through the same
 // keyed callbacks as the pages; only "start with Windows" waits for "Concluir".
@@ -121,6 +122,13 @@ component StyleCard inherits Rectangle {
     background: root.selected ? Theme.accent.with-alpha(0.16) : (ta.has-hover ? Theme.text.with-alpha(0.09) : Theme.text.with-alpha(0.06));
     border-width: root.selected ? 2px : 1px;
     border-color: root.selected ? Theme.accent : Theme.line;
+    transform-scale-x: ta.pressed ? Press.scale-big : 1;
+    transform-scale-y: ta.pressed ? Press.scale-big : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { Ctl.index-changed("barStyle", root.style); }
@@ -289,9 +297,9 @@ export component WelcomeView inherits Rectangle {
                                     for c[i] in Ctl.swatches: Dot {
                                         c: c;
                                         selected: Ctl.v.accent-idx == i;
-                                        transform-scale-x: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
-                                        transform-scale-y: sw.pressed ? 0.92 : sw.has-hover ? 1.12 : 1;
-                                        animate transform-scale-x, transform-scale-y { duration: Theme.dur-2; easing: ease-out; }
+                                        transform-scale-x: sw.pressed ? 0.94 : sw.has-hover ? 1.12 : 1;
+                                        transform-scale-y: sw.pressed ? 0.94 : sw.has-hover ? 1.12 : 1;
+                                        animate transform-scale-x, transform-scale-y { duration: sw.pressed ? Theme.press-time : Theme.dur-1; easing: sw.pressed ? ease-out : Curves.enter; }
                                         sw := TouchArea {
                                             mouse-cursor: pointer;
                                             clicked => { Ctl.index-changed("accent", i); }

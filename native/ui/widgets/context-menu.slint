@@ -1,3 +1,4 @@
+import { Press, PressFill } from "press.slint";
 import { Theme, Curves } from "../theme.slint";
 import { Glyph } from "../launcher/glyph.slint";
 import { PinIcon, PlusIcon, CloseIcon } from "icons.slint";
@@ -36,7 +37,12 @@ component CtxRow inherits Rectangle {
     background: root.red ? #c42b1c : root.selected ? Theme.hover : transparent;
     animate background { duration: Theme.dur-1; easing: ease-out; }
 
-    TouchArea {
+    PressFill {
+        pressed: ta.pressed && !root.item.disabled;
+        border-radius: root.border-radius;
+        tint: root.red ? #00000033 : Press.fill;
+    }
+    ta := TouchArea {
         mouse-cursor: root.item.disabled ? default : pointer;
         // Rust ignores a disabled row (no highlight, no choice): the hover still goes there, so
         // the row lit before goes dark.

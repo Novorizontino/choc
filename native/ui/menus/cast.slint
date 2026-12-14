@@ -1,5 +1,6 @@
+import { Press, PressFill } from "../widgets/press.slint";
 import { PopupSurface } from "../widgets/popup-surface.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Card } from "../quick/parts.slint";
 import { Glyph } from "../launcher/glyph.slint";
 import { MenuKeys, MenuRow, MenuTitle, ScrollList, Empty, Spinner, Link } from "parts.slint";
@@ -27,6 +28,13 @@ component SearchButton inherits Rectangle {
     border-width: 1px;
     border-color: Theme.line;
     animate background { duration: 120ms; }
+    transform-scale-x: ta.pressed ? Press.scale : 1;
+    transform-scale-y: ta.pressed ? Press.scale : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     Glyph {
         id: "update";
         size: 14px;

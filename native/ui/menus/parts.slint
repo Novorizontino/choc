@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Press, PressFill } from "../widgets/press.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Card } from "../quick/parts.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
 
@@ -63,7 +64,11 @@ export component MenuRow inherits Rectangle {
     border-color: root.selected ? Theme.accent.with-alpha(0.4) : transparent;
     animate background { duration: Theme.dur-1; easing: ease-out; }
 
-    TouchArea {
+    PressFill {
+        pressed: ta.pressed && !root.disabled;
+        border-radius: root.border-radius;
+    }
+    ta := TouchArea {
         mouse-cursor: root.disabled ? default : pointer;
         changed has-hover => { if (self.has-hover) { root.hovered(); } }
         clicked => { root.clicked(); }
@@ -165,6 +170,13 @@ export component Link inherits Rectangle {
     width: t.preferred-width + 16px;
     border-radius: 8px;
     background: ta.has-hover ? Card.bg : transparent;
+    transform-scale-x: ta.pressed ? Press.scale : 1;
+    transform-scale-y: ta.pressed ? Press.scale : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     t := Text {
         text: root.label;
         color: ta.has-hover ? Theme.text : Theme.muted;

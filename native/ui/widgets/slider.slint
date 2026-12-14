@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 
 // A horizontal slider (.range): 5 px track filled with the accent, 16 px round thumb. `value` is
 // 0..1 and one-way: the owner updates it from `changed`, so a dragged value can be kept or
@@ -59,7 +59,7 @@ export component Slider inherits Rectangle {
             border-color: Theme.accent.with-alpha(fs.has-focus || ta.has-hover ? 0.5 : 0.3);
             transform-scale-x: ta.pressed ? 0.94 : ta.has-hover ? 1.12 : 1;
             transform-scale-y: ta.pressed ? 0.94 : ta.has-hover ? 1.12 : 1;
-            animate transform-scale-x, transform-scale-y { duration: Theme.dur-1; easing: ease-out; }
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
         }
         ta := TouchArea {
             enabled: root.enabled;

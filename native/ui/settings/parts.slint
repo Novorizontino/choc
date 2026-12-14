@@ -1,5 +1,6 @@
+import { Press, PressFill } from "../widgets/press.slint";
 import { Ctl } from "state.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { Toggle } from "../widgets/toggle.slint";
 import { Segmented } from "../widgets/segmented.slint";
@@ -175,9 +176,13 @@ export component Btn inherits Rectangle {
     border-width: 1px;
     border-color: Theme.text.with-alpha(root.strong ? 0.22 : 0.12);
     animate background { duration: Theme.dur-2; }
-    transform-scale-x: ta.pressed && root.enabled ? 0.96 : 1;
-    transform-scale-y: ta.pressed && root.enabled ? 0.96 : 1;
-    animate transform-scale-x, transform-scale-y { duration: Theme.dur-1; easing: ease-out; }
+    transform-scale-x: ta.pressed && root.enabled ? Press.scale : 1;
+    transform-scale-y: ta.pressed && root.enabled ? Press.scale : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed && root.enabled ? Theme.press-time : Theme.dur-1; easing: ta.pressed && root.enabled ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed && root.enabled;
+        border-radius: root.border-radius;
+    }
     txt := Text {
         text: root.label;
         color: Theme.text;

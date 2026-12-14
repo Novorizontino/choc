@@ -1,3 +1,4 @@
+import { Press } from "../widgets/press.slint";
 import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme, Curves } from "../theme.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
@@ -27,6 +28,8 @@ component TrayCell inherits Rectangle {
         border-radius: 8px;
         hovered: root.hovered || root.dragging;
         pressed: root.pressed;
+        // The icon is a bitmap: the cell keeps its size and the icon dips.
+        press-scale: false;
     }
     if root.item.has-icon: Image {
         x: (parent.width - self.width) / 2;
@@ -35,6 +38,8 @@ component TrayCell inherits Rectangle {
         height: 16px;
         source: root.item.icon;
         image-fit: contain;
+        opacity: root.pressed ? Press.dip : 1;
+        animate opacity { duration: root.pressed ? Theme.press-time : Theme.dur-1; easing: root.pressed ? ease-out : Curves.enter; }
     }
 }
 

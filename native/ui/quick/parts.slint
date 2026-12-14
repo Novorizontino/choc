@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Press, PressFill } from "../widgets/press.slint";
+import { Theme, Curves } from "../theme.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
 import { WifiBarsIcon } from "../widgets/icons.slint";
 import { ChevronRightIcon, LockIcon, EyeIcon } from "../widgets/icons-quick.slint";
@@ -45,6 +46,13 @@ export component PillBtn inherits Rectangle {
     border-width: 1px;
     border-color: Theme.line;
     animate background { duration: Theme.dur-2; easing: ease-in-out; }
+    transform-scale-x: ta.pressed && !root.disabled ? Press.scale : 1;
+    transform-scale-y: ta.pressed && !root.disabled ? Press.scale : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed && !root.disabled ? Theme.press-time : Theme.dur-1; easing: ta.pressed && !root.disabled ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed && !root.disabled;
+        border-radius: root.border-radius;
+    }
     txt := Text {
         text: root.label;
         color: Theme.text;
@@ -74,6 +82,9 @@ export component QTile inherits Rectangle {
     out property <color> ink: root.on ? Theme.on-accent : Theme.text;
     callback clicked();
     callback chevron-clicked();
+    // The pointer button is held on the tile or on its chevron.
+    property <bool> chev-down;
+    property <bool> down: ta.pressed || root.chev-down;
 
     height: 74px;
     border-radius: 14px;
@@ -82,6 +93,14 @@ export component QTile inherits Rectangle {
     border-width: root.on ? 0px : 1px;
     border-color: Theme.line;
     animate background { duration: Theme.dur-2; easing: ease-out; }
+    // A large vector surface: a lighter shrink.
+    transform-scale-x: root.down ? Press.scale-big : 1;
+    transform-scale-y: root.down ? Press.scale-big : 1;
+    animate transform-scale-x, transform-scale-y { duration: root.down ? Theme.press-time : Theme.dur-1; easing: root.down ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: root.down;
+        border-radius: root.border-radius;
+    }
 
     VerticalLayout {
         padding: 10px;
@@ -126,6 +145,7 @@ export component QTile inherits Rectangle {
         }
         cta := TouchArea {
             mouse-cursor: pointer;
+            changed pressed => { root.chev-down = self.pressed; }
             clicked => { root.chevron-clicked(); }
         }
     }
@@ -139,6 +159,10 @@ export component ItemRow inherits Rectangle {
     border-radius: 10px;
     background: ta.has-hover ? Card.bg-hover : transparent;
     animate background { duration: Theme.dur-2; easing: ease-out; }
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
@@ -215,13 +239,16 @@ component NetBody inherits VerticalLayout {
             }
             Rectangle {
                 width: 30px;
+                transform-scale-x: eye-ta.pressed ? Press.scale : 1;
+                transform-scale-y: eye-ta.pressed ? Press.scale : 1;
+                animate transform-scale-x, transform-scale-y { duration: eye-ta.pressed ? Theme.press-time : Theme.dur-1; easing: eye-ta.pressed ? ease-out : Curves.enter; }
                 EyeIcon {
                     size: 16px;
                     off: !root.show;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                 }
-                TouchArea {
+                eye-ta := TouchArea {
                     mouse-cursor: pointer;
                     clicked => { root.show = !root.show; }
                 }

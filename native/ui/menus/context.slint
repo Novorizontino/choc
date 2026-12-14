@@ -1,3 +1,4 @@
+import { Press, PressFill } from "../widgets/press.slint";
 import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme, Curves } from "../theme.slint";
 import { MenuKeys } from "parts.slint";
@@ -87,6 +88,10 @@ export component ContextMenuWindow inherits Window {
                         height: parent.height - 4px;
                         border-radius: 6px;
                         background: back-touch.has-hover ? Theme.hover : transparent;
+                        PressFill {
+                            pressed: back-touch.pressed;
+                            border-radius: parent.border-radius;
+                        }
                     }
                     back-touch := TouchArea {
                         mouse-cursor: pointer;

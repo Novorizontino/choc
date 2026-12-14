@@ -34,6 +34,8 @@ export global Theme {
     out property <duration> dur-1: motion ? 120ms : 0ms;
     out property <duration> dur-2: motion ? 200ms : 0ms;
     out property <duration> dur-3: motion ? 320ms : 0ms;
+    // Press feedback (widgets/press.slint): in is quick so a fast click still shows, out is dur-1.
+    out property <duration> press-time: motion ? 65ms : 0ms;
     out property <duration> hover-time: motion ? 200ms : 0ms;
     // Popup open and close (PopupSurface). The close is ~60% of the open; src/popups.rs hides
     // the OS window after `exit-time` (its EXIT_TIME must match).

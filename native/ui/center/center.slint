@@ -1,5 +1,6 @@
+import { Press, PressFill } from "../widgets/press.slint";
 import { PopupSurface } from "../widgets/popup-surface.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { Chip } from "../widgets/chip.slint";
 import { OverlayScrollbar } from "../widgets/scrollbar.slint";
@@ -90,6 +91,9 @@ component NCard inherits Rectangle {
         height: 22px;
         border-radius: 11px;
         background: xta.has-hover ? Theme.active : transparent;
+        transform-scale-x: xta.pressed ? Press.scale : 1;
+        transform-scale-y: xta.pressed ? Press.scale : 1;
+        animate transform-scale-x, transform-scale-y { duration: xta.pressed ? Theme.press-time : Theme.dur-1; easing: xta.pressed ? ease-out : Curves.enter; }
         opacity: hov.has-hover || xta.has-hover ? 1 : 0;
         animate opacity, background { duration: Theme.dur-2; easing: ease-out; }
         CloseIcon {
@@ -531,7 +535,11 @@ export component CenterWindow inherits Window {
                                         vertical-alignment: center;
                                     }
                                     // The title brings the calendar back to the current month.
-                                    TouchArea {
+                                    PressFill {
+                                        pressed: today-ta.pressed;
+                                        border-radius: 6px;
+                                    }
+                                    today-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => { root.cal-today(); }
                                     }

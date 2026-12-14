@@ -1,5 +1,6 @@
+import { Press, PressFill } from "../widgets/press.slint";
 import { PopupSurface } from "../widgets/popup-surface.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { WifiBarsIcon, EthernetIcon, GlobeOffIcon, SpeakerIcon, BatteryIcon, GearIcon } from "../widgets/icons.slint";
 import {
@@ -52,6 +53,13 @@ component Link inherits Rectangle {
     width: t.preferred-width + 16px;
     border-radius: 8px;
     background: ta.has-hover ? Card.bg : transparent;
+    transform-scale-x: ta.pressed ? Press.scale : 1;
+    transform-scale-y: ta.pressed ? Press.scale : 1;
+    animate transform-scale-x, transform-scale-y { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     t := Text {
         text: root.label;
         color: ta.has-hover ? Theme.text : Theme.muted;

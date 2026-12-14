@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Press, PressFill } from "../widgets/press.slint";
+import { Theme, Curves } from "../theme.slint";
 import { LRow } from "types.slint";
 import { RowIcon } from "row-icon.slint";
 
@@ -15,7 +16,14 @@ export component Tile inherits Rectangle {
     border-color: root.selected ? Theme.accent.with-alpha(0.4) : transparent;
     animate background { duration: Theme.dur-1; easing: ease-out; }
 
+    PressFill {
+        pressed: ta.pressed;
+        border-radius: root.border-radius;
+    }
     VerticalLayout {
+        // The icon is a bitmap: no scale, it dips.
+        opacity: ta.pressed ? Press.dip : 1;
+        animate opacity { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
         padding-top: 10px;
         padding-left: 4px;
         padding-right: 4px;
@@ -37,7 +45,7 @@ export component Tile inherits Rectangle {
             overflow: elide;
         }
     }
-    TouchArea {
+    ta := TouchArea {
         mouse-cursor: pointer;
         changed has-hover => { if (self.has-hover) { root.hovered(); } }
         pointer-event(e) => {

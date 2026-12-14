@@ -1,0 +1,32 @@
+import { Theme, Curves } from "../theme.slint";
+
+// The shared press feedback. Every clickable element reacts while the pointer button is held:
+//  - in `Theme.press-time` (ease-out), out in `Theme.dur-1` (`Curves.enter`), so a quick click
+//    still shows a tap and the release is softer;
+//  - the fill deepens (`PressFill`), on rows, tiles, menu items and bare icon buttons;
+//  - vector-only elements may also shrink (`Press.scale`, `Press.scale-big` for large surfaces);
+//  - anything holding an `Image` is never scaled (the software renderer scales bitmaps by nearest
+//    neighbour and they turn jagged): fill plus a dip to `Press.dip` of the content's opacity.
+// Elements animate their own scale / opacity with the same duration and easing:
+//   animate transform-scale-x, transform-scale-y {
+//       duration: pressed ? Theme.press-time : Theme.dur-1;
+//       easing: pressed ? ease-out : Curves.enter;
+//   }
+export global Press {
+    out property <color> fill: Theme.text.with-alpha(0.10);
+    out property <float> scale: 0.97;
+    out property <float> scale-big: 0.98;
+    out property <float> dip: 0.85;
+}
+
+// A wash over its parent while `pressed`; give it `border-radius: parent.border-radius`.
+export component PressFill inherits Rectangle {
+    in property <bool> pressed;
+    in property <color> tint: Press.fill;
+    background: root.tint;
+    opacity: root.pressed ? 1 : 0;
+    animate opacity {
+        duration: root.pressed ? Theme.press-time : Theme.dur-1;
+        easing: root.pressed ? ease-out : Curves.enter;
+    }
+}

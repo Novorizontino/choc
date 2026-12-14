@@ -1,4 +1,5 @@
-import { Theme } from "../theme.slint";
+import { Press, PressFill } from "../widgets/press.slint";
+import { Theme, Curves } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
 import { BarLook } from "look.slint";
@@ -70,10 +71,18 @@ export component AppButton inherits GlassSurface {
     // the screen interior.
     property <length> lift-anim: root.lift;
     animate lift-anim {
-        duration: root.pressed ? (Theme.motion ? 60ms : 0ms) : Theme.dur-2;
+        duration: root.pressed ? Theme.press-time : Theme.dur-2;
         easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
     }
+    // Bare looks have no fill of their own: the press washes the cell.
+    if root.look != 0: PressFill {
+        pressed: root.pressed;
+        border-radius: root.border-radius;
+    }
     icon-box := Rectangle {
+        // Never scaled (a bitmap): the icon dips instead.
+        opacity: root.pressed ? Press.dip : 1;
+        animate opacity { duration: root.pressed ? Theme.press-time : Theme.dur-1; easing: root.pressed ? ease-out : Curves.enter; }
         x: root.look == 2
             ? root.snap-x(root.vertical ? (root.edge == 2 ? parent.width - BarLook.dock-m - self.width : BarLook.dock-m) : (parent.width - self.width) / 2)
             : root.snap-x((parent.width - self.width) / 2 + (root.vertical ? (root.edge == 2 ? -root.lift-anim : root.lift-anim) : 0px));

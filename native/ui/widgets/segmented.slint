@@ -1,3 +1,4 @@
+import { Press, PressFill } from "press.slint";
 import { Theme } from "../theme.slint";
 
 // A radio-group segmented control (.seg): a pill with one highlighted option. Arrow keys move
@@ -43,6 +44,11 @@ export component Segmented inherits Rectangle {
                     font-weight: 550;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                }
+                PressFill {
+                    pressed: ta.pressed;
+                    border-radius: parent.border-radius;
+                    tint: i == root.current ? #00000026 : Press.fill;
                 }
                 ta := TouchArea {
                     mouse-cursor: pointer;

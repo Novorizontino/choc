@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 
 // A switch (.switch): 40x22 pill, accent when on, 16 px thumb that slides. One-way like Slider:
 // the owner flips `checked` from `toggled`.
@@ -27,13 +27,14 @@ export component Toggle inherits Rectangle {
             reject
         }
         Rectangle {
-            x: root.checked ? 21px : 2px;
+            // Stretches while pressed, towards the middle when it is on (stays inside the track).
+            x: root.checked ? (ta.pressed ? 17px : 21px) : 2px;
             y: 2px;
             width: ta.pressed ? 20px : 16px;
             height: 16px;
             border-radius: 8px;
             background: #fcfcfc;
-            animate x, width { duration: Theme.dur-1; easing: ease-out; }
+            animate x, width { duration: ta.pressed ? Theme.press-time : Theme.dur-1; easing: ta.pressed ? ease-out : Curves.enter; }
         }
         ta := TouchArea {
             enabled: root.enabled;
