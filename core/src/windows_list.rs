@@ -717,6 +717,18 @@ pub fn minimize_window(hwnd: isize) {
   }
 }
 
+/// Restores the window from minimized or maximized, without bringing it to the front.
+pub fn restore_window(hwnd: isize) {
+  unsafe {
+    let _ = ShowWindowAsync(crate::hwnd(hwnd), SW_RESTORE);
+  }
+}
+
+/// Whether the window is minimized.
+pub fn is_minimized(hwnd: isize) -> bool {
+  unsafe { IsIconic(crate::hwnd(hwnd)).as_bool() }
+}
+
 /// Whether the window is maximized.
 pub fn is_maximized(hwnd: isize) -> bool {
   unsafe { IsZoomed(crate::hwnd(hwnd)).as_bool() }
@@ -853,6 +865,134 @@ pub fn read_lnk(lnk: &str) -> Option<LnkInfo> {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// End task, run as administrator
+
+/// Processes "Finalizar tarefa" never ends: the shell and the hosts other apps' windows share
+/// (ending ApplicationFrameHost would close every UWP window), and Windows' own core processes.
+const PROTECTED_EXES: [&str; 14] = [
+  "explorer.exe",
+  "applicationframehost.exe",
+  "dwm.exe",
+  "csrss.exe",
+  "winlogon.exe",
+  "wininit.exe",
+  "services.exe",
+  "lsass.exe",
+  "smss.exe",
+  "svchost.exe",
+  "sihost.exe",
+  "shellexperiencehost.exe",
+  "startmenuexperiencehost.exe",
+  "textinputhost.exe",
+];
+
+/// The processes to end for windows whose (pid, exe) are `procs`: each once, never `own` (Choc)
+/// nor a protected one.
+pub fn end_task_plan(procs: &[(u32, String)], own: u32) -> Vec<u32> {
+  let mut out: Vec<u32> = Vec::new();
+  for (pid, exe) in procs {
+    let base = exe.rsplit('\\').next().unwrap_or(exe).to_ascii_lowercase();
+    if *pid != 0 && *pid != own && !PROTECTED_EXES.contains(&base.as_str()) && !out.contains(pid) {
+      out.push(*pid);
+    }
+  }
+  out
+}
+
+/// The pid of the CoreWindow of the packaged app `aumid`. A minimized UWP app's CoreWindow leaves
+/// its ApplicationFrameHost frame (it becomes a cloaked top-level window), so the frame has no
+/// child of the app's process to find it by.
+fn core_window_pid(aumid: &str) -> Option<u32> {
+  struct Ctx<'a> {
+    aumid: &'a str,
+    found: u32,
+  }
+  unsafe extern "system" fn cb(h: HWND, lp: LPARAM) -> BOOL {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let ctx = unsafe { &mut *(lp.0 as *mut Ctx) };
+    let mut buf = [0u16; 64];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    if String::from_utf16_lossy(&buf[..n.max(0) as usize]) == "Windows.UI.Core.CoreWindow" {
+      let pid = window_pid(h);
+      if process_aumid(pid).is_some_and(|a| a.eq_ignore_ascii_case(ctx.aumid)) {
+        ctx.found = pid;
+        return BOOL(0);
+      }
+    }
+    BOOL(1)
+  }
+  let mut ctx = Ctx { aumid, found: 0 };
+  unsafe {
+    let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut _ as isize));
+  }
+  (ctx.found != 0).then_some(ctx.found)
+}
+
+/// The process behind window `hwnd` of app `app_id` and its exe: for a UWP frame, the app's own
+/// process (None when it can't be found: the frame host itself is never the answer).
+fn app_process(hwnd: isize, app_id: &str) -> Option<(u32, String)> {
+  let h = crate::hwnd(hwnd);
+  let host = window_pid(h);
+  let exe = process_path(host).unwrap_or_default();
+  if !exe.to_ascii_lowercase().ends_with("\\applicationframehost.exe") {
+    return Some((host, exe));
+  }
+  let pid = uwp_child_pid(h, host).or_else(|| core_window_pid(app_id))?;
+  Some((pid, process_path(pid).unwrap_or_default()))
+}
+
+/// "Finalizar tarefa": ends the processes of the windows `hwnds` of app `app_id` at once, like
+/// the taskbar's End task (no WM_CLOSE first). Processes Choc can't open (elevated, system) and
+/// the protected ones are left alone. Returns how many were ended. Blocking.
+pub fn end_task(hwnds: &[isize], app_id: &str) -> usize {
+  use windows::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+  let procs: Vec<(u32, String)> = hwnds.iter().filter_map(|h| app_process(*h, app_id)).collect();
+  let mut ended = 0;
+  for pid in end_task_plan(&procs, own_pid()) {
+    let Ok(p) = (unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }) else {
+      log::info!("[windows] end task: can't open process {pid}");
+      continue;
+    };
+    if unsafe { TerminateProcess(p, 1) }.is_ok() {
+      ended += 1;
+    }
+    unsafe {
+      let _ = CloseHandle(p);
+    }
+  }
+  ended
+}
+
+/// Whether "Finalizar tarefa" could end at least one process of these windows (not only shell
+/// or protected processes). Cheap: no handle opened beyond a query.
+pub fn can_end_task(hwnds: &[isize], app_id: &str) -> bool {
+  let procs: Vec<(u32, String)> = hwnds.iter().filter_map(|h| app_process(*h, app_id)).collect();
+  !end_task_plan(&procs, own_pid()).is_empty()
+}
+
+/// "Executar como administrador": starts `exe` elevated (the consent prompt shows). Blocking.
+pub fn run_as_admin(exe: &str) -> Result<(), String> {
+  let dir = parent_dir(exe);
+  if crate::shellexec::open_verb(exe, None, dir.as_deref(), "runas").is_ok() {
+    return Ok(());
+  }
+  let file = wide(exe);
+  let dir_w = dir.as_deref().map(wide);
+  crate::allow_foreground();
+  let r = unsafe {
+    ShellExecuteW(
+      None,
+      w!("runas"),
+      PCWSTR(file.as_ptr()),
+      PCWSTR::null(),
+      dir_w.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+      SW_SHOWNORMAL,
+    )
+  };
+  if r.0 as isize > 32 { Ok(()) } else { Err(format!("ShellExecute runas failed ({})", r.0 as isize)) }
+}
+
 #[cfg(test)]
 mod tests {
   #[test]
@@ -890,6 +1030,20 @@ mod tests {
     assert!(super::is_web_app("MSEdge._crx_abcdef", edge));
     assert!(!super::is_web_app("MSEdge", edge));
     assert!(!super::is_web_app("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", r"c:\x\calc.exe"));
+  }
+
+  #[test]
+  fn end_task_skips_choc_the_shell_and_duplicates() {
+    let procs = vec![
+      (10, r"C:\apps\a.exe".to_string()),
+      (10, r"C:\apps\a.exe".to_string()),
+      (11, r"C:\Windows\explorer.exe".to_string()),
+      (12, r"C:\Windows\System32\ApplicationFrameHost.exe".to_string()),
+      (99, r"C:\choc\choc.exe".to_string()),
+      (0, String::new()),
+      (13, r"C:\apps\B.EXE".to_string()),
+    ];
+    assert_eq!(super::end_task_plan(&procs, 99), [10, 13]);
   }
 
   #[test]

@@ -1,0 +1,210 @@
+import { Press, PressFill } from "../widgets/press.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
+import { Theme, Curves } from "../theme.slint";
+import { CloseIcon } from "../widgets/icons.slint";
+
+// The window previews of an app button (src/previews.rs): one card per window of the group, its
+// live thumbnail drawn by DWM (src/thumbs.rs) in the empty slot each card leaves for it. DWM
+// draws above everything here, so nothing may overlap a slot: the title row (app icon, title,
+// close button) sits above it, the hover and active fills around it. A minimized window has no
+// live picture: its slot shows the app icon and "Minimizada" instead.
+//
+// The cards are placed by Rust (`x`, `y`, the sizes below), which also computes the thumbnails'
+// rectangles from the same numbers: keep CARD_PAD, TITLE_H and TITLE_GAP in src/previews.rs in
+// step with this file.
+export struct PreviewCard {
+    title: string,
+    minimized: bool,
+    // The window in front (its app's active window).
+    active: bool,
+    // Closing: fades out before Rust drops the card.
+    leaving: bool,
+    x: length,
+    y: length,
+}
+
+component Card inherits Rectangle {
+    in property <PreviewCard> card;
+    in property <bool> selected;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <length> thumb-w;
+    in property <length> thumb-h;
+    callback chosen();
+    callback close-window();
+
+    property <float> out-t: root.card.leaving ? 1 : 0;
+    animate out-t { duration: Theme.exit-time; easing: Curves.exit; }
+    opacity: 1 - root.out-t;
+    border-radius: 6px;
+    // Instant on hover, like Windows' previews.
+    background: ta.has-hover || root.selected ? Theme.hover : root.card.active ? Theme.text.with-alpha(0.06) : transparent;
+
+    PressFill {
+        pressed: ta.pressed && !x-ta.has-hover;
+        border-radius: root.border-radius;
+    }
+    ta := TouchArea {
+        enabled: !root.card.leaving;
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) {
+                root.close-window();
+            }
+        }
+        clicked => { root.chosen(); }
+        // The window in front: an accent mark under its title row, like the bar's indicator.
+        if root.card.active: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 8px + 28px + 1px;
+            width: 16px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.accent-strong;
+        }
+        // Title row: CARD_PAD from the top, TITLE_H high.
+        Rectangle {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: 28px;
+            HorizontalLayout {
+                spacing: 8px;
+                padding-left: 2px;
+                // Drawn 1:1 (a bitmap is never scaled, see app-button.slint): the bar's icon bitmap.
+                if root.has-icon: Rectangle {
+                    width: min(root.icon.width * 1phx, 24px);
+                    Image {
+                        y: (parent.height - self.height) / 2;
+                        width: root.icon.width * 1phx;
+                        height: root.icon.height * 1phx;
+                        source: root.icon;
+                    }
+                }
+                Text {
+                    text: root.card.title;
+                    color: Theme.text;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                // Close: shown while the card is hovered or selected.
+                x-box := Rectangle {
+                    width: 24px;
+                    opacity: ta.has-hover || x-ta.has-hover || root.selected ? 1 : 0;
+                    animate opacity { duration: Theme.dur-1; }
+                    Rectangle {
+                        y: (parent.height - 24px) / 2;
+                        height: 24px;
+                        border-radius: 4px;
+                        background: x-ta.has-hover ? #c42b1c : transparent;
+                        PressFill {
+                            pressed: x-ta.pressed;
+                            border-radius: parent.border-radius;
+                            tint: #00000033;
+                        }
+                        CloseIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 16px;
+                            ink: x-ta.has-hover ? #fcfcfc : Theme.text;
+                        }
+                        x-ta := TouchArea {
+                            enabled: !root.card.leaving;
+                            mouse-cursor: pointer;
+                            clicked => { root.close-window(); }
+                        }
+                    }
+                }
+            }
+        }
+        // The thumbnail's slot (DWM draws in it): a faint well, the fallback for a minimized window.
+        Rectangle {
+            x: 8px;
+            y: 8px + 28px + 4px;
+            width: root.thumb-w;
+            height: root.thumb-h;
+            border-radius: 4px;
+            background: Theme.text.with-alpha(0.05);
+            if root.card.minimized: VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                if root.has-icon: HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        width: root.icon.width * 1phx;
+                        height: root.icon.height * 1phx;
+                        source: root.icon;
+                    }
+                }
+                Text {
+                    text: "Minimizada";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+export component PreviewsWindow inherits Window {
+    title: "Choc window previews";
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    in property <length> content-w: 232px;
+    in property <length> content-h: 180px;
+    width: root.content-w;
+    height: root.content-h;
+
+    in property <bool> open: false;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
+    out property <float> content-opacity: panel.t;
+    // Gel material: the filtered backdrop (empty with the other materials).
+    in property <image> gel-backdrop;
+
+    in property <[PreviewCard]> cards;
+    in property <image> app-icon;
+    in property <bool> has-icon;
+    in property <length> card-w: 216px;
+    in property <length> card-h: 168px;
+    in property <length> thumb-w: 200px;
+    in property <length> thumb-h: 120px;
+    // The keyboard's card (-1: none).
+    in property <int> sel: -1;
+    callback chosen(int);
+    callback close-window(int);
+    // The pointer entered or left the panel (the hover-opened panel closes when it leaves both
+    // the panel and the app button).
+    callback panel-hover(bool);
+
+    panel := PopupSurface {
+        open: root.open;
+        gel: root.gel-backdrop;
+        from-x: root.enter-dx;
+        from-y: root.enter-dy;
+        // The cards are inside it, so it stays hovered over them.
+        hover-ta := TouchArea {
+            changed has-hover => { root.panel-hover(self.has-hover); }
+            for c[i] in root.cards: Card {
+                x: c.x;
+                y: c.y;
+                width: root.card-w;
+                height: root.card-h;
+                animate x, y { duration: Theme.dur-2; easing: ease-in-out; }
+                card: c;
+                selected: root.sel == i;
+                icon: root.app-icon;
+                has-icon: root.has-icon;
+                thumb-w: root.thumb-w;
+                thumb-h: root.thumb-h;
+                chosen => { root.chosen(i); }
+                close-window => { root.close-window(i); }
+            }
+        }
+    }
+}

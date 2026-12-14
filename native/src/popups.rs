@@ -221,6 +221,7 @@ pub enum PopupKind {
   Clipboard,
   PowerMenu,
   ContextMenu,
+  Previews,
 }
 
 /// Where a popup goes.
@@ -285,11 +286,21 @@ pub struct Hooks {
   /// The window never takes the foreground (see the module docs). Create it right after
   /// `set_no_activate_next()` so its winit window gets `with_active(false)`.
   pub no_activate: bool,
+  /// A non-activating popup: screen points (physical px) where a mouse press does not count as
+  /// outside it (the window previews: their bar, whose own click handling decides).
+  pub inside: fn((i32, i32)) -> bool,
 }
 
 impl Hooks {
   pub const NONE: Hooks =
-    Hooks { prepare: |_| {}, after_show: || {}, hidden: || {}, keep_on_blur: || false, no_activate: false };
+    Hooks {
+      prepare: |_| {},
+      after_show: || {},
+      hidden: || {},
+      keep_on_blur: || false,
+      no_activate: false,
+      inside: |_| false,
+    };
 }
 
 static NO_ACTIVATE_NEXT: AtomicBool = AtomicBool::new(false);
@@ -368,6 +379,7 @@ popup_window!(crate::CastWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::ClipboardWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::PowerWindow, |w| (w.get_content_w(), w.get_content_h()));
 popup_window!(crate::ContextMenuWindow, |w| (w.get_content_w(), w.get_content_h()));
+popup_window!(crate::PreviewsWindow, |w| (w.get_content_w(), w.get_content_h()));
 
 // --- Registry -----------------------------------------------------------------------------------------
 
@@ -653,6 +665,11 @@ pub fn position_of(kind: PopupKind) -> Option<(i32, i32)> {
 /// `kind`'s window handle while it is open (None when closed or not created yet).
 pub fn hwnd_of(kind: PopupKind) -> Option<isize> {
   find(kind).filter(|p| p.open.get() && p.hwnd.get() != 0).map(|p| p.hwnd.get())
+}
+
+/// The popup open now, if any (one at a time).
+pub fn open_kind() -> Option<PopupKind> {
+  all().into_iter().find(|p| p.open.get()).map(|p| p.kind)
 }
 
 /// What opened `kind` last (None before its first open).
@@ -976,7 +993,8 @@ fn outside_tick(kind: PopupKind) {
   let mut rect = RECT::default();
   let known = unsafe { GetCursorPos(&mut cursor).is_ok() && GetWindowRect(HWND(me as *mut _), &mut rect).is_ok() };
   let fg_open = MGR.with(|m| m.outside_fg.get());
-  if outside_close(fg, fg_open, me, button && known, (cursor.x, cursor.y), rect.into()) {
+  let button = button && known && !(p.hooks.inside)((cursor.x, cursor.y));
+  if outside_close(fg, fg_open, me, button, (cursor.x, cursor.y), rect.into()) {
     hide_inner(&p, false, false);
   }
 }

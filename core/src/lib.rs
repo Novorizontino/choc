@@ -17,6 +17,7 @@ pub mod events;
 pub mod host;
 pub mod icons;
 pub mod keyhook;
+pub mod jumplist;
 pub mod launcher;
 pub mod logfile;
 pub mod media;

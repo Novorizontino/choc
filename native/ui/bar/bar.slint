@@ -366,6 +366,8 @@ export component Bar inherits Window {
     callback app-middle(int);
     // An app button's right-click: its index and centre (logical px in the bar window).
     callback app-menu(int, length, length);
+    // The pointer entered or left an app button (src/previews.rs): index, over, centre.
+    callback app-hover(int, bool, length, length);
     callback reorder(int, int);
     callback drag-begin(int, length, length) -> bool;
     callback drag-cancel(length) -> bool;
@@ -544,6 +546,7 @@ export component Bar inherits Window {
                     app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
+                    app-hover(i, over, x, y) => { root.app-hover(i, over, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
                     drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
                     drag-cancel(across) => { return root.drag-cancel(across); }
@@ -621,6 +624,7 @@ export component Bar inherits Window {
                     app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                     app-middle(i) => { root.app-middle(i); }
                     app-menu(i, x, y) => { root.app-menu(i, x, y); }
+                    app-hover(i, over, x, y) => { root.app-hover(i, over, x, y); }
                     reorder(from, to) => { root.reorder(from, to); }
                     drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
                     drag-cancel(across) => { return root.drag-cancel(across); }
@@ -838,6 +842,7 @@ export component Bar inherits Window {
                 app-clicked(i, x, y) => { root.app-clicked(i, x, y); }
                 app-middle(i) => { root.app-middle(i); }
                 app-menu(i, x, y) => { root.app-menu(i, x, y); }
+                app-hover(i, over, x, y) => { root.app-hover(i, over, x, y); }
                 reorder(from, to) => { root.reorder(from, to); }
                 drag-begin(i, along, across) => { return root.drag-begin(i, along, across); }
                 drag-cancel(across) => { return root.drag-cancel(across); }

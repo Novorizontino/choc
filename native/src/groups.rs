@@ -52,13 +52,59 @@ fn make(key: String, name: &str, icon_key: &str, pinned: Option<&PinnedApp>, win
   }
 }
 
+/// The exe a pin stands for: its own, else its app id or its target when those are an exe path
+/// (pins saved before pins kept their exe, or made from a bare exe). Empty when unknown.
+fn pin_exe(p: &PinnedApp) -> &str {
+  if !p.exe.is_empty() {
+    &p.exe
+  } else if is_exe_path(&p.app_id) {
+    &p.app_id
+  } else if is_exe_path(&p.target) {
+    &p.target
+  } else {
+    ""
+  }
+}
+
+/// The app's exe for the context menu's "Abrir local do arquivo" and "Executar como
+/// administrador": a window's, else the pin's. Never ApplicationFrameHost.exe (the shared UWP
+/// host a minimized UWP window reports).
+pub fn menu_exe(g: &AppGroup) -> Option<String> {
+  g.windows
+    .iter()
+    .map(|w| w.exe.as_str())
+    .chain(g.pinned.as_ref().map(pin_exe))
+    .find(|e| is_exe_path(e) && !is_frame_host(e))
+    .map(str::to_string)
+}
+
+/// The app id whose jump list the menu shows: the pin's, else its windows'.
+pub fn menu_app_id(g: &AppGroup) -> String {
+  match &g.pinned {
+    Some(p) if !p.app_id.is_empty() => p.app_id.clone(),
+    _ => g.windows.first().map(|w| w.app_id.clone()).unwrap_or_default(),
+  }
+}
+
+/// A desktop (unpackaged) app: one that can be started elevated from its exe. Packaged apps run
+/// from WindowsApps / SystemApps and have a `name_publisher!App` id; File Explorer is the shell.
+pub fn is_desktop_app(app_id: &str, exe: &str) -> bool {
+  let e = exe.to_lowercase();
+  !app_id.contains('!')
+    && !e.contains("\\windowsapps\\")
+    && !e.contains("\\systemapps\\")
+    && base_name(exe) != "explorer.exe"
+}
+
 /// Merges pinned apps and running windows: pinned first (in pin order), then the running apps
 /// that are not pinned (in window order).
 pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup> {
   // Windows by appId, keeping the order in which each appId first appears.
   let mut by_app: Vec<(String, Vec<AppWindow>)> = Vec::new();
   for w in windows {
-    match by_app.iter_mut().find(|(id, _)| *id == w.app_id) {
+    // AppUserModelIDs are case-insensitive: the shell matches them that way, and the same app
+    // may report its id in another case on another window (or its pin, from a shortcut).
+    match by_app.iter_mut().find(|(id, _)| id.eq_ignore_ascii_case(&w.app_id)) {
       Some((_, list)) => list.push(w.clone()),
       None => by_app.push((w.app_id.clone(), vec![w.clone()])),
     }
@@ -74,13 +120,7 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
         continue;
       }
       let exe = &list[0].exe;
-      let pin_exe = if !p.exe.is_empty() {
-        p.exe.as_str()
-      } else if is_exe_path(&p.app_id) {
-        p.app_id.as_str()
-      } else {
-        ""
-      };
+      let pin_exe = pin_exe(p);
       // A browser pin must not take its web apps (PWAs) by exe, nor a PWA pin the browser.
       // ApplicationFrameHost.exe hosts every UWP app (it is the exe of a minimized one): by exe
       // it would pull all of them under one pin.
@@ -90,7 +130,7 @@ pub fn build_groups(pinned: &[PinnedApp], windows: &[AppWindow]) -> Vec<AppGroup
         && !is_frame_host(exe)
         && !is_web_app(app_id, exe)
         && !is_web_app(&p.app_id, pin_exe);
-      if *app_id == p.app_id || by_exe {
+      if app_id.eq_ignore_ascii_case(&p.app_id) || by_exe {
         ws.extend(list.iter().cloned());
         used[i] = true;
       }
@@ -149,7 +189,7 @@ pub enum ClickAction {
   Nothing,
   Launch(String),
   Toggle(isize),
-  /// Several windows: show the window picker so the user chooses which one.
+  /// Several windows: show their previews (src/previews.rs) so the user chooses which one.
   Pick,
 }
 
@@ -170,14 +210,6 @@ pub fn click_action(g: &AppGroup) -> ClickAction {
     return ClickAction::Toggle(g.windows[0].hwnd);
   }
   ClickAction::Pick
-}
-
-/// A window's row in the window picker: its title (the app name when it has none), marked when
-/// minimized.
-pub fn window_label(g: &AppGroup, w: &AppWindow) -> String {
-  let t = w.title.trim();
-  let t = if t.is_empty() { g.name.as_str() } else { t };
-  if w.is_minimized { format!("{t} (minimizada)") } else { t.to_string() }
 }
 
 /// The key that places a group in the user's bar order (`choc_core::pinned` order list): the
@@ -344,6 +376,40 @@ mod tests {
   }
 
   #[test]
+  fn pins_own_windows_whatever_the_case_of_their_app_id() {
+    // Regression: the pin kept a shortcut's AUMID in another case than the window reported, so
+    // the window got a second, unpinned button, and the pinned one (no windows) had no
+    // "Fechar janela" in its menu.
+    let pins = [pin("t", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "")];
+    let ws = [win(1, "microsoft.windowsterminal_8wekyb3d8bbwe!app", "C:\\wt.exe", false), win(2, "MICROSOFT.WINDOWSTERMINAL_8wekyb3d8bbwe!App", "C:\\wt.exe", false)];
+    let g = build_groups(&pins, &ws);
+    assert_eq!(g.len(), 1);
+    assert_eq!(g[0].windows.len(), 2);
+  }
+
+  #[test]
+  fn a_pin_without_exe_matches_by_its_exe_target() {
+    let mut p = pin("o", "OldApp.Id", "");
+    p.target = "C:\\Apps\\Old\\app-1.0\\Old.exe".into();
+    let g = build_groups(&[p], &[win(1, "c:\\apps\\old\\app-2.0\\old.exe", "c:\\apps\\old\\app-2.0\\old.exe", false)]);
+    assert_eq!(g.len(), 1);
+    assert!(g[0].running);
+  }
+
+  #[test]
+  fn menu_exe_skips_the_uwp_frame_host() {
+    let afh = "c:\\windows\\system32\\applicationframehost.exe";
+    let g = build_groups(&[], &[win(1, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", afh, false)]);
+    assert_eq!(menu_exe(&g[0]), None);
+    assert_eq!(menu_app_id(&g[0]), "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App");
+    let g = build_groups(&[pin("a", "c:\\x\\a.exe", "c:\\x\\a.exe")], &[]);
+    assert_eq!(menu_exe(&g[0]).as_deref(), Some("c:\\x\\a.exe"));
+    assert!(is_desktop_app("c:\\x\\a.exe", "c:\\x\\a.exe"));
+    assert!(!is_desktop_app("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "c:\\program files\\windowsapps\\t\\wt.exe"));
+    assert!(!is_desktop_app("Microsoft.Windows.Explorer", "c:\\windows\\explorer.exe"));
+  }
+
+  #[test]
   fn a_window_group_is_owned_by_the_first_matching_pin_only() {
     let pins = [pin("a", "same", ""), pin("b", "same", "")];
     let g = build_groups(&pins, &[win(1, "same", "x.exe", false)]);
@@ -386,17 +452,6 @@ mod tests {
   fn unpinned_unrunning_click_does_nothing() {
     let g = make("w:x".into(), "x", "", None, vec![]);
     assert_eq!(click_action(&g), ClickAction::Nothing);
-  }
-
-  #[test]
-  fn window_labels() {
-    let mut w = win(1, "x", "x.exe", false);
-    let g = make("w:x".into(), "App", "", None, vec![w.clone()]);
-    w.title = "  ".into();
-    assert_eq!(window_label(&g, &w), "App");
-    w.title = "Doc 1".into();
-    w.is_minimized = true;
-    assert_eq!(window_label(&g, &w), "Doc 1 (minimizada)");
   }
 
   #[test]

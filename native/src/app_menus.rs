@@ -935,6 +935,16 @@ pub fn system_items(hwnd: isize, blocked: bool, actions: &mut Vec<Action>) -> Ve
   Reader { hwnd, via: Via::System, blocked, skip: &skip, budget: MAX_ITEMS, actions }.read(menu, 0)
 }
 
+/// The window's whole system menu (Restaurar, Mover, Tamanho, Minimizar, Maximizar, Fechar and
+/// the app's own extras), for Shift+right-click on its bar button.
+pub fn full_system_items(hwnd: isize, blocked: bool, actions: &mut Vec<Action>) -> Vec<Item> {
+  let menu = unsafe { GetSystemMenu(HWND(hwnd as *mut _), false) };
+  if menu.is_invalid() {
+    return Vec::new();
+  }
+  Reader { hwnd, via: Via::System, blocked, skip: &[], budget: MAX_ITEMS, actions }.read(menu, 0)
+}
+
 /// Asks the app to bring menu `i` of its menu bar up to date (enabled / checked states, items
 /// filled on demand), the way it would before showing it: WM_INITMENU then WM_INITMENUPOPUP for
 /// the menu and its submenus, each with a short timeout (a hung app is skipped). Runs on its own

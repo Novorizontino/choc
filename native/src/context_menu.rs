@@ -11,6 +11,10 @@
 //! by the submenu under a "back" header, sliding in from the right; Left, Esc or the header go
 //! back to the parent row. Submenus nest (a stack of `Frame`s, see `Drill`).
 //!
+//! A menu can carry windows (`Menu::thumbs`): a strip of their live thumbnails (DWM, see
+//! src/thumbs.rs) under the heading, above the rows, at the top level only (a submenu hides it);
+//! clicking one brings that window to the front.
+//!
 //! The bar's app buttons use it for their right-click menu, the mac menu bar for its menus: those
 //! also switch in place (`switch`) and follow a press-drag-release from their title (`track_press`).
 //! UI thread only.
@@ -26,7 +30,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, Ge
 
 use crate::menus::{Key, Nav, Out};
 use crate::popups::{self, Anchor, Area, OpenCtx, PopupKind};
-use crate::{ContextMenuWindow, CtxItem};
+use crate::thumbs::{self, Rect, Thumbs};
+use crate::{ContextMenuWindow, CtxItem, CtxThumb};
 
 /// Layout of ui/widgets/context-menu.slint and ui/menus/context.slint, logical px.
 pub const ROW_H: f32 = 32.0;
@@ -43,6 +48,20 @@ const CHAR_W: f32 = 7.0;
 const ACCEL_CHAR_W: f32 = 6.5;
 /// How long the pointer rests on a submenu row before it opens.
 const SUB_DELAY: Duration = Duration::from_millis(250);
+
+/// The window thumbnail strip (ui/menus/context.slint): cells of `STRIP_CELL` with the thumbnail
+/// well `STRIP_THUMB` 4 px from their top and the title under it, `STRIP_GAP` apart, `STRIP_PAD`
+/// above and below, a 1 px line at the bottom. At most `STRIP_MAX` windows (the previews panel,
+/// a click on the button, shows them all).
+pub const STRIP_CELL: (f32, f32) = (148.0, 110.0);
+pub const STRIP_THUMB: (f32, f32) = (140.0, 84.0);
+const STRIP_GAP: f32 = 6.0;
+const STRIP_PAD: f32 = 6.0;
+const STRIP_MAX: usize = 6;
+/// The panel's enter (Theme.enter-time) and a level's slide (Theme.page-time): the thumbnails
+/// show once the menu stopped moving.
+const ENTER_WAIT: Duration = Duration::from_millis(180);
+const SLIDE_WAIT: Duration = Duration::from_millis(200);
 
 /// How often a press-drag from a menu title looks at the pointer (only while the button is down).
 const DRAG_EVERY: Duration = Duration::from_millis(16);
@@ -92,6 +111,46 @@ pub struct Menu {
   pub items: Vec<Item>,
   pub on_choose: OnChoose,
   pub on_side: Option<Rc<dyn Fn(i32)>>,
+  /// Windows whose live thumbnails show above the rows (an app's menu); empty for none.
+  pub thumbs: Vec<isize>,
+}
+
+/// The strip's grid for `n` windows: (columns, rows, shown). One row up to 3, then two rows.
+pub fn strip_grid(n: usize) -> (usize, usize, usize) {
+  match n.min(STRIP_MAX) {
+    0 => (0, 0, 0),
+    k @ 1..=3 => (k, 1, k),
+    k => (k.div_ceil(2), 2, k),
+  }
+}
+
+/// Height of the strip for `n` windows (0: none), logical px.
+pub fn strip_height(n: usize) -> f32 {
+  let (_, rows, _) = strip_grid(n);
+  if rows == 0 {
+    return 0.0;
+  }
+  2.0 * STRIP_PAD + rows as f32 * STRIP_CELL.1 + (rows - 1) as f32 * STRIP_GAP + 1.0
+}
+
+/// Width of the strip's cells for `n` windows, logical px (the menu is at least this plus its
+/// padding).
+pub fn strip_width(n: usize) -> f32 {
+  let (cols, _, _) = strip_grid(n);
+  if cols == 0 {
+    return 0.0;
+  }
+  cols as f32 * STRIP_CELL.0 + (cols - 1) as f32 * STRIP_GAP
+}
+
+/// Top-left of cell `i` of `n` in the strip (logical px from the strip's top-left), centred in a
+/// strip `inner` px wide.
+pub fn strip_cell(n: usize, i: usize, inner: f32) -> (f32, f32) {
+  let (cols, _, _) = strip_grid(n);
+  let cols = cols.max(1);
+  let left = ((inner - strip_width(n)) / 2.0).max(0.0);
+  let (col, row) = (i % cols, i / cols);
+  (left + col as f32 * (STRIP_CELL.0 + STRIP_GAP), STRIP_PAD + row as f32 * (STRIP_CELL.1 + STRIP_GAP))
 }
 
 /// Height of the menu in logical px.
@@ -288,7 +347,7 @@ struct View {
   sub: Timer,
   /// The menu being shown (or about to be).
   menu: RefCell<Option<Menu>>,
-  /// Who asked for the last menu shown (`show_for`), empty for `show`.
+  /// Who asked for the last menu shown (`show_for`, `switch`).
   owner: RefCell<String>,
   /// Highlight the first row when the menu shows (opened from the keyboard).
   first: Cell<bool>,
@@ -300,6 +359,12 @@ struct View {
   drag_title: Cell<Area>,
   /// What `track_press` follows: the menu of this owner.
   drag_owner: RefCell<String>,
+  /// The window thumbnails of the strip, the windows they show, the strip's height (0: none)
+  /// and the timer that places them once the menu stopped moving.
+  thumbs: Rc<Thumbs>,
+  strip: RefCell<Vec<isize>>,
+  strip_h: Cell<f32>,
+  place: Timer,
 }
 
 thread_local! {
@@ -446,10 +511,39 @@ impl View {
       win.set_heading_has_icon(!nested && icon.is_some());
       win.set_heading_icon(if nested { Image::default() } else { icon.unwrap_or_default() });
       win.set_has_check(drill.cur.iter().any(|i| i.checked || i.radio));
-      let w = menu_width(&drill.cur, if nested { back } else { heading });
+      // The thumbnail strip: top level only.
+      let strip: Vec<isize> = if nested {
+        Vec::new()
+      } else {
+        menu.as_ref().map_or(Vec::new(), |m| m.thumbs.iter().copied().take(STRIP_MAX).collect())
+      };
+      let strip_h = strip_height(strip.len());
+      let mut w = menu_width(&drill.cur, if nested { back } else { heading });
+      if !strip.is_empty() {
+        w = w.max(strip_width(strip.len()) + 2.0 * PAD + 8.0);
+      }
+      let inner = w - 2.0 * PAD;
+      let cells: Vec<CtxThumb> = strip
+        .iter()
+        .enumerate()
+        .map(|(i, &h)| {
+          let (x, y) = strip_cell(strip.len(), i, inner);
+          let t = thumbs::title(h);
+          CtxThumb {
+            title: if t.trim().is_empty() { heading.into() } else { t.as_str().into() },
+            minimized: thumbs::is_minimized(h),
+            x,
+            y,
+          }
+        })
+        .collect();
+      win.set_thumbs(ModelRc::new(VecModel::from(cells)));
+      win.set_strip_h(strip_h);
+      self.strip_h.set(strip_h);
+      *self.strip.borrow_mut() = strip;
       self.width.set(w);
       win.set_content_w(w);
-      win.set_content_h(menu_height(&drill.cur, nested || !heading.is_empty()));
+      win.set_content_h(menu_height(&drill.cur, nested || !heading.is_empty()) + strip_h);
       *self.enabled.borrow_mut() = enabled_of(&drill.cur);
     }
     self.sel.set(sel);
@@ -458,7 +552,55 @@ impl View {
       win.invoke_slide(dir);
       // The height changed: a menu above its button grows upward.
       popups::reposition(PopupKind::ContextMenu);
+      // Into a submenu the strip goes at once; back on top it returns after the slide.
+      self.thumbs.clear();
+      self.place_thumbs_after(SLIDE_WAIT);
     }
+  }
+
+  /// Shows the strip's thumbnails after `wait` (the menu's enter or a level's slide), fading in.
+  fn place_thumbs_after(&self, wait: Duration) {
+    self.place.stop();
+    if self.strip.borrow().is_empty() {
+      self.thumbs.clear();
+      return;
+    }
+    let wait = if crate::motion::enabled() { wait } else { Duration::ZERO };
+    self.place.start(TimerMode::SingleShot, wait, || {
+      with_view(|v| {
+        v.place_thumbs();
+        v.thumbs.fade_in(Duration::ZERO);
+      });
+    });
+  }
+
+  /// Registers the thumbnails of the strip's windows in their wells.
+  fn place_thumbs(&self) {
+    let Some(dest) = popups::hwnd_of(PopupKind::ContextMenu) else { return };
+    let Some(win) = self.win.upgrade() else { return };
+    let scale = win.window().scale_factor();
+    let strip = self.strip.borrow();
+    let heading = self.menu.borrow().as_ref().is_some_and(|m| !m.heading.is_empty());
+    let top = PAD + if heading { HEADING_H } else { 0.0 };
+    let inner = self.width.get() - 2.0 * PAD;
+    let slots: Vec<(isize, Rect)> = strip
+      .iter()
+      .enumerate()
+      .filter(|&(_, &h)| thumbs::exists(h) && !thumbs::is_minimized(h))
+      .map(|(i, &h)| {
+        let (x, y) = strip_cell(strip.len(), i, inner);
+        let wx = PAD + x + (STRIP_CELL.0 - STRIP_THUMB.0) / 2.0;
+        (h, Rect::from_logical(wx, top + y + 4.0, STRIP_THUMB.0, STRIP_THUMB.1, scale))
+      })
+      .collect();
+    self.thumbs.set(dest, &slots);
+  }
+
+  /// A window of the strip was clicked: the menu closes and that window comes to the front.
+  fn thumb_chosen(&self, i: usize) {
+    let Some(h) = self.strip.borrow().get(i).copied() else { return };
+    popups::hide(PopupKind::ContextMenu, false);
+    std::thread::spawn(move || choc_core::windows_list::focus_window(h));
   }
 
   /// One tick of a press-drag: highlights the row under the pointer; on release runs it, keeps
@@ -478,7 +620,8 @@ impl View {
       let drill = self.drill.borrow();
       let heading = drill.depth() > 0 || self.menu.borrow().as_ref().is_some_and(|m| !m.heading.is_empty());
       let (x, y) = ((p.0 - rect.left) as f32 / scale, (p.1 - rect.top) as f32 / scale);
-      row_at(&drill.cur, heading, self.width.get(), x, y)
+      // The strip sits between the heading and the rows.
+      row_at(&drill.cur, heading, self.width.get(), x, y - self.strip_h.get())
     } else {
       None
     };
@@ -514,6 +657,10 @@ pub fn install(win: &ContextMenuWindow) {
     drag: Timer::default(),
     drag_title: Cell::new(Area { left: 0, top: 0, right: 0, bottom: 0 }),
     drag_owner: RefCell::new(String::new()),
+    thumbs: Thumbs::new(),
+    strip: RefCell::new(Vec::new()),
+    strip_h: Cell::new(0.0),
+    place: Timer::default(),
   });
   VIEW.with(|v| *v.borrow_mut() = Some(view));
   win.on_key(|c| {
@@ -528,6 +675,9 @@ pub fn install(win: &ContextMenuWindow) {
   win.on_back(|| {
     with_view(|v| v.back());
   });
+  win.on_thumb_chosen(|i| {
+    with_view(|v| v.thumb_chosen(i.max(0) as usize));
+  });
 }
 
 /// `f` runs (on a later turn of the event loop) whenever the menu closes, by any path: a choice,
@@ -536,23 +686,10 @@ pub fn on_closed(f: impl Fn() + 'static) {
   ON_CLOSED.with(|c| *c.borrow_mut() = Some(Rc::new(f)));
 }
 
-/// Shows `menu` at `anchor` (replacing a context menu that is open, even one that just closed
-/// because the click that asks for this one took the focus).
-pub fn show(menu: Menu, anchor: Anchor) {
-  if menu.items.is_empty() {
-    return;
-  }
-  popups::hide(PopupKind::ContextMenu, false);
-  with_view(|v| {
-    *v.menu.borrow_mut() = Some(menu);
-    v.owner.borrow_mut().clear();
-  });
-  popups::open_fresh(PopupKind::ContextMenu, anchor, "");
-}
-
-/// Shows `menu` for `owner` like `show`, except that when the last menu was `owner`'s and the
-/// click asking for this one is what just closed it (focus loss), it stays closed: a second
-/// click on the same button closes the menu instead of reopening it.
+/// Shows `menu` for `owner` at `anchor`, replacing a context menu that is open (even one that
+/// just closed because the click asking for this one took the focus). When the last menu was
+/// `owner`'s and that click is what closed it, it stays closed: a second click on the same
+/// button closes the menu instead of reopening it.
 pub fn show_for(menu: Menu, anchor: Anchor, owner: &str) {
   if menu.items.is_empty() {
     return;
@@ -623,7 +760,7 @@ pub fn refresh(owner: &str, items: Vec<Item>) -> bool {
   done
 }
 
-/// The owner of the menu on screen (None when closed, or opened by `show`).
+/// The owner of the menu on screen (None when closed).
 pub fn open_owner() -> Option<String> {
   popups::position_of(PopupKind::ContextMenu)?;
   with_view(|v| v.owner.borrow().clone()).filter(|o| !o.is_empty())
@@ -660,6 +797,7 @@ pub fn after_show() {
     if let Some(win) = v.win.upgrade() {
       win.invoke_focus_panel();
     }
+    v.place_thumbs_after(ENTER_WAIT);
   });
 }
 
@@ -670,6 +808,9 @@ pub fn hidden() {
     v.menu.borrow_mut().take();
     v.drag.stop();
     v.sub.stop();
+    // DWM thumbnails can't fade with the panel: they go at the start of the exit.
+    v.place.stop();
+    v.thumbs.clear();
   });
   if let Some(f) = ON_CLOSED.with(|c| c.borrow().clone()) {
     Timer::single_shot(Duration::ZERO, move || f());
@@ -689,6 +830,28 @@ mod tests {
     assert_eq!(menu_height(&items(&[false, false]), false), 2.0 * PAD + 2.0 * ROW_H);
     assert_eq!(menu_height(&items(&[false, false, true]), true), 2.0 * PAD + HEADING_H + 3.0 * ROW_H + SEP_H);
     assert_eq!(menu_height(&[], false), 2.0 * PAD);
+  }
+
+  #[test]
+  fn the_strip_has_one_row_up_to_three_windows_then_two() {
+    assert_eq!(strip_grid(0), (0, 0, 0));
+    assert_eq!(strip_grid(1), (1, 1, 1));
+    assert_eq!(strip_grid(3), (3, 1, 3));
+    assert_eq!(strip_grid(4), (2, 2, 4));
+    assert_eq!(strip_grid(5), (3, 2, 5));
+    assert_eq!(strip_grid(9), (3, 2, 6));
+    assert_eq!(strip_height(0), 0.0);
+    assert_eq!(strip_height(2), 2.0 * STRIP_PAD + STRIP_CELL.1 + 1.0);
+    assert_eq!(strip_height(4), 2.0 * STRIP_PAD + 2.0 * STRIP_CELL.1 + STRIP_GAP + 1.0);
+  }
+
+  #[test]
+  fn strip_cells_are_centred_and_wrap() {
+    let w = strip_width(2);
+    assert_eq!(w, 2.0 * STRIP_CELL.0 + STRIP_GAP);
+    assert_eq!(strip_cell(2, 0, w + 20.0), (10.0, STRIP_PAD));
+    assert_eq!(strip_cell(2, 1, w + 20.0), (10.0 + STRIP_CELL.0 + STRIP_GAP, STRIP_PAD));
+    assert_eq!(strip_cell(4, 2, strip_width(4)), (0.0, STRIP_PAD + STRIP_CELL.1 + STRIP_GAP));
   }
 
   fn nav(n: usize) -> Nav {

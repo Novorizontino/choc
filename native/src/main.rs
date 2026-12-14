@@ -33,11 +33,14 @@ mod menu_bar;
 mod menus;
 mod motion;
 mod popups;
+mod previews;
 mod quick_view;
 mod settings_view;
 mod status;
 mod theme;
+mod thumbs;
 mod tooltip;
+mod taskbar_menu;
 mod tray_menu_fix;
 mod tray_view;
 mod updater;
@@ -163,7 +166,8 @@ fn install_host() {
     request_zorder: appbar::request_zorder,
   });
   keyhook::set_handler(on_hotkey);
-  keyhook::set_key_filter(menus::clipboard_menu::key_filter);
+  // One filter at a time is on: the clipboard history's or the pinned window previews'.
+  keyhook::set_key_filter(|vk, repeat| menus::clipboard_menu::key_filter(vk, repeat) || previews::key_filter(vk, repeat));
 }
 
 static CLEANED_UP: AtomicBool = AtomicBool::new(false);
@@ -558,6 +562,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
       prepare: context_menu::prepare,
       after_show: context_menu::after_show,
       hidden: context_menu::hidden,
+      ..popups::Hooks::NONE
+    },
+  );
+
+  // Window previews of an app button (hover or click): next to the button, never taking the
+  // foreground (the app in front keeps its focus); a press on its bar is not "outside".
+  popups::set_no_activate_next();
+  let previews_win = PreviewsWindow::new()?;
+  previews::install(&previews_win);
+  popups::register(
+    &previews_win,
+    popups::PopupKind::Previews,
+    popups::Placement::Flyout,
+    popups::Hooks {
+      prepare: previews::prepare,
+      hidden: previews::hidden,
+      no_activate: true,
+      inside: previews::inside,
       ..popups::Hooks::NONE
     },
   );

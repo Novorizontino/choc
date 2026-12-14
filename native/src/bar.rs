@@ -38,10 +38,6 @@ const LADDER_STEP: u32 = 2;
 /// Magnification of the dock's icon under the pointer (BarLook.dock-max in look.slint).
 const DOCK_MAX: f32 = 1.4;
 const ICON_RETRY: Duration = Duration::from_secs(15);
-/// Ids of the app context menu's entries.
-const MENU_PIN: &str = "pin";
-const MENU_NEW_WINDOW: &str = "new-window";
-const MENU_CLOSE: &str = "close";
 // Right-click menus of the status group, the clock and the taskbar (Windows' own entries).
 const MENU_MIXER: &str = "mixer";
 const MENU_SOUND: &str = "sound";
@@ -112,8 +108,6 @@ fn group_index(leaving: &[bool], i: usize) -> Option<usize> {
   Some(leaving[..i].iter().filter(|l| !**l).count())
 }
 
-/// A window row of the window picker.
-const PICK_WINDOW: &str = "window";
 const WHEEL_MIN_GAP: Duration = Duration::from_millis(40);
 
 struct State {
@@ -691,6 +685,10 @@ impl Controller {
     }
     {
       let (c, dev) = (self.clone(), dev.clone());
+      bar.on_app_hover(move |i, over, x, y| c.app_hover(i, over, &dev, role, x, y));
+    }
+    {
+      let (c, dev) = (self.clone(), dev.clone());
       bar.on_menu_pressed(move |i, x, y, w, h| c.menu_bar_pressed(i, &dev, role, (x, y), (w, h)));
     }
     {
@@ -1129,6 +1127,11 @@ impl Controller {
     if menu_gone {
       self.close_menu();
     }
+    // The windows of the group whose previews are open changed (or the group is gone).
+    if let Some(k) = crate::previews::open_key() {
+      let g = self.st.borrow().groups.iter().find(|g| g.key == k).cloned();
+      crate::previews::refresh(g.filter(|g| !g.windows.is_empty()).map(|g| self.preview_data(&g)));
+    }
   }
 
   /// The group of the button at model row `i` (leaving rows have none, and shift the rest).
@@ -1155,7 +1158,7 @@ impl Controller {
     let Some(g) = self.group(i) else { return };
     let action = groups::click_action(&g);
     if action == ClickAction::Pick {
-      self.open_picker(&g, device, role, x, y);
+      self.open_previews(&g, device, role, x, y);
       return;
     }
     self.close_menu();
@@ -1168,50 +1171,50 @@ impl Controller {
     }
   }
 
-  /// The window picker of a group with several windows: one row per window (its title), then
-  /// "Nova janela". Opens next to the button like the context menu; a second click on the same
-  /// button closes it.
-  fn open_picker(&self, g: &AppGroup, device: &str, role: Role, x: f32, y: f32) {
+  /// A group with several windows: its window previews (crate::previews), pinned, next to the
+  /// button. A second click on the same button closes them.
+  fn open_previews(&self, g: &AppGroup, device: &str, role: Role, x: f32, y: f32) {
     let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
-    {
-      let mut st = self.st.borrow_mut();
-      st.menu_key = Some(g.key.clone());
-      st.menu_bar = Some((device.to_string(), role));
-    }
-    let mut items: Vec<_> =
-      g.windows.iter().map(|w| crate::context_menu::Item::new(PICK_WINDOW, groups::window_label(g, w), "")).collect();
-    items.push(crate::context_menu::Item { sep: true, ..crate::context_menu::Item::new(MENU_NEW_WINDOW, "Nova janela", "plus") });
-    let hwnds: Vec<isize> = g.windows.iter().map(|w| w.hwnd).collect();
-    let key = g.key.clone();
-    let menu = crate::context_menu::Menu {
-      heading: g.name.clone(),
-      icon: self.icon(&g.icon_key),
-      items,
-      on_choose: Box::new(move |it, i| {
-        let h = (it.id == PICK_WINDOW).then(|| hwnds.get(i).copied()).flatten();
-        with_ctl(|c| c.picker_chosen(&key, h));
-      }),
-      on_side: None,
-    };
-    crate::context_menu::show_for(menu, anchor, &format!("pick:{}", g.key));
-  }
-
-  /// A row of the window picker of group `key` was chosen: the window `h`, or "Nova janela".
-  fn picker_chosen(&self, key: &str, h: Option<isize>) {
+    // The previews replace an app menu that is open (the popup manager hides it).
     {
       let mut st = self.st.borrow_mut();
       st.menu_bar = None;
       st.menu_key = None;
     }
-    match h {
-      Some(h) => spawn("focus", move || windows_list::focus_window(h)),
-      None => {
-        let g = self.st.borrow().groups.iter().find(|g| g.key == key).cloned();
-        if let Some(target) = g.as_ref().and_then(groups::launch_target) {
-          launch(target);
-        }
-      }
+    crate::previews::click(self.preview_data(g), anchor);
+  }
+
+  /// What the previews of group `g` show.
+  fn preview_data(&self, g: &AppGroup) -> crate::previews::Data {
+    let windows = g
+      .windows
+      .iter()
+      .map(|w| crate::previews::Win {
+        hwnd: w.hwnd,
+        title: if w.title.trim().is_empty() { g.name.clone() } else { w.title.clone() },
+        minimized: w.is_minimized,
+        active: w.is_active,
+      })
+      .collect();
+    crate::previews::Data { key: g.key.clone(), icon: self.icon(&g.icon_key), windows }
+  }
+
+  /// The pointer entered (`over`) or left app button `i` of the bar on `device` (centre `(x, y)`
+  /// logical px in its window): the hover previews (crate::previews) decide what to show.
+  fn app_hover(&self, i: i32, over: bool, device: &str, role: Role, x: f32, y: f32) {
+    let g = self.group(i);
+    if !over {
+      crate::previews::button_leave(g.as_ref().map(|g| g.key.as_str()));
+      return;
     }
+    let Some(g) = g else { return };
+    let target = if g.windows.is_empty() {
+      None
+    } else {
+      self.bar_anchor(device, role, x, y).map(|a| (self.preview_data(&g), a))
+    };
+    let dragging = self.st.borrow().drag_key.is_some();
+    crate::previews::button_enter(&g.key, target, dragging);
   }
 
   fn app_middle(&self, i: i32) {
@@ -1281,7 +1284,10 @@ impl Controller {
   // --- app context menu ---------------------------------------------------------------------------
 
   /// Right-click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
-  /// that bar's window: the context menu (crate::context_menu) opens next to the button.
+  /// that bar's window: the app's menu (crate::taskbar_menu: its jump list, then Choc's entries)
+  /// opens next to the button. With Shift held, the window's system menu instead, like the
+  /// Windows taskbar. The jump list comes from the last read at once and is read again off the
+  /// UI thread; when it changed and the menu is still fresh, its rows are replaced in place.
   fn open_menu(&self, i: i32, device: &str, role: Role, x: f32, y: f32) {
     let Some(g) = self.group(i) else { return };
     let Some(anchor) = self.bar_anchor(device, role, x, y) else { return };
@@ -1290,23 +1296,77 @@ impl Controller {
       st.menu_key = Some(g.key.clone());
       st.menu_bar = Some((device.to_string(), role));
     }
-    let mut items = vec![
-      crate::context_menu::Item::new(MENU_PIN, if g.pinned.is_some() { "Desafixar" } else { "Fixar" }, "pin"),
-      crate::context_menu::Item::new(MENU_NEW_WINDOW, "Nova janela", "plus"),
-    ];
-    if !g.windows.is_empty() {
-      let label = if g.windows.len() > 1 { "Fechar todas" } else { "Fechar janela" };
-      items.push(crate::context_menu::Item { sep: true, danger: true, ..crate::context_menu::Item::new(MENU_CLOSE, label, "close") });
-    }
+    let hwnds: Vec<isize> = g.windows.iter().map(|w| w.hwnd).collect();
+    let all_blocked = !hwnds.is_empty() && hwnds.iter().all(|h| app_menus::blocked(*h));
+    let app_id = groups::menu_app_id(&g);
+    let exe = groups::menu_exe(&g);
+    let facts = crate::taskbar_menu::Facts {
+      running: g.running,
+      pinned: g.pinned.is_some(),
+      windows: hwnds.len(),
+      desktop: exe.as_deref().is_some_and(|e| groups::is_desktop_app(&app_id, e)),
+      exe: exe.clone(),
+      can_end: !hwnds.is_empty() && !all_blocked && windows_list::can_end_task(&hwnds, &app_id),
+      all_blocked,
+    };
+    let system = shift_down() && !hwnds.is_empty();
+    let jl_exe = exe.clone().unwrap_or_default();
+    let shown = if system { None } else { choc_core::jumplist::cached(&app_id, &jl_exe) };
+    let (items, acts) = match system.then(|| system_rows(&g, all_blocked)).filter(|(items, _)| !items.is_empty()) {
+      Some(rows) => rows,
+      None => crate::taskbar_menu::rows(&facts, shown.as_ref()),
+    };
+    let owner = format!("app:{}", g.key);
+    APP_MENU.with(|m| {
+      *m.borrow_mut() = Some(OpenAppMenu {
+        owner: owner.clone(),
+        key: g.key.clone(),
+        acts,
+        hwnds: hwnds.clone(),
+        app_id: app_id.clone(),
+        facts,
+        shown: shown.clone(),
+        system,
+        opened: Instant::now(),
+      })
+    });
     let key = g.key.clone();
     let menu = crate::context_menu::Menu {
       heading: g.name.clone(),
       icon: self.icon(&g.icon_key),
       items,
-      on_choose: Box::new(move |it, _| with_ctl(|c| c.menu_chosen(&key, it.id))),
+      on_choose: Box::new(move |it, _| with_ctl(|c| c.menu_chosen(&key, it.key))),
       on_side: None,
+      thumbs: g.windows.iter().map(|w| w.hwnd).collect(),
     };
-    crate::context_menu::show(menu, anchor);
+    crate::context_menu::show_for(menu, anchor, &owner);
+    if !system {
+      spawn("jumplist", move || {
+        let jl = choc_core::jumplist::read(&app_id, &jl_exe);
+        let _ = slint::invoke_from_event_loop(move || with_ctl(|c| c.jumplist_read(&owner, jl)));
+      });
+    }
+  }
+
+  /// The jump list read for the app menu `owner`: its rows are replaced when it changed, the
+  /// menu is still open at its top level and it opened moments ago (later, rows shifting under
+  /// the pointer would be worse than a list one read behind; the next open has it anyway).
+  fn jumplist_read(&self, owner: &str, jl: choc_core::jumplist::JumpList) {
+    let rows = APP_MENU.with(|m| {
+      let m = m.borrow();
+      let m = m.as_ref().filter(|m| m.owner == owner && !m.system && m.opened.elapsed() < JUMPLIST_WAIT)?;
+      (m.shown.as_ref() != Some(&jl) && !(m.shown.is_none() && jl.sections.is_empty()))
+        .then(|| crate::taskbar_menu::rows(&m.facts, Some(&jl)))
+    });
+    let Some((items, acts)) = rows else { return };
+    if crate::context_menu::refresh(owner, items) {
+      APP_MENU.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+          m.acts = acts;
+          m.shown = Some(jl);
+        }
+      });
+    }
   }
 
   /// Menu `i` of the menu bar on `device` for the app in front on that monitor (None: no app
@@ -1343,6 +1403,7 @@ impl Controller {
       items,
       on_choose: Box::new(move |it, _| with_ctl(|c| c.app_menu_chosen(&key, hwnd, it.key))),
       on_side: Some(Rc::new(move |dir| with_ctl(|c| c.menu_bar_side(&dev, role, i, dir)))),
+      thumbs: Vec::new(),
     })
   }
 
@@ -1573,56 +1634,96 @@ impl Controller {
     if was_open {
       crate::context_menu::hide();
     }
+    // Every bar action that closes the app menu also ends the window previews.
+    crate::previews::hide();
   }
 
-  /// An entry of the app context menu of the group `key` was chosen (the menu is already hidden).
-  fn menu_chosen(&self, key: &str, id: &str) {
+  /// An entry of the app context menu of the group `key` was chosen (the menu is already hidden):
+  /// `row` is its key into the menu's acts.
+  fn menu_chosen(&self, key: &str, row: u32) {
     {
       let mut st = self.st.borrow_mut();
       st.menu_bar = None;
       st.menu_key = None;
     }
-    let Some(g) = self.st.borrow().groups.iter().find(|g| g.key == key).cloned() else { return };
-    match id {
-      MENU_PIN => match (&g.pinned, g.windows.first()) {
-        (Some(p), _) => {
-          // Keep the button where it is: save the on-screen order first. The unpinned windows
-          // may report another app id than the pin did (versioned exe): carry the slot over.
-          let mut list = self.merge_order(&self.shown_keys());
-          if let Some(w) = g.windows.first() {
-            list = pinned::renamed_key(&list, &groups::order_key(&g), &w.app_id);
-            self.st.borrow_mut().order = list.clone();
-          }
-          let id = p.id.clone();
-          spawn("unpin", move || {
-            pinned::save_order(list);
-            pinned::unpin(id);
-          });
+    let Some(open) = APP_MENU.with(|m| m.borrow_mut().take()).filter(|m| m.key == key) else { return };
+    let Some(act) = crate::taskbar_menu::act_of(&open.acts, row).cloned() else { return };
+    let g = self.st.borrow().groups.iter().find(|g| g.key == key).cloned();
+    use crate::taskbar_menu::Act;
+    match act {
+      Act::Jump(item) => spawn("jumplist-open", move || {
+        if let Err(e) = choc_core::jumplist::open(&item) {
+          log::warn!("[bar] jump list item failed: {e}");
         }
-        (None, Some(w)) => {
-          // Keep the button where it is: save the on-screen order first (the key stays the same).
-          let list = self.merge_order(&self.shown_keys());
-          let h = w.hwnd;
-          spawn("pin", move || {
-            pinned::save_order(list);
-            if let Err(e) = pinned::pin_window_app(h) {
-              log::warn!("[bar] pin failed: {e}");
-            }
-          });
-        }
-        (None, None) => {}
-      },
-      MENU_NEW_WINDOW => {
-        if let Some(target) = groups::launch_target(&g) {
+      }),
+      Act::Launch => {
+        if let Some(target) = g.as_ref().and_then(groups::launch_target) {
           launch(target);
         }
       }
-      MENU_CLOSE => {
-        for w in &g.windows {
-          windows_list::close_window(w.hwnd);
+      Act::Pin => {
+        if let Some(g) = g {
+          self.toggle_pin(&g);
         }
       }
-      _ => {}
+      Act::Reveal(exe) => spawn("reveal", move || {
+        if let Err(e) = windows_list::reveal_in_folder(&exe) {
+          log::warn!("[bar] reveal failed: {e}");
+        }
+      }),
+      Act::RunAsAdmin(exe) => spawn("runas", move || {
+        if let Err(e) = windows_list::run_as_admin(&exe) {
+          log::warn!("[bar] run as administrator failed: {e}");
+        }
+      }),
+      Act::EndTask => {
+        let (hwnds, app_id) = (open.hwnds, open.app_id);
+        spawn("end-task", move || {
+          let n = windows_list::end_task(&hwnds, &app_id);
+          log::info!("[bar] end task: {n} process(es) ended");
+        });
+      }
+      Act::CloseAll => {
+        // Windows drops posts to elevated windows anyway (UIPI); skip them.
+        for h in open.hwnds.iter().filter(|h| !app_menus::blocked(**h)) {
+          windows_list::close_window(*h);
+        }
+      }
+      Act::Sys { hwnd, sc } => app_menus::run(app_menus::Action::SysCommand { hwnd, sc }, hwnd),
+      Act::RestoreAll => open.hwnds.iter().for_each(|h| windows_list::restore_window(*h)),
+      Act::MinimizeAll => open.hwnds.iter().for_each(|h| windows_list::minimize_window(*h)),
+    }
+  }
+
+  /// "Fixar / Desafixar da barra de tarefas" for group `g`, keeping its button where it is.
+  fn toggle_pin(&self, g: &AppGroup) {
+    match (&g.pinned, g.windows.first()) {
+      (Some(p), _) => {
+        // Keep the button where it is: save the on-screen order first. The unpinned windows
+        // may report another app id than the pin did (versioned exe): carry the slot over.
+        let mut list = self.merge_order(&self.shown_keys());
+        if let Some(w) = g.windows.first() {
+          list = pinned::renamed_key(&list, &groups::order_key(g), &w.app_id);
+          self.st.borrow_mut().order = list.clone();
+        }
+        let id = p.id.clone();
+        spawn("unpin", move || {
+          pinned::save_order(list);
+          pinned::unpin(id);
+        });
+      }
+      (None, Some(w)) => {
+        // Keep the button where it is: save the on-screen order first (the key stays the same).
+        let list = self.merge_order(&self.shown_keys());
+        let h = w.hwnd;
+        spawn("pin", move || {
+          pinned::save_order(list);
+          if let Err(e) = pinned::pin_window_app(h) {
+            log::warn!("[bar] pin failed: {e}");
+          }
+        });
+      }
+      (None, None) => {}
     }
   }
 
@@ -1636,6 +1737,7 @@ impl Controller {
       items,
       on_choose: Box::new(|it, _| with_ctl(|c| c.bar_menu_chosen(it.id))),
       on_side: None,
+      thumbs: Vec::new(),
     };
     crate::context_menu::show_for(menu, anchor, owner);
   }
@@ -1897,6 +1999,71 @@ impl Controller {
 /// Whether two icon ladders hold the same images, in the same order.
 fn same_images(a: &ModelRc<Image>, b: &ModelRc<Image>) -> bool {
   a.row_count() == b.row_count() && (0..a.row_count()).all(|i| a.row_data(i) == b.row_data(i))
+}
+
+/// How long after an app menu opens its jump list may still replace its rows.
+const JUMPLIST_WAIT: Duration = Duration::from_millis(800);
+
+/// The app menu on screen: what its rows do and what it was built from.
+struct OpenAppMenu {
+  /// Its `context_menu` owner (`app:<group key>`).
+  owner: String,
+  key: String,
+  acts: Vec<crate::taskbar_menu::Act>,
+  hwnds: Vec<isize>,
+  app_id: String,
+  facts: crate::taskbar_menu::Facts,
+  /// The jump list its rows show (None: none read yet).
+  shown: Option<choc_core::jumplist::JumpList>,
+  /// The Shift+right-click system menu.
+  system: bool,
+  opened: Instant,
+}
+
+thread_local! {
+  static APP_MENU: RefCell<Option<OpenAppMenu>> = const { RefCell::new(None) };
+}
+
+/// Whether Shift is held, as of the input being handled (the right-click's release).
+fn shift_down() -> bool {
+  use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+  (unsafe { GetKeyState(VK_SHIFT.0 as i32) }) < 0
+}
+
+/// Shift+right-click rows: the window's own system menu (its states set from the window, since
+/// the app only updates them when the menu opens on screen), or for several windows restore /
+/// minimize / close them all. Empty when the window has no system menu.
+fn system_rows(g: &AppGroup, all_blocked: bool) -> (Vec<crate::context_menu::Item>, Vec<crate::taskbar_menu::Act>) {
+  use crate::taskbar_menu::{Act, WinState, sys_enabled};
+  if g.windows.len() > 1 {
+    return crate::taskbar_menu::group_sys_rows(g.windows.len(), all_blocked);
+  }
+  let Some(w) = g.windows.first() else { return (Vec::new(), Vec::new()) };
+  let blocked = app_menus::blocked(w.hwnd);
+  let mut table = Vec::new();
+  let mut items = app_menus::full_system_items(w.hwnd, blocked, &mut table);
+  let state = WinState { minimized: windows_list::is_minimized(w.hwnd), maximized: windows_list::is_maximized(w.hwnd) };
+  let mut acts = Vec::new();
+  fn rekey(items: &mut [crate::context_menu::Item], table: &[app_menus::Action], acts: &mut Vec<Act>, state: WinState, blocked: bool) {
+    for it in items {
+      if !it.submenu.is_empty() {
+        rekey(&mut it.submenu, table, acts, state, blocked);
+        continue;
+      }
+      if let Some(app_menus::Action::SysCommand { hwnd, sc }) = app_menus::action_of(table, it.key) {
+        if !blocked && let Some(on) = sys_enabled(*sc, state) {
+          it.disabled = !on;
+        }
+        acts.push(Act::Sys { hwnd: *hwnd, sc: *sc });
+        it.key = acts.len() as u32;
+      } else {
+        it.key = 0;
+        it.disabled = true;
+      }
+    }
+  }
+  rekey(&mut items, &table, &mut acts, state, blocked);
+  (items, acts)
 }
 
 fn launch(target: String) {

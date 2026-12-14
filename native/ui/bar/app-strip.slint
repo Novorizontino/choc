@@ -33,6 +33,9 @@ export component AppStrip inherits Rectangle {
     callback app-middle(int);
     // Right-click: the index and the button's centre (logical px in the window).
     callback app-menu(int, length, length);
+    // The pointer entered (true) or left a button: the index and the button's centre (logical px
+    // in the window); the window previews open after a rest (src/previews.rs).
+    callback app-hover(int, bool, length, length);
     callback reorder(int, int);
     // Whether a press on `i` that moved (along, across) becomes a drag.
     callback drag-begin(int, length, length) -> bool;
@@ -173,6 +176,7 @@ export component AppStrip inherits Rectangle {
                 } else if (root.hover-i == i) {
                     root.hover-i = -1;
                 }
+                root.app-hover(i, self.has-hover, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
             }
             moved => {
                 if (!self.pressed || root.drag-cancelled) {
