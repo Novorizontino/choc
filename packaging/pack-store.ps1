@@ -19,7 +19,13 @@ param(
   [string]$OutDir = (Join-Path $PSScriptRoot 'out\store'),
   # Separate from native\target so a running choc.exe there never blocks the build.
   [string]$TargetDir = (Join-Path $PSScriptRoot '..\native\target-store'),
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  # The identity Partner Center assigned (Product identity page). With all three the package is
+  # the one to upload: it is left unsigned, the Store signs it. Without them the package keeps the
+  # dev identity and is only good for a local test.
+  [string]$IdentityName,
+  [string]$Publisher,
+  [string]$PublisherDisplayName
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +39,11 @@ if (-not $Version) {
 }
 $m = [regex]::Match($Version, '^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?')
 if (-not $m.Success) { throw "Bad version '$Version'" }
+if ($m.Groups[4].Success -and $m.Groups[4].Value -ne '0') { throw "Bad version '$Version': the Store requires the 4th part to be 0" }
+$given = @($IdentityName, $Publisher, $PublisherDisplayName | Where-Object { $_ })
+if ($given.Count -ne 0 -and $given.Count -ne 3) { throw 'Give -IdentityName, -Publisher and -PublisherDisplayName together (or none, for a local test package)' }
+$forStore = $given.Count -eq 3
+if ($forStore -and $Publisher -notmatch '^CN=') { throw "Bad -Publisher '$Publisher': copy the 'CN=...' value from Partner Center" }
 $pkgVersion = '{0}.{1}.{2}.{3}' -f $m.Groups[1].Value, $m.Groups[2].Value, $m.Groups[3].Value,
   $(if ($m.Groups[4].Success) { $m.Groups[4].Value } else { '0' })
 
@@ -62,7 +73,7 @@ $cert = Get-ChildItem Cert:\CurrentUser\My |
   Where-Object { $_.Subject -eq $Subject -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date) -and
     ($_.EnhancedKeyUsageList.ObjectId -contains $codeSigning) } |
   Sort-Object NotAfter -Descending | Select-Object -First 1
-if (-not $cert) { throw "Certificate $Subject not found in CurrentUser\My (run packaging\pack-msix.ps1 once to create it)" }
+if (-not $cert -and -not $forStore) { throw "Certificate $Subject not found in CurrentUser\My (run packaging\pack-msix.ps1 once to create it)" }
 
 # --- Build -------------------------------------------------------------------------------------
 if (-not $SkipBuild) {
@@ -86,14 +97,27 @@ Copy-Item $exe (Join-Path $stage 'choc.exe')
 Copy-Item (Join-Path $PSScriptRoot 'store\Assets') $stage -Recurse
 $manifest = Get-Content (Join-Path $PSScriptRoot 'store\AppxManifest.xml') -Raw
 $manifest = [regex]::Replace($manifest, '(<Identity\b[^>]*\bVersion=")[^"]+(")', "`${1}$pkgVersion`${2}")
+if ($forStore) {
+  $esc = { param($t) [Security.SecurityElement]::Escape($t) }
+  $manifest = [regex]::Replace($manifest, '(<Identity\b[^>]*\bName=")[^"]+(")', { param($x) $x.Groups[1].Value + (& $esc $IdentityName) + $x.Groups[2].Value })
+  $manifest = [regex]::Replace($manifest, '(<Identity\b[^>]*\bPublisher=")[^"]+(")', { param($x) $x.Groups[1].Value + (& $esc $Publisher) + $x.Groups[2].Value })
+  $manifest = [regex]::Replace($manifest, '(<PublisherDisplayName>)[^<]*(</PublisherDisplayName>)', { param($x) $x.Groups[1].Value + (& $esc $PublisherDisplayName) + $x.Groups[2].Value })
+  if ($manifest -match 'Choc\.Store\.Dev|CN=ChocDev') { throw 'The dev identity is still in the staged manifest' }
+}
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
 
-$msix = Join-Path $OutDir "Choc-$Version-store.msix"
+$msix = Join-Path $OutDir $(if ($forStore) { "Choc-$Version-store-upload.msix" } else { "Choc-$Version-store.msix" })
 & $makeappx pack /d $stage /p $msix /nv /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed ($LASTEXITCODE)" }
+Remove-Item -Recurse -Force $stage
+if ($forStore) {
+  Write-Host "Store package $pkgVersion for $IdentityName ($Publisher), unsigned, ready to upload to Partner Center:"
+  Write-Host "  $msix"
+  return
+}
+Write-Warning 'Dev identity (Choc.Store.Dev): LOCAL TEST ONLY. Partner Center rejects this package; pass -IdentityName, -Publisher and -PublisherDisplayName for the one to upload.'
 & $signtool sign /q /fd SHA256 /sha1 $cert.Thumbprint /s My $msix
 if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
-Remove-Item -Recurse -Force $stage
 $cer = Join-Path $OutDir 'ChocDev.cer'
 Export-Certificate -Cert $cert -FilePath $cer -Force | Out-Null
 
