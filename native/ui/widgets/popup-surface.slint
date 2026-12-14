@@ -1,0 +1,52 @@
+import { Theme, Curves } from "../theme.slint";
+import { GelLayer } from "gel.slint";
+
+// The panel of every popup (launcher, tray, quick settings, notification center, the menus): the
+// gel backdrop, the tinted glass and the content, with the open and close motion. Put it at the
+// window's origin, window-sized (it fills its parent by default); the content goes inside.
+//
+// One animated value `t` (0 closed, 1 open) drives the opacity and the offset, so a close
+// started during the enter turns back from where it is. No scale: the software renderer scales
+// images nearest-neighbour and the panels hold app icons. The gel layer moves and fades with
+// the panel (its image stays put on the screen); a DWM system backdrop (acrylic, mica) can't
+// fade, see src/popups.rs.
+//
+// Rust reads `t` (the window's `content-opacity`) before setting `open`: Slint evaluates
+// bindings lazily, and an unevaluated close would make the enter animate from 1 to 1.
+export component PopupSurface inherits Rectangle {
+    in property <bool> open;
+    in property <image> gel;
+    // Where the panel comes from: the offset it slides in from, toward the bar that opened it
+    // (src/popups.rs `enter_from`).
+    in property <length> from-x: 0px;
+    in property <length> from-y: 8px;
+    out property <float> t: root.open ? 1 : 0;
+    animate t {
+        duration: root.open ? Theme.enter-time : Theme.exit-time;
+        easing: root.open ? Curves.enter : Curves.exit;
+    }
+    opacity: root.t;
+
+    frame := Rectangle {
+        x: (1 - root.t) * root.from-x;
+        y: (1 - root.t) * root.from-y;
+        width: root.width;
+        height: root.height;
+        GelLayer {
+            width: parent.width;
+            height: parent.height;
+            source: root.gel;
+            radius: Theme.radius-panel;
+            ox: frame.x;
+            oy: frame.y;
+        }
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: Theme.panel-tint;
+            border-radius: Theme.radius-panel;
+            clip: true;
+            @children
+        }
+    }
+}

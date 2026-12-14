@@ -641,6 +641,13 @@ impl Controller {
 
   // --- settings / theme -------------------------------------------------------------------------
 
+  /// Only the theme tokens of every bar (the animation setting changed, `crate::apply_motion`).
+  pub fn apply_tokens(&self, colors: &theme::Colors) {
+    for slot in self.bars.borrow().iter() {
+      theme::apply_colors!(slot.bar, Theme, colors, settings::bar_spec(slot.role).height as f32);
+    }
+  }
+
   /// Applies the current settings to the bar (startup; call again when settings change).
   pub fn apply_settings(&self) {
     let s = settings::current();

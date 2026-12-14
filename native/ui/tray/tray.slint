@@ -1,4 +1,4 @@
-import { GelLayer } from "../widgets/gel.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme } from "../theme.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
 import { TrayItem } from "types.slint";
@@ -45,10 +45,13 @@ export component TrayWindow inherits Window {
     height: root.content-h;
     forward-focus: fs;
 
-    // Drives the enter animation, like the launcher: scale .96 -> 1, fade in, 8 px slide up.
+    // Drives the PopupSurface motion: true fades and slides the panel in, false out.
     in property <bool> open: false;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
     in property <[TrayItem]> items;
-    out property <float> content-opacity: content.opacity;
+    out property <float> content-opacity: content.t;
 
     // The row index and the button (0 left, 1 right, 2 middle). Every button reports on
     // release (the web flyout forwards mouseup); a double click reports separately.
@@ -113,14 +116,9 @@ export component TrayWindow inherits Window {
         fs.focus();
     }
 
-    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    // Gel material: the filtered backdrop (empty with the other materials), drawn by the
+    // PopupSurface under the panel so it fades and moves with it.
     in property <image> gel-backdrop;
-    GelLayer {
-        width: root.width;
-        height: root.height;
-        source: root.gel-backdrop;
-        radius: Theme.radius-panel;
-    }
 
     fs := FocusScope {
         key-pressed(e) => {
@@ -135,20 +133,11 @@ export component TrayWindow inherits Window {
             reject
         }
 
-        content := Rectangle {
-            opacity: root.open ? 1 : 0;
-            y: root.open ? 0px : 8px;
-            transform-scale-x: root.open ? 100% : 96%;
-            transform-scale-y: root.open ? 100% : 96%;
-            transform-origin: { x: self.width / 2, y: self.height / 2 };
-            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
-            animate opacity, y, transform-scale-x, transform-scale-y {
-                duration: root.open ? Theme.enter-time : 0ms;
-                easing: ease-out;
-            }
-            background: Theme.panel-tint;
-            border-radius: Theme.radius-panel;
-            clip: true;
+        content := PopupSurface {
+            open: root.open;
+            gel: root.gel-backdrop;
+            from-x: root.enter-dx;
+            from-y: root.enter-dy;
 
             if root.items.length == 0: Text {
                 text: "Nenhum ícone na bandeja";

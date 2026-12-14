@@ -1,4 +1,4 @@
-import { GelLayer } from "../widgets/gel.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme } from "../theme.slint";
 import { Slider } from "../widgets/slider.slint";
 import { Chip } from "../widgets/chip.slint";
@@ -180,9 +180,12 @@ export component CenterWindow inherits Window {
     height: root.content-h;
     forward-focus: fs;
 
-    // Drives the enter animation, like the launcher: scale .96 -> 1, fade in, 8 px slide up.
+    // Drives the PopupSurface motion: true fades and slides the panel in, false out.
     in property <bool> open: false;
-    out property <float> content-opacity: content.opacity;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
+    out property <float> content-opacity: content.t;
 
     // The header.
     in property <string> date-text;
@@ -242,14 +245,9 @@ export component CenterWindow inherits Window {
         fs.focus();
     }
 
-    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    // Gel material: the filtered backdrop (empty with the other materials), drawn by the
+    // PopupSurface under the panel so it fades and moves with it.
     in property <image> gel-backdrop;
-    GelLayer {
-        width: root.width;
-        height: root.height;
-        source: root.gel-backdrop;
-        radius: Theme.radius-panel;
-    }
 
     fs := FocusScope {
         key-pressed(e) => {
@@ -260,20 +258,11 @@ export component CenterWindow inherits Window {
             reject
         }
 
-        content := Rectangle {
-            opacity: root.open ? 1 : 0;
-            y: root.open ? 0px : 8px;
-            transform-scale-x: root.open ? 100% : 96%;
-            transform-scale-y: root.open ? 100% : 96%;
-            transform-origin: { x: self.width / 2, y: self.height / 2 };
-            // Enter only: closing jumps (duration 0) so the next enter starts from the closed state.
-            animate opacity, y, transform-scale-x, transform-scale-y {
-                duration: root.open ? Theme.enter-time : 0ms;
-                easing: ease-out;
-            }
-            background: Theme.panel-tint;
-            border-radius: Theme.radius-panel;
-            clip: true;
+        content := PopupSurface {
+            open: root.open;
+            gel: root.gel-backdrop;
+            from-x: root.enter-dx;
+            from-y: root.enter-dy;
 
             VerticalLayout {
                 // ---------------- header ----------------

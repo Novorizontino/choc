@@ -35,26 +35,6 @@ export component MenuKeys inherits FocusScope {
     }
 }
 
-// The glass panel with the enter animation (same as the other popups: scale .96 -> 1, fade in,
-// 8 px slide up; closing jumps so the next enter starts from the closed state). The window
-// reads `opacity` as `content-opacity`.
-export component MenuPanel inherits Rectangle {
-    in property <bool> open;
-    opacity: root.open ? 1 : 0;
-    y: root.open ? 0px : 8px;
-    transform-scale-x: root.open ? 100% : 96%;
-    transform-scale-y: root.open ? 100% : 96%;
-    transform-origin: { x: self.width / 2, y: self.height / 2 };
-    animate opacity, y, transform-scale-x, transform-scale-y {
-        duration: root.open ? Theme.enter-time : 0ms;
-        easing: ease-out;
-    }
-    background: Theme.panel-tint;
-    border-radius: Theme.radius-panel;
-    clip: true;
-    @children
-}
-
 // A selectable surface (.mrow / .crow / .prow / .ptile): `base` when idle, the hover fill and an
 // accent rim when selected. The touch area is under the children so buttons inside keep working.
 export component MenuRow inherits Rectangle {

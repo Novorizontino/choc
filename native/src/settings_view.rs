@@ -362,6 +362,12 @@ pub fn apply_theme(colors: &theme::Colors, material: &str, dark: bool) {
   });
 }
 
+/// Only the theme tokens (the animation setting changed, `crate::apply_motion`). A no-op before
+/// the first open.
+pub fn apply_tokens(colors: &theme::Colors) {
+  with_view(|v| theme::apply_colors!(v.win, crate::Theme, colors, 40.0));
+}
+
 /// Puts a gel frame on the settings window if `hwnd` is it; false otherwise.
 pub fn set_gel(hwnd: isize, img: &slint::Image) -> bool {
   let mut done = false;

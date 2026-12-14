@@ -144,7 +144,8 @@ pub fn color(c: Rgba) -> slint::Color {
   slint::Color::from_argb_u8(c[3].round() as u8, c[0].round() as u8, c[1].round() as u8, c[2].round() as u8)
 }
 
-/// Writes the tokens to a window's `Theme` global (each window has its own copy of a global).
+/// Writes the tokens to a window's `Theme` global (each window has its own copy of a global),
+/// with Windows' animation setting (`motion`).
 macro_rules! apply_colors {
   ($win:expr, $theme:ty, $c:expr, $bar_h:expr) => {{
     use $crate::theme::color;
@@ -164,6 +165,7 @@ macro_rules! apply_colors {
     t.set_active(color(c.active));
     t.set_edge(color(c.edge));
     t.set_warn(color(c.warn));
+    t.set_motion($crate::motion::enabled());
   }};
 }
 pub(crate) use apply_colors;

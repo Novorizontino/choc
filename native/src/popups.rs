@@ -23,13 +23,22 @@
 //! keyboard hook (`menus::clipboard_menu::key_filter`).
 //!
 //! To add a popup kind:
-//! 1. A Slint `Window` component with `in property <bool> open` (drives the enter animation: the
-//!    close has duration 0) and `out property <float> content-opacity` (read before `open` is set,
-//!    see `PopupWindow::settle`). Export it from `ui/app.slint`.
+//! 1. A Slint `Window` component whose panel is a `PopupSurface` (ui/widgets/popup-surface.slint),
+//!    with `in property <bool> open` (drives the surface's enter and exit), `in property <length>
+//!    enter-dx` / `enter-dy` (where it slides in from), `in property <image> gel-backdrop` and
+//!    `out property <float> content-opacity` (the surface's `t`, read before `open` is set, see
+//!    `PopupWindow::settle`). Export it from `ui/app.slint`.
 //! 2. `popup_window!(crate::MyWindow, |w| (logical_w, logical_h))` below, the variant in
 //!    `PopupKind`, and `popups::register(&win, PopupKind::My, Placement::..., Hooks { .. })` in
 //!    main.rs (Hooks has `..Hooks::NONE` for the ones you don't need).
 //! 3. Open it with `popups::toggle(kind, Anchor::..., arg)` (`Anchor::Bar` from a bar button).
+//!
+//! **Closing** is logical at once (`open` false: queries, the reopen guard, the foreground and
+//! focus give-back and `Hooks::hidden` all see it closed), while the window stays on screen for
+//! the exit animation (`Theme.exit-time`) and is hidden by a per-popup timer (`hide_delay`). It
+//! is disabled meanwhile (`EnableWindow`): a click on the fading panel neither runs an action nor
+//! activates it. Opening the same popup again during that time cancels the hide: the panel turns
+//! back from where it is. Another popup opening never waits for it.
 //!
 //! All of it runs on the UI thread.
 
@@ -38,7 +47,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT};
+use choc_core::settings::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP};
 use slint::{ComponentHandle, PhysicalPosition, Timer, TimerMode};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -46,7 +55,7 @@ use windows::Win32::Graphics::Gdi::{
   MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
   GetCursorPos, GetForegroundWindow, GetWindowRect, HWND_TOPMOST, IsWindow, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -66,6 +75,31 @@ const FOCUS_RECHECK: Duration = Duration::from_millis(50);
 const OUTSIDE_EVERY: Duration = Duration::from_millis(40);
 /// Subclass id of the non-activating popups (`WM_MOUSEACTIVATE`); dwm.rs uses 0xC40D.
 const NO_ACTIVATE_SUBCLASS_ID: usize = 0xC40E;
+/// The exit animation (theme.slint `exit-time`, keep them equal): the window hides after it.
+const EXIT_TIME: Duration = Duration::from_millis(110);
+/// Extra time so the exit's last frame is painted before the window goes.
+const EXIT_MARGIN: Duration = Duration::from_millis(20);
+/// How far the panel slides in from (logical px), see `enter_from`.
+const ENTER_OFFSET: f32 = 8.0;
+
+// --- Pure motion math ---------------------------------------------------------------------------------
+
+/// How long a closed popup's window stays on screen for its exit; zero when Windows' animation
+/// effects are off (`motion`): it hides at once.
+pub fn hide_delay(motion: bool) -> Duration {
+  if motion { EXIT_TIME + EXIT_MARGIN } else { Duration::ZERO }
+}
+
+/// Where a popup's panel slides in from (logical px, added to its place): out of the bar that
+/// opened it (`edge`), a small rise from below when no bar did.
+pub fn enter_from(edge: Option<u32>) -> (f32, f32) {
+  match edge {
+    Some(EDGE_TOP) => (0.0, -ENTER_OFFSET),
+    Some(EDGE_LEFT) => (-ENTER_OFFSET, 0.0),
+    Some(EDGE_RIGHT) => (ENTER_OFFSET, 0.0),
+    _ => (0.0, ENTER_OFFSET),
+  }
+}
 
 // --- Pure placement math (physical px) --------------------------------------------------------------
 
@@ -276,6 +310,8 @@ pub fn take_no_activate_next() -> bool {
 pub trait PopupWindow {
   fn window(&self) -> &slint::Window;
   fn set_open(&self, open: bool);
+  /// Where the panel slides in from (logical px), see `enter_from`.
+  fn set_enter_from(&self, dx: f32, dy: f32);
   /// Reads the `content-opacity` out property. Slint evaluates bindings lazily: the close (set
   /// while hiding) may never have been evaluated, and the enter would then animate from the
   /// open values to themselves. Reading it settles the closed state first.
@@ -287,8 +323,8 @@ pub trait PopupWindow {
   fn set_gel(&self, img: slint::Image);
 }
 
-/// Implements `PopupWindow` for a Slint window with `open` and `content-opacity`. The closure
-/// gives the logical size.
+/// Implements `PopupWindow` for a Slint window with `open`, `enter-dx` / `enter-dy` and
+/// `content-opacity`. The closure gives the logical size.
 macro_rules! popup_window {
   ($ty:ty, |$w:ident| $size:expr) => {
     impl PopupWindow for $ty {
@@ -297,6 +333,10 @@ macro_rules! popup_window {
       }
       fn set_open(&self, open: bool) {
         <$ty>::set_open(self, open)
+      }
+      fn set_enter_from(&self, dx: f32, dy: f32) {
+        self.set_enter_dx(dx);
+        self.set_enter_dy(dy);
       }
       fn settle(&self) {
         let _ = self.get_content_opacity();
@@ -345,6 +385,10 @@ struct Popup {
   caret: Cell<Option<Area>>,
   /// Where it was last placed (physical screen px, top-left).
   pos: Cell<(i32, i32)>,
+  /// Closed, its window still on screen for the exit animation (see the module docs).
+  hiding: Cell<bool>,
+  /// Hides the window once the exit played.
+  hide_timer: Timer,
 }
 
 struct Mgr {
@@ -400,6 +444,8 @@ pub fn register<W: PopupWindow + ComponentHandle + 'static>(win: &W, kind: Popup
     anchor: RefCell::new(None),
     caret: Cell::new(None),
     pos: Cell::new((-32000, -32000)),
+    hiding: Cell::new(false),
+    hide_timer: Timer::default(),
   });
   MGR.with(|m| m.popups.borrow_mut().push(popup));
 }
@@ -512,8 +558,9 @@ pub fn apply_theme(colors: &theme::Colors, bar_h: f32) {
 // --- Queries ------------------------------------------------------------------------------------------
 
 /// Some popup is open on the monitor `device`: that bar stays revealed while auto-hide is on.
+/// One still playing its exit counts, so the bar doesn't slide away under the fading panel.
 pub fn has_open_on(device: &str) -> bool {
-  all().iter().any(|p| p.open.get() && *p.device.borrow() == device)
+  all().iter().any(|p| (p.open.get() || p.hiding.get()) && *p.device.borrow() == device)
 }
 
 // --- Monitors -----------------------------------------------------------------------------------------
@@ -635,12 +682,20 @@ pub fn open(kind: PopupKind, anchor: Anchor, arg: &str) {
   if others.is_empty() {
     MGR.with(|m| m.prev_fg.set(unsafe { GetForegroundWindow() }.0 as isize));
   }
+  // Still fading out from a close: it stays on screen and turns back from there.
+  cancel_hide(&p);
   let mon = monitor_for_open(&p, &anchor);
   *p.device.borrow_mut() = mon.device.clone();
   // Fresh state and model first, so the first painted frame is already the right one.
   let work_h = mon.work.height() as f32 / mon.scale;
   (p.hooks.prepare)(&OpenCtx { arg, scale: mon.scale, device: &mon.device, work_h });
   let (x, y) = position_for(&p, &anchor, &mon);
+  let edge = match (p.placement, &anchor) {
+    (Placement::Flyout, Anchor::Bar { hwnd, .. }) => appbar::geom(HWND(*hwnd as *mut _)).map(|g| g.edge),
+    _ => None,
+  };
+  let (dx, dy) = enter_from(edge);
+  p.win.set_enter_from(dx, dy);
   *p.anchor.borrow_mut() = Some(anchor);
   p.win.window().set_position(PhysicalPosition::new(x, y));
   p.pos.set((x, y));
@@ -757,9 +812,53 @@ fn hide_inner(p: &Popup, blur: bool, give_back: bool) {
       give_focus_back();
     }
   }
+  // The exit plays from here (the surface animates `open` both ways).
   p.win.set_open(false);
-  let _ = p.win.window().hide();
+  let delay = hide_delay(crate::motion::enabled());
+  if delay.is_zero() || p.hwnd.get() == 0 {
+    let _ = p.win.window().hide();
+  } else {
+    // No input while it fades: a click on it must not run an action nor activate it (and take
+    // the foreground back from the app it was just given to). Clicks there are swallowed for
+    // the ~130 ms, which is shorter than any aimed click.
+    set_enabled(p, false);
+    p.hiding.set(true);
+    let kind = p.kind;
+    p.hide_timer.start(TimerMode::SingleShot, delay, move || {
+      if let Some(p) = find(kind) {
+        finish_hide(&p);
+      }
+    });
+  }
+  // Every hook only resets state (flags, timers, the context menu's callback), none clears what
+  // the panel shows: it runs now, with the logical close (`open` of the same popup may follow
+  // in this turn, the context menu's switch, and must find the state of the new open).
   (p.hooks.hidden)();
+}
+
+/// The exit played: the window goes.
+fn finish_hide(p: &Popup) {
+  if !p.hiding.replace(false) {
+    return;
+  }
+  let _ = p.win.window().hide();
+  set_enabled(p, true);
+}
+
+/// Opening a popup that is still fading out: it stays on screen, takes input again and the
+/// enter turns the exit back from its current value.
+fn cancel_hide(p: &Popup) {
+  if p.hiding.replace(false) {
+    p.hide_timer.stop();
+    set_enabled(p, true);
+  }
+}
+
+fn set_enabled(p: &Popup, on: bool) {
+  let h = p.hwnd.get();
+  if h != 0 {
+    let _ = unsafe { EnableWindow(HWND(h as *mut _), on) };
+  }
 }
 
 /// Puts the keyboard focus back on the control that had it when the `NearCaret` popup opened:
@@ -871,7 +970,6 @@ fn outside_tick(kind: PopupKind) {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use choc_core::settings::EDGE_TOP;
 
   const WORK: Area = Area { left: 0, top: 40, right: 1920, bottom: 1080 };
   const SIZE: (i32, i32) = (224, 100);
@@ -994,5 +1092,22 @@ mod tests {
     // The right and bottom edges are outside.
     assert!(outside_close(7, 7, 9, true, (500, 300), POPUP));
     assert!(outside_close(7, 7, 9, true, (300, 600), POPUP));
+  }
+
+  #[test]
+  fn the_window_waits_for_the_exit_unless_motion_is_off() {
+    assert_eq!(hide_delay(false), Duration::ZERO);
+    assert!(hide_delay(true) > EXIT_TIME);
+    assert!(hide_delay(true) < Duration::from_millis(200));
+  }
+
+  #[test]
+  fn panels_slide_in_out_of_their_bar() {
+    assert_eq!(enter_from(Some(EDGE_BOTTOM)), (0.0, 8.0));
+    assert_eq!(enter_from(Some(EDGE_TOP)), (0.0, -8.0));
+    assert_eq!(enter_from(Some(EDGE_LEFT)), (-8.0, 0.0));
+    assert_eq!(enter_from(Some(EDGE_RIGHT)), (8.0, 0.0));
+    // No bar (a hotkey, the launcher, the caret): a small rise.
+    assert_eq!(enter_from(None), (0.0, 8.0));
   }
 }

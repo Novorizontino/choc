@@ -30,6 +30,7 @@ mod launcher_view;
 mod layout;
 mod menu_bar;
 mod menus;
+mod motion;
 mod popups;
 mod quick_view;
 mod settings_view;
@@ -233,6 +234,18 @@ pub(crate) fn apply_settings(prev: Option<&settings::Settings>, s: &settings::Se
   }
 }
 
+/// Windows' "Animation effects" changed (motion.rs): writes `Theme.motion` to every window again,
+/// through the same token path as a settings change (only the tokens: no material, no layout).
+/// UI thread.
+pub(crate) fn apply_motion() {
+  let s = settings::current();
+  let dark = theme::is_dark(&s.theme, theme::system_prefers_dark());
+  let colors = theme::derive(&s, dark);
+  popups::apply_theme(&colors, s.bar_height as f32);
+  settings_view::apply_tokens(&colors);
+  bar::with_ctl(|c| c.apply_tokens(&colors));
+}
+
 /// Runs once the event loop is up: the bars (one per monitor, see layout.rs) and the popups.
 fn init_windows(timers: &'static Timers) {
   layout::apply_layout();
@@ -412,6 +425,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   let event_rx = events::subscribe();
   install_host();
   settings::init();
+  motion::init();
   choc_core::autostart::repair();
   let first_run = settings::is_first_run();
 

@@ -1,6 +1,6 @@
-import { GelLayer } from "../widgets/gel.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme } from "../theme.slint";
-import { MenuKeys, MenuPanel } from "parts.slint";
+import { MenuKeys } from "parts.slint";
 import { CtxItem, CtxList } from "../widgets/context-menu.slint";
 
 export { CtxItem }
@@ -20,7 +20,10 @@ export component ContextMenuWindow inherits Window {
     forward-focus: fs;
 
     in property <bool> open: false;
-    out property <float> content-opacity: panel.opacity;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
+    out property <float> content-opacity: panel.t;
 
     in property <string> heading;
     in property <image> heading-icon;
@@ -35,20 +38,18 @@ export component ContextMenuWindow inherits Window {
         fs.focus();
     }
 
-    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    // Gel material: the filtered backdrop (empty with the other materials), drawn by the
+    // PopupSurface under the panel so it fades and moves with it.
     in property <image> gel-backdrop;
-    GelLayer {
-        width: root.width;
-        height: root.height;
-        source: root.gel-backdrop;
-        radius: Theme.radius-panel;
-    }
 
     fs := MenuKeys {
         key(c) => { root.key(c); }
 
-        panel := MenuPanel {
+        panel := PopupSurface {
             open: root.open;
+            gel: root.gel-backdrop;
+            from-x: root.enter-dx;
+            from-y: root.enter-dy;
             VerticalLayout {
                 padding: 5px;
                 spacing: 0;

@@ -1,8 +1,8 @@
-import { GelLayer } from "../widgets/gel.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme } from "../theme.slint";
 import { Glyph } from "../launcher/glyph.slint";
 import { ChevronRightIcon } from "../widgets/icons-quick.slint";
-import { MenuKeys, MenuPanel, MenuRow, ScrollList, Pill } from "parts.slint";
+import { MenuKeys, MenuRow, ScrollList, Pill } from "parts.slint";
 
 // One entry of the power menu (PowerMenuView.tsx). `sep`: a separator line above, `expand`: the
 // "Desligar ou sair" row that unfolds the power actions (`open`), `indent`: one of them.
@@ -101,7 +101,10 @@ export component PowerWindow inherits Window {
     forward-focus: fs;
 
     in property <bool> open: false;
-    out property <float> content-opacity: panel.opacity;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
+    out property <float> content-opacity: panel.t;
 
     in property <[PRow]> rows;
     in property <int> sel;
@@ -116,20 +119,18 @@ export component PowerWindow inherits Window {
         list.reset();
     }
 
-    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    // Gel material: the filtered backdrop (empty with the other materials), drawn by the
+    // PopupSurface under the panel so it fades and moves with it.
     in property <image> gel-backdrop;
-    GelLayer {
-        width: root.width;
-        height: root.height;
-        source: root.gel-backdrop;
-        radius: Theme.radius-panel;
-    }
 
     fs := MenuKeys {
         key(c) => { root.key(c); }
 
-        panel := MenuPanel {
+        panel := PopupSurface {
             open: root.open;
+            gel: root.gel-backdrop;
+            from-x: root.enter-dx;
+            from-y: root.enter-dy;
             VerticalLayout {
                 padding: 6px;
                 list := ScrollList {

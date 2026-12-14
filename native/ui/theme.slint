@@ -28,11 +28,27 @@ export global Theme {
     // Scrollbar thumb (oklch(0.6 0.01 255 / 0.4) on the web).
     out property <color> scroll-thumb: muted.with-alpha(0.4);
     out property <color> scroll-thumb-hover: muted.with-alpha(0.7);
-    out property <duration> dur-1: 120ms;
-    out property <duration> dur-2: 200ms;
-    out property <duration> dur-3: 320ms;
-    out property <duration> hover-time: 200ms;
-    out property <duration> enter-time: 180ms;
+    // Windows' "Animation effects" (SPI_GETCLIENTAREAANIMATION), written by Rust (src/motion.rs
+    // through `theme::apply_colors!`). Off: every duration below is 0, the UI just jumps.
+    in-out property <bool> motion: true;
+    out property <duration> dur-1: motion ? 120ms : 0ms;
+    out property <duration> dur-2: motion ? 200ms : 0ms;
+    out property <duration> dur-3: motion ? 320ms : 0ms;
+    out property <duration> hover-time: motion ? 200ms : 0ms;
+    // Popup open and close (PopupSurface). The close is ~60% of the open; src/popups.rs hides
+    // the OS window after `exit-time` (its EXIT_TIME must match).
+    out property <duration> enter-time: motion ? 180ms : 0ms;
+    out property <duration> exit-time: motion ? 110ms : 0ms;
+    // A page change inside a popup (crossfade + small offset).
+    out property <duration> page-time: motion ? 200ms : 0ms;
     // Windows 11 rounds popup windows by 8 px (DWMWCP_ROUND): panels clip to the same radius.
     out property <length> radius-panel: 8px;
+}
+
+// The motion curves, next to the durations above. A global of their own: Slint can't expose
+// `easing` properties to Rust, and `Theme` is exported to Rust (app.slint); this one isn't.
+export global Curves {
+    // Enter decelerates (arrives softly), exit accelerates (leaves quickly).
+    out property <easing> enter: cubic-bezier(0, 0, 0, 1);
+    out property <easing> exit: cubic-bezier(0.3, 0, 0.8, 0.15);
 }

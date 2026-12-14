@@ -1,8 +1,8 @@
-import { GelLayer } from "../widgets/gel.slint";
+import { PopupSurface } from "../widgets/popup-surface.slint";
 import { Theme } from "../theme.slint";
 import { Card, IconBtn, PillBtn } from "../quick/parts.slint";
 import { CloseIcon } from "../widgets/icons.slint";
-import { MenuKeys, MenuPanel, MenuRow, MenuTitle, ScrollList, Empty } from "parts.slint";
+import { MenuKeys, MenuRow, MenuTitle, ScrollList, Empty } from "parts.slint";
 
 // One history item (ClipboardView.tsx). `kind`: 0 text, 1 image (`image`, drawn `iw` x `ih`),
 // 2 not text (a file, say).
@@ -113,7 +113,10 @@ export component ClipboardWindow inherits Window {
     forward-focus: fs;
 
     in property <bool> open: false;
-    out property <float> content-opacity: panel.opacity;
+    // Where the panel slides in from (set by src/popups.rs before `open`, toward the bar).
+    in property <length> enter-dx: 0px;
+    in property <length> enter-dy: 8px;
+    out property <float> content-opacity: panel.t;
 
     // The history is switched off in Windows (the list is hidden, a hint shows instead).
     in property <bool> history-enabled: true;
@@ -133,20 +136,18 @@ export component ClipboardWindow inherits Window {
         list.reset();
     }
 
-    // Gel material: the filtered backdrop, under everything (empty with the other materials).
+    // Gel material: the filtered backdrop (empty with the other materials), drawn by the
+    // PopupSurface under the panel so it fades and moves with it.
     in property <image> gel-backdrop;
-    GelLayer {
-        width: root.width;
-        height: root.height;
-        source: root.gel-backdrop;
-        radius: Theme.radius-panel;
-    }
 
     fs := MenuKeys {
         key(c) => { root.key(c); }
 
-        panel := MenuPanel {
+        panel := PopupSurface {
             open: root.open;
+            gel: root.gel-backdrop;
+            from-x: root.enter-dx;
+            from-y: root.enter-dy;
             VerticalLayout {
                 padding: 12px;
                 spacing: 8px;
