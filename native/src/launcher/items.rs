@@ -30,6 +30,10 @@ pub struct SystemItem {
 pub enum ActionId {
   Shutdown,
   Restart,
+  /// Installs the pending Windows updates, then shuts down (offered only while some are pending).
+  UpdateShutdown,
+  /// Installs the pending Windows updates, then restarts.
+  UpdateRestart,
   Sleep,
   Lock,
   Signout,
@@ -45,6 +49,8 @@ impl ActionId {
     Some(match self {
       ActionId::Shutdown => "shutdown",
       ActionId::Restart => "restart",
+      ActionId::UpdateShutdown => "update-shutdown",
+      ActionId::UpdateRestart => "update-restart",
       ActionId::Sleep => "sleep",
       ActionId::Lock => "lock",
       ActionId::Signout => "signout",
@@ -80,6 +86,35 @@ pub static POWER_ACTIONS: [SystemAction; 5] = [
   act(ActionId::Lock, "Bloquear", &["bloquear", "lock", "trancar"]),
   act(ActionId::Signout, "Sair da conta", &["sair da conta", "sair", "logoff", "sign out", "encerrar sessao"]),
 ];
+
+/// A shutdown or restart entry of the power menus: (action, label, glyph).
+pub type PowerEntry = (ActionId, &'static str, &'static str);
+
+/// The shutdown entries: "Desligar", or, while Windows has updates waiting for a reboot
+/// (`choc_core::launcher::updates_pending`), "Atualizar e desligar" and "Desligar sem atualizar",
+/// like Start's power button.
+pub fn shutdown_entries(updates_pending: bool) -> Vec<PowerEntry> {
+  if updates_pending {
+    vec![
+      (ActionId::UpdateShutdown, "Atualizar e desligar", "power"),
+      (ActionId::Shutdown, "Desligar sem atualizar", "power"),
+    ]
+  } else {
+    vec![(ActionId::Shutdown, "Desligar", "power")]
+  }
+}
+
+/// The restart entries, the same way as `shutdown_entries`.
+pub fn restart_entries(updates_pending: bool) -> Vec<PowerEntry> {
+  if updates_pending {
+    vec![
+      (ActionId::UpdateRestart, "Atualizar e reiniciar", "update"),
+      (ActionId::Restart, "Reiniciar sem atualizar", "update"),
+    ]
+  } else {
+    vec![(ActionId::Restart, "Reiniciar", "update")]
+  }
+}
 
 /// Power actions plus the two settings shortcuts.
 pub fn system_actions() -> Vec<SystemAction> {
@@ -217,4 +252,22 @@ fn build() -> Vec<SystemItem> {
     tool("mouse", "Mouse", "main.cpl", "mouse", &["mouse", "ponteiro", "cursor", "botoes do mouse", "velocidade"], None, false),
     tool("admintools", "Ferramentas do Windows", "control.exe", "tool", &["administrative tools", "ferramentas administrativas", "admintools"], Some("admintools"), false),
   ]
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn shutdown_and_restart_split_only_while_updates_are_pending() {
+    let labels = |v: Vec<PowerEntry>| v.into_iter().map(|(_, l, _)| l).collect::<Vec<_>>();
+    assert_eq!(labels(shutdown_entries(false)), ["Desligar"]);
+    assert_eq!(labels(restart_entries(false)), ["Reiniciar"]);
+    assert_eq!(labels(shutdown_entries(true)), ["Atualizar e desligar", "Desligar sem atualizar"]);
+    assert_eq!(labels(restart_entries(true)), ["Atualizar e reiniciar", "Reiniciar sem atualizar"]);
+    let ids: Vec<ActionId> = shutdown_entries(true).into_iter().chain(restart_entries(true)).map(|(id, _, _)| id).collect();
+    assert_eq!(ids, [ActionId::UpdateShutdown, ActionId::Shutdown, ActionId::UpdateRestart, ActionId::Restart]);
+    let names: Vec<_> = ids.iter().map(|id| id.power_name().unwrap()).collect();
+    assert_eq!(names, ["update-shutdown", "shutdown", "update-restart", "restart"]);
+  }
 }

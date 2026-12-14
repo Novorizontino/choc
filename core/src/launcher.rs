@@ -17,18 +17,21 @@ use windows::Win32::System::Com::{
   DISPATCH_PROPERTYGET, DISPPARAMS, IDispatch,
 };
 use windows::Win32::System::Power::SetSuspendState;
-use windows::Win32::System::Shutdown::{EWX_LOGOFF, ExitWindowsEx, LockWorkStation, SHUTDOWN_REASON};
+use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW};
+use windows::Win32::System::Shutdown::{
+  EWX_LOGOFF, ExitWindowsEx, InitiateShutdownW, LockWorkStation, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OPERATINGSYSTEM,
+  SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER, SHTDN_REASON_MINOR_UPGRADE, SHUTDOWN_FLAGS, SHUTDOWN_INSTALL_UPDATES,
+  SHUTDOWN_POWEROFF, SHUTDOWN_REASON, SHUTDOWN_RESTART,
+};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::{
   BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, SHCreateItemFromParsingName, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
   SIGDN_NORMALDISPLAY, SIGDN_DESKTOPABSOLUTEPARSING,
 };
-use windows::core::{BSTR, GUID, PCWSTR};
+use windows::core::{BSTR, GUID, PCWSTR, w};
 
 use crate::com_init;
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -299,19 +302,78 @@ fn enable_shutdown_privilege() {
   }
 }
 
-fn run_shutdown(flag: &str) -> Result<(), String> {
-  std::process::Command::new("shutdown.exe")
-    .args([flag, "/t", "0"])
-    .creation_flags(CREATE_NO_WINDOW)
-    .spawn()
-    .map(|_| ())
-    .map_err(|e| e.to_string())
+/// Windows Update has installed updates that finish on the next shutdown or restart, the state in
+/// which Start's power button offers "Atualizar e desligar" / "Atualizar e reiniciar".
+///
+/// Two registry reads (no WUA COM scan), cheap enough for the UI thread when a menu opens:
+/// - `HKLM\SOFTWARE\Microsoft\WindowsUpdate\Orchestrator` `ShutdownFlyoutOptions`: the Update
+///   Session Orchestrator writes it for Explorer's power flyout; non-zero while it shows the
+///   update entries, 0 (or missing) otherwise. Undocumented, so it is not the only signal.
+/// - `...\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`: the key exists while an
+///   installed update waits for a reboot (the long-standing check used by admin tooling).
+///
+/// Component Based Servicing's `RebootPending` is left out on purpose: it also covers features
+/// and drivers that finish at boot whatever the shutdown flags are, so it says nothing about
+/// whether "Atualizar" would do anything.
+pub fn updates_pending() -> bool {
+  let flyout = reg_dword(w!("SOFTWARE\\Microsoft\\WindowsUpdate\\Orchestrator"), w!("ShutdownFlyoutOptions"));
+  let reboot = reg_key_exists(w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired"));
+  pending_from(flyout, reboot)
+}
+
+/// `updates_pending` without the registry.
+fn pending_from(flyout_options: Option<u32>, reboot_required: bool) -> bool {
+  flyout_options.is_some_and(|v| v != 0) || reboot_required
+}
+
+fn reg_dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
+  let mut data = 0u32;
+  let mut size = size_of::<u32>() as u32;
+  let r = unsafe {
+    RegGetValueW(HKEY_LOCAL_MACHINE, key, value, RRF_RT_REG_DWORD, None, Some((&raw mut data).cast()), Some(&mut size))
+  };
+  r.is_ok().then_some(data)
+}
+
+fn reg_key_exists(key: PCWSTR) -> bool {
+  let mut h = Default::default();
+  let ok = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, None, KEY_READ, &mut h) }.is_ok();
+  if ok {
+    let _ = unsafe { RegCloseKey(h) };
+  }
+  ok
+}
+
+/// InitiateShutdownW flags and reason for a shutdown or restart power action; None for the rest.
+///
+/// The plain actions leave out SHUTDOWN_INSTALL_UPDATES, so the shutdown does not run Windows
+/// Update's install-at-shutdown phase (the update stays pending, as with Start's plain "Desligar").
+/// No SHUTDOWN_HYBRID: a full shutdown, like the `shutdown.exe /s` this replaced. No
+/// SHUTDOWN_FORCE_SELF: apps with unsaved work can still hold the shutdown, as with Start.
+fn shutdown_params(action: &str) -> Option<(SHUTDOWN_FLAGS, SHUTDOWN_REASON)> {
+  let plain = SHTDN_REASON_FLAG_PLANNED | SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_MINOR_OTHER;
+  let update = SHTDN_REASON_FLAG_PLANNED | SHTDN_REASON_MAJOR_OPERATINGSYSTEM | SHTDN_REASON_MINOR_UPGRADE;
+  Some(match action {
+    "shutdown" => (SHUTDOWN_POWEROFF, plain),
+    "restart" => (SHUTDOWN_RESTART, plain),
+    "update-shutdown" => (SHUTDOWN_POWEROFF | SHUTDOWN_INSTALL_UPDATES, update),
+    "update-restart" => (SHUTDOWN_RESTART | SHUTDOWN_INSTALL_UPDATES, update),
+    _ => return None,
+  })
+}
+
+fn initiate_shutdown(flags: SHUTDOWN_FLAGS, reason: SHUTDOWN_REASON) -> Result<(), String> {
+  enable_shutdown_privilege();
+  let r = unsafe { InitiateShutdownW(PCWSTR::null(), PCWSTR::null(), 0, flags, reason) };
+  if r == 0 { Ok(()) } else { Err(format!("InitiateShutdownW failed: {r}")) }
 }
 
 pub fn power(action: String) -> Result<(), String> {
   match action.as_str() {
-    "shutdown" => run_shutdown("/s"),
-    "restart" => run_shutdown("/r"),
+    "shutdown" | "restart" | "update-shutdown" | "update-restart" => {
+      let (flags, reason) = shutdown_params(&action).unwrap_or_default();
+      initiate_shutdown(flags, reason)
+    }
     "sleep" => {
       // SetSuspendState only returns after the machine wakes up again.
       std::thread::spawn(|| {
@@ -325,6 +387,32 @@ pub fn power(action: String) -> Result<(), String> {
     "lock" => unsafe { LockWorkStation() }.map_err(|e| e.to_string()),
     "signout" => unsafe { ExitWindowsEx(EWX_LOGOFF, SHUTDOWN_REASON(0)) }.map_err(|e| e.to_string()),
     other => Err(format!("unknown power action: {other}")),
+  }
+}
+
+#[cfg(test)]
+mod power_tests {
+  use super::*;
+
+  #[test]
+  fn pending_needs_a_nonzero_flyout_option_or_the_reboot_key() {
+    assert!(!pending_from(None, false));
+    assert!(!pending_from(Some(0), false));
+    assert!(pending_from(Some(10), false));
+    assert!(pending_from(None, true));
+    assert!(pending_from(Some(0), true));
+  }
+
+  #[test]
+  fn only_the_update_actions_install_updates() {
+    let flags = |a| shutdown_params(a).unwrap().0;
+    assert_eq!(flags("shutdown"), SHUTDOWN_POWEROFF);
+    assert_eq!(flags("restart"), SHUTDOWN_RESTART);
+    assert_eq!(flags("update-shutdown"), SHUTDOWN_POWEROFF | SHUTDOWN_INSTALL_UPDATES);
+    assert_eq!(flags("update-restart"), SHUTDOWN_RESTART | SHUTDOWN_INSTALL_UPDATES);
+    for a in ["sleep", "lock", "signout", "nope"] {
+      assert!(shutdown_params(a).is_none());
+    }
   }
 }
 

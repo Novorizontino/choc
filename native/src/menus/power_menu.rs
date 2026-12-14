@@ -11,7 +11,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_D;
 
 use super::{Key, Nav, Out, set_shown, spawn};
-use crate::launcher::{self, Action, system_item_by_id};
+use crate::launcher::{self, Action, PowerEntry, restart_entries, shutdown_entries, system_item_by_id};
 use crate::popups::{self, Anchor, OpenCtx, PopupKind};
 use crate::{PRow, PowerWindow};
 
@@ -78,8 +78,13 @@ fn power(action: &'static str, label: &str, glyph: &str, first: bool) -> Entry {
   Entry { indent: true, sep: first, ..plain(label, glyph, Go::Power(action)) }
 }
 
-/// The entries, in the web's order; `open`: the power actions are unfolded.
-pub fn entries(open: bool) -> Vec<Entry> {
+fn power_entry((id, label, glyph): PowerEntry) -> Entry {
+  power(id.power_name().unwrap_or_default(), label, glyph, false)
+}
+
+/// The entries, in the web's order; `open`: the power actions are unfolded; `updates`: Windows
+/// has updates waiting for a reboot, so shutdown and restart come with and without them.
+pub fn entries(open: bool, updates: bool) -> Vec<Entry> {
   let mut list = vec![
     sys("apps", Some("Aplicativos instalados"), false),
     sys("power", Some("Opções de energia"), false),
@@ -102,8 +107,8 @@ pub fn entries(open: bool) -> Vec<Entry> {
     list.push(power("lock", "Bloquear", "lock", true));
     list.push(power("signout", "Sair", "user", false));
     list.push(power("sleep", "Suspender", "clock", false));
-    list.push(power("shutdown", "Desligar", "power", false));
-    list.push(power("restart", "Reiniciar", "update", false));
+    list.extend(shutdown_entries(updates).into_iter().map(power_entry));
+    list.extend(restart_entries(updates).into_iter().map(power_entry));
   }
   list.push(Entry { sep: true, ..plain("Área de trabalho", "display", Go::Desktop) });
   list
@@ -138,6 +143,8 @@ fn run(go: &Go) {
 struct State {
   nav: Nav,
   open: bool,
+  /// `choc_core::launcher::updates_pending`, read when the menu opens.
+  updates: bool,
   entries: Vec<Entry>,
 }
 
@@ -190,7 +197,7 @@ impl View {
         {
           let mut st = self.st.borrow_mut();
           st.open = !st.open;
-          st.entries = entries(st.open);
+          st.entries = entries(st.open, st.updates);
           let n = st.entries.len();
           st.nav.set_count(n);
         }
@@ -231,10 +238,11 @@ impl View {
 pub fn install(win: &PowerWindow) {
   let rows = Rc::new(VecModel::<PRow>::default());
   win.set_rows(ModelRc::from(rows.clone()));
-  let list = entries(false);
+  let list = entries(false, false);
   let mut nav = Nav::new(1);
   nav.set_count(list.len());
-  let view = Rc::new(View { win: win.as_weak(), rows, st: RefCell::new(State { nav, open: false, entries: list }) });
+  let state = State { nav, open: false, updates: false, entries: list };
+  let view = Rc::new(View { win: win.as_weak(), rows, st: RefCell::new(state) });
   VIEW.with(|c| *c.borrow_mut() = Some(view));
 
   win.on_key(|c| {
@@ -254,7 +262,9 @@ pub fn prepare(_ctx: &OpenCtx) {
     {
       let mut st = v.st.borrow_mut();
       st.open = false;
-      st.entries = entries(false);
+      // Two registry reads: cheap enough here, and fresh each time the menu opens.
+      st.updates = choc_core::launcher::updates_pending();
+      st.entries = entries(false, st.updates);
       let n = st.entries.len();
       st.nav.set_count(n);
       st.nav.set_sel(0);
@@ -286,7 +296,7 @@ mod tests {
 
   #[test]
   fn folded_menu_has_the_web_entries_in_order() {
-    let list = entries(false);
+    let list = entries(false, true);
     assert_eq!(list.len(), 17);
     assert_eq!(list[0].label, "Aplicativos instalados");
     assert_eq!(list[15].label, "Desligar ou sair");
@@ -297,7 +307,7 @@ mod tests {
 
   #[test]
   fn unfolding_inserts_the_five_power_actions_before_the_desktop() {
-    let list = entries(true);
+    let list = entries(true, false);
     assert_eq!(list.len(), 22);
     let power: Vec<&Entry> = list.iter().filter(|e| matches!(e.go, Go::Power(_))).collect();
     assert_eq!(power.len(), 5);
@@ -309,13 +319,30 @@ mod tests {
   }
 
   #[test]
+  fn pending_updates_split_shutdown_and_restart() {
+    let list = entries(true, true);
+    assert_eq!(list.len(), 24);
+    let power: Vec<(&str, &Go)> = list.iter().filter(|e| matches!(e.go, Go::Power(_))).map(|e| (e.label.as_str(), &e.go)).collect();
+    assert_eq!(
+      power[3..],
+      [
+        ("Atualizar e desligar", &Go::Power("update-shutdown")),
+        ("Desligar sem atualizar", &Go::Power("shutdown")),
+        ("Atualizar e reiniciar", &Go::Power("update-restart")),
+        ("Reiniciar sem atualizar", &Go::Power("restart")),
+      ]
+    );
+    assert_eq!(list[23].go, Go::Desktop);
+  }
+
+  #[test]
   fn every_catalog_entry_exists_and_admin_ones_are_badged() {
-    for e in entries(true) {
+    for e in entries(true, true) {
       if let Go::Sys(id) = e.go {
         assert!(system_item_by_id(id).is_some(), "missing catalog item {id}");
       }
     }
-    let list = entries(false);
+    let list = entries(false, false);
     let wt_admin = list.iter().find(|e| e.go == Go::Sys("wt-admin")).unwrap();
     assert!(wt_admin.admin);
     let wt = list.iter().find(|e| e.go == Go::Sys("wt")).unwrap();
@@ -324,7 +351,7 @@ mod tests {
 
   #[test]
   fn catalog_labels_are_overridden_where_the_web_does() {
-    let list = entries(false);
+    let list = entries(false, false);
     assert_eq!(list[1].label, "Opções de energia");
     assert_eq!(list[2].label, system_item_by_id("eventvwr").unwrap().name);
   }

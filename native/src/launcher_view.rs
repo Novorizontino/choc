@@ -18,9 +18,9 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffe
 
 use crate::icon_cache::{self, IconPixels, Lru};
 use crate::launcher::{
-  Action, ActionId, Candidate, History, Outcome, POWER_ACTIONS, Source, SystemAction, app_candidate, catalog_candidates,
-  file_action, file_candidate, letter_of, most_used, now_ms, rank_all, run, short_path, system_actions, system_items,
-  web_url,
+  Action, ActionId, Candidate, History, Outcome, POWER_ACTIONS, PowerEntry, Source, SystemAction, app_candidate,
+  catalog_candidates, file_action, file_candidate, letter_of, most_used, now_ms, rank_all, restart_entries, run,
+  short_path, shutdown_entries, system_actions, system_items, web_url,
 };
 use crate::menus::{Key, Nav, Out};
 use crate::{CtxItem, LRow, LauncherWindow};
@@ -47,12 +47,24 @@ const RENDER_SLACK: f32 = 120.0;
 /// Logical size of the biggest icon (tiles).
 const ICON_LOGICAL: f32 = 34.0;
 
-/// The footer's power menu, top to bottom: (index in `POWER_ACTIONS`, glyph).
-const POWER_MENU: [(usize, &str); 5] = [(3, "lock"), (4, "user"), (2, "clock"), (1, "update"), (0, "power")];
+/// The footer's power menu, top to bottom: lock, sign out, sleep, restart, shut down. While
+/// Windows has updates waiting for a reboot (`updates`), restart and shut down come with and
+/// without them.
+fn power_menu_items(updates: bool) -> Vec<PowerEntry> {
+  let label = |id: ActionId| POWER_ACTIONS.iter().find(|a| a.id == id).map_or("", |a| a.label);
+  let mut v: Vec<PowerEntry> = [(ActionId::Lock, "lock"), (ActionId::Signout, "user"), (ActionId::Sleep, "clock")]
+    .into_iter()
+    .map(|(id, glyph)| (id, label(id), glyph))
+    .collect();
+  v.extend(restart_entries(updates));
+  v.extend(shutdown_entries(updates));
+  v
+}
 
-/// The power menu's entries (label, glyph), in `POWER_MENU` order.
-fn power_menu_items() -> Vec<(&'static str, &'static str)> {
-  POWER_MENU.iter().map(|&(i, glyph)| (POWER_ACTIONS[i].label, glyph)).collect()
+fn ctx_items(items: &[PowerEntry]) -> ModelRc<CtxItem> {
+  let rows: Vec<CtxItem> =
+    items.iter().map(|&(_, label, glyph)| CtxItem { label: label.into(), glyph: glyph.into(), ..Default::default() }).collect();
+  ModelRc::new(VecModel::from(rows))
 }
 
 /// What a selectable row does and how it looks.
@@ -108,6 +120,8 @@ struct State {
   query: String,
   sel: usize,
   power_open: bool,
+  /// The power menu's entries, rebuilt each time it opens (`power_menu_items`).
+  power_items: Vec<PowerEntry>,
   /// Keyboard selection of the power menu; `power_active`: a row is highlighted.
   power_nav: Nav,
   power_active: bool,
@@ -760,10 +774,18 @@ impl View {
       }
       st.power_open = open;
       st.power_active = false;
-      st.power_nav.set_count(POWER_MENU.len());
+      if open {
+        // Two registry reads: cheap enough on the UI thread, and fresh each time it opens.
+        st.power_items = power_menu_items(choc_core::launcher::updates_pending());
+      }
+      let n = st.power_items.len();
+      st.power_nav.set_count(n);
       st.power_nav.set_sel(0);
     }
     if let Some(win) = self.win() {
+      if open {
+        win.set_power_items(ctx_items(&self.st.borrow().power_items));
+      }
       win.set_power_sel(-1);
       win.set_power_open(open);
     }
@@ -810,12 +832,12 @@ impl View {
     self.push_power_sel();
   }
 
-  /// Runs the power menu's entry `i` (POWER_MENU order) and hides the launcher.
+  /// Runs the power menu's entry `i` (`power_items` order) and hides the launcher.
   fn power_chosen(&self, i: usize) {
-    let Some(&(idx, _)) = POWER_MENU.get(i) else { return };
+    let Some(id) = self.st.borrow().power_items.get(i).map(|&(id, _, _)| id) else { return };
     self.set_power(false);
     crate::popups::hide_all(false);
-    run_async(Action::Act(POWER_ACTIONS[idx].id), None);
+    run_async(Action::Act(id), None);
   }
 }
 
@@ -868,6 +890,7 @@ pub fn install(win: &LauncherWindow) {
       query: String::new(),
       sel: 0,
       power_open: false,
+      power_items: power_menu_items(false),
       power_nav: Nav::new(1),
       power_active: false,
       apps: Vec::new(),
@@ -914,11 +937,7 @@ pub fn install(win: &LauncherWindow) {
   win.on_activated(|i, ctrl| {
     with_view(|v| v.activate(i.max(0) as usize, ctrl));
   });
-  let power_items: Vec<CtxItem> = power_menu_items()
-    .into_iter()
-    .map(|(label, glyph)| CtxItem { label: label.into(), glyph: glyph.into(), ..Default::default() })
-    .collect();
-  win.set_power_items(ModelRc::new(VecModel::from(power_items)));
+  win.set_power_items(ctx_items(&power_menu_items(false)));
   win.on_power_clicked(|| {
     with_view(|v| {
       let open = v.st.borrow().power_open;
@@ -992,9 +1011,29 @@ mod tests {
 
   #[test]
   fn power_menu_lists_the_five_actions_in_menu_order() {
-    let labels: Vec<&str> = power_menu_items().into_iter().map(|(l, _)| l).collect();
+    let items = power_menu_items(false);
+    let labels: Vec<&str> = items.iter().map(|&(_, l, _)| l).collect();
     assert_eq!(labels, ["Bloquear", "Sair da conta", "Suspender", "Reiniciar", "Desligar"]);
-    let ids: Vec<ActionId> = POWER_MENU.iter().map(|&(i, _)| POWER_ACTIONS[i].id).collect();
+    let ids: Vec<ActionId> = items.iter().map(|&(id, _, _)| id).collect();
     assert_eq!(ids, [ActionId::Lock, ActionId::Signout, ActionId::Sleep, ActionId::Restart, ActionId::Shutdown]);
+    let glyphs: Vec<&str> = items.iter().map(|&(_, _, g)| g).collect();
+    assert_eq!(glyphs, ["lock", "user", "clock", "update", "power"]);
+  }
+
+  #[test]
+  fn power_menu_offers_both_ways_while_updates_are_pending() {
+    let labels: Vec<&str> = power_menu_items(true).into_iter().map(|(_, l, _)| l).collect();
+    assert_eq!(
+      labels,
+      [
+        "Bloquear",
+        "Sair da conta",
+        "Suspender",
+        "Atualizar e reiniciar",
+        "Reiniciar sem atualizar",
+        "Atualizar e desligar",
+        "Desligar sem atualizar",
+      ]
+    );
   }
 }
