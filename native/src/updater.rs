@@ -352,22 +352,29 @@ fn download(r: &Release) -> Result<std::path::PathBuf, String> {
   Ok(path)
 }
 
-/// Gives the shell back (the installer would kill Choc without the normal exit path), starts the
-/// installer and quits. UI thread.
+/// Starts the installer, then gives the shell back and quits (the installer would otherwise kill
+/// Choc without the normal exit path). UI thread.
 fn launch(path: &std::path::Path) {
   use windows::Win32::UI::Shell::ShellExecuteW;
   use windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
   use windows::core::{HSTRING, w};
 
-  crate::shutdown();
+  // Start the installer first: it waits for Choc to exit (quit event, up to 8 s), so Choc only
+  // goes away once the update really runs. When it cannot start (an antivirus removed or locked
+  // the downloaded file, a blocked exe), Choc stays and shows why instead of just closing.
   let current = crate::watchdog::strip_crash_args(&std::env::args().skip(1).collect::<Vec<_>>());
   let file = HSTRING::from(path.as_os_str());
   let params = HSTRING::from(installer_args(&current));
   let r = unsafe { ShellExecuteW(None, w!("open"), &file, &params, None, SW_SHOW) };
-  if r.0 as isize <= 32 {
-    // The shell is already given back: quit anyway, the user can start Choc again.
-    log::warn!("[update] could not start the installer {} (code {})", path.display(), r.0 as isize);
+  let code = r.0 as isize;
+  if code <= 32 {
+    log::warn!("[update] could not start the installer {} (code {code})", path.display());
+    set_status(Status::Error(format!(
+      "Não foi possível abrir o instalador (código {code}). Talvez o antivírus o tenha bloqueado. Baixe o Choc pelo site e instale por cima: suas configurações ficam."
+    )));
+    return;
   }
+  log::info!("[update] installer started: {}", path.display());
   crate::quit();
 }
 
