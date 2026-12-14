@@ -1,5 +1,5 @@
 import { PopupSurface } from "../widgets/popup-surface.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { GlassSurface } from "../widgets/glass-button.slint";
 import { TrayItem } from "types.slint";
 
@@ -14,7 +14,12 @@ component TrayCell inherits Rectangle {
     in property <bool> dragging;
     width: 34px;
     height: 34px;
-    opacity: root.dragging ? 0.85 : 1;
+    // A new icon fades in (`in-t` starts at 0 only for a row Rust marked `enter`, then `init` sets 1
+    // so the assignment animates). Opacity only: the icon stays 1:1.
+    property <float> in-t: root.item.enter ? 0 : 1;
+    animate in-t { duration: Theme.enter-time; easing: Curves.enter; }
+    init => { self.in-t = 1; }
+    opacity: (root.dragging ? 0.85 : 1) * root.in-t;
 
     GlassSurface {
         width: parent.width;
@@ -157,7 +162,7 @@ export component TrayWindow inherits Window {
                     hovered: ta.has-hover && root.drag-from < 0;
                     pressed: ta.pressed && root.drag-from < 0 && !root.drag-cancelled;
                     dragging: parent.dragged;
-                    animate x, y { duration: parent.dragged ? 0ms : 140ms; easing: ease-in-out; }
+                    animate x, y { duration: parent.dragged ? 0ms : (Theme.motion ? 140ms : 0ms); easing: ease-in-out; }
                 }
                 ta := TouchArea {
                     x: 8px + Math.mod(i, 5) * 38px;

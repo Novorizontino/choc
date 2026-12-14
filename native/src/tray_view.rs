@@ -87,6 +87,9 @@ struct View {
   scale: Cell<f32>,
   /// Device of the monitor it is open on (the bar whose button shows the open state).
   device: RefCell<String>,
+  /// Keys of the icons the model was last built from (`None` before the first build): an icon not
+  /// in it is new and fades in. Icons going away leave at once (indices drive clicks and drags).
+  known: RefCell<Option<Vec<String>>>,
 }
 
 /// What `keep_on_blur` saw at its previous look: the foreground window, whether the cursor was
@@ -120,6 +123,7 @@ impl View {
   /// Rebuilds the model at the current scale and resizes the window to fit.
   fn refresh(&self) {
     let px = ((ICON * self.scale.get()).round() as u32).clamp(16, 64);
+    let known = self.known.borrow().clone();
     let rows: Vec<TrayItem> = self
       .items
       .borrow()
@@ -133,9 +137,11 @@ impl View {
           has_icon: image.is_some(),
           icon: image.unwrap_or_default(),
           tooltip: SharedString::from(it.tooltip.as_str()),
+          enter: known.as_ref().is_some_and(|k| !k.contains(&it.key)),
         }
       })
       .collect();
+    *self.known.borrow_mut() = Some(self.items.borrow().iter().map(|it| it.key.clone()).collect());
     let n = rows.len();
     self.model.set_vec(rows);
     if let Some(win) = self.win.upgrade() {
@@ -243,6 +249,7 @@ pub fn install(win: &TrayWindow) {
     items: RefCell::new(decode(tray::get_tray_icons())),
     scale: Cell::new(1.0),
     device: RefCell::new(String::new()),
+    known: RefCell::new(None),
   });
   view.refresh();
   VIEW.with(|c| *c.borrow_mut() = Some(view));

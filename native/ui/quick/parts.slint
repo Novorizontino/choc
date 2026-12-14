@@ -302,12 +302,24 @@ export component NetRow inherits Rectangle {
                 opacity: 0.6;
             }
         }
-        if root.expanded: NetBody {
-            net: root.net;
-            connecting: root.connecting;
-            error: root.error;
-            connect(pw) => { root.connect(pw); }
-            disconnect => { root.disconnect(); }
+        // The body fades in and rises a few px when the network expands. The window height jumps (Rust
+        // moves the OS window once); only opacity and y animate, and `in-t` starts at 0 and is set in
+        // `init`, so the assignment animates (no evaluated closed state needed).
+        if root.expanded: Rectangle {
+            property <float> in-t: 0;
+            animate in-t { duration: Theme.dur-3; easing: cubic-bezier(0, 0, 0, 1); }
+            init => { self.in-t = 1; }
+            height: body.preferred-height;
+            opacity: self.in-t;
+            body := NetBody {
+                y: (1 - parent.in-t) * -6px;
+                width: parent.width;
+                net: root.net;
+                connecting: root.connecting;
+                error: root.error;
+                connect(pw) => { root.connect(pw); }
+                disconnect => { root.disconnect(); }
+            }
         }
     }
 }

@@ -221,7 +221,7 @@ export component CenterWindow inherits Window {
     property <float> cal-pos: root.cal-target;
     property <length> wheel-acc;
     animate cal-pos {
-        duration: root.cal-animated ? 220ms : 0ms;
+        duration: root.cal-animated && Theme.motion ? 220ms : 0ms;
         easing: ease-out;
     }
     changed cal-pos => { root.cal-moved(root.cal-pos); }

@@ -171,6 +171,8 @@ export component QuickWindow inherits Window {
     // the current value, so the replay does not depend on an evaluated closed state.
     property <bool> slide-snap: false;
     property <float> slide-t: 1;
+    // 1: the page comes in from the right (going deeper); -1: from the left (back to the main page).
+    property <float> slide-dir: 1;
     animate slide-t {
         duration: root.slide-snap ? 0ms : Theme.dur-3;
         easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
@@ -180,6 +182,7 @@ export component QuickWindow inherits Window {
         root.slide-snap = true;
         root.slide-t = 0;
         root.slide-snap = false;
+        root.slide-dir = p == 0 ? -1 : 1;
         root.page = p;
         root.slide-t = 1;
         root.navigate(p);
@@ -209,7 +212,7 @@ export component QuickWindow inherits Window {
             from-y: root.enter-dy;
 
             pager := Rectangle {
-              x: (1 - root.slide-t) * 18px;
+              x: (1 - root.slide-t) * 18px * root.slide-dir;
               opacity: Math.min(1, root.slide-t);
               pages := VerticalLayout {
                 padding: 14px;

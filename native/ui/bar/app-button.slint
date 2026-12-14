@@ -70,7 +70,7 @@ export component AppButton inherits GlassSurface {
     // the screen interior.
     property <length> lift-anim: root.lift;
     animate lift-anim {
-        duration: root.pressed ? 60ms : Theme.dur-2;
+        duration: root.pressed ? (Theme.motion ? 60ms : 0ms) : Theme.dur-2;
         easing: cubic-bezier(0.2, 0.9, 0.25, 1.15);
     }
     icon-box := Rectangle {

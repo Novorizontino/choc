@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { AppButton } from "app-button.slint";
 import { BarLook } from "look.slint";
@@ -93,7 +93,16 @@ export component AppStrip inherits Rectangle {
         property <float> mag: (root.look == 2 && root.hover-i >= 0 && root.drag-index < 0)
             ? 1 + (root.dock-max - 1) * 0.5 * (1 + Math.cos(min(1.0, Math.abs(self.dist) / (BarLook.dock-reach * root.slot)) * 180deg))
             : 1;
-        animate mag { duration: 90ms; easing: ease-out; }
+        animate mag { duration: Theme.motion ? 90ms : 0ms; easing: ease-out; }
+        // A new button fades in (`in-t` starts at 0 only for a row Rust just inserted, and is set to 1
+        // in `init`: the assignment animates); a closed app's one fades out before Rust drops the row.
+        // Only opacity: the icon stays at its 1:1 size, the neighbours slide by their x / y animation.
+        property <float> in-t: app.enter ? 0 : 1;
+        animate in-t { duration: Theme.enter-time; easing: Curves.enter; }
+        init => { self.in-t = 1; }
+        property <float> out-t: app.leaving ? 1 : 0;
+        animate out-t { duration: Theme.exit-time; easing: Curves.exit; }
+        opacity: self.in-t * (1 - self.out-t);
         property <length> shift: root.drag-index < 0 ? 0px
             : root.drag-index == i ? root.drag-dx
             : (root.drag-index < i && i <= root.drag-to) ? -root.slot
@@ -114,6 +123,7 @@ export component AppStrip inherits Rectangle {
             animate x, y { duration: root.drag-index == i ? 0ms : Theme.dur-2; easing: ease-in-out; }
         }
         ta := TouchArea {
+            enabled: !app.leaving;
             // The areas cover the gaps too, so the pointer between two buttons is always over
             // one. Classic: they also span the bar's whole thickness, so a click on the screen's
             // edge pixel hits the button (the strip is as thick as the bar there).

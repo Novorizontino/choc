@@ -1,5 +1,5 @@
 import { GelLayer } from "../widgets/gel.slint";
-import { Theme } from "../theme.slint";
+import { Theme, Curves } from "../theme.slint";
 import { AppItem } from "../types.slint";
 import { GlassButton } from "../widgets/glass-button.slint";
 import { StartIcon, SearchIcon, TaskViewIcon, GearIcon, TaskbarIcon, UpdateIcon } from "../widgets/icons.slint";
@@ -78,8 +78,17 @@ component GearButton inherits GlassButton {
 // it downloads.
 component UpdateButton inherits GlassButton {
     in property <bool> busy;
+    // Rust keeps the button alive for the exit after the update goes away (`update-leaving`).
+    in property <bool> leaving;
     callback hover(bool);
     width: Theme.btn;
+    // Fades in when created (`in-t` is set in `init`, so the assignment animates) and out while leaving.
+    property <float> in-t: 0;
+    animate in-t { duration: Theme.enter-time; easing: Curves.enter; }
+    init => { self.in-t = 1; }
+    property <float> out-t: root.leaving ? 1 : 0;
+    animate out-t { duration: Theme.exit-time; easing: Curves.exit; }
+    opacity: self.in-t * (1 - self.out-t);
     changed has-hover => { root.hover(root.has-hover); }
     UpdateIcon {
         x: (parent.width - self.width) / 2;
@@ -250,6 +259,29 @@ export component Bar inherits Window {
     in property <string> app-name;
     // Whether an app window is in front (its menus are shown).
     in property <bool> has-app;
+    // Front app name crossfade: the old name fades out (60 ms), the text swaps, the new one fades
+    // in. `label-text` is what is drawn; `swap` only runs during the change.
+    property <string> label-text;
+    property <float> name-a: 1;
+    animate name-a { duration: Theme.motion ? 60ms : 0ms; easing: ease-in-out; }
+    changed app-name => {
+        if (!Theme.motion || root.label-text == "" || root.app-name == "") {
+            root.label-text = root.app-name;
+            root.name-a = 1;
+        } else {
+            root.name-a = 0;
+            swap.running = true;
+        }
+    }
+    swap := Timer {
+        interval: 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.label-text = root.app-name;
+            root.name-a = 1;
+        }
+    }
 
     // Settings.
     in property <bool> show-search;
@@ -280,6 +312,8 @@ export component Bar inherits Window {
     // An update is ready (or downloading, `update-busy`): the update button shows.
     in property <bool> update-shown;
     in property <bool> update-busy;
+    // The update went away: the button fades out, then Rust clears `update-shown`.
+    in property <bool> update-leaving;
     // Multi-line tooltip text of the status group (shown by the tooltip popup, a later phase).
     in property <string> status-tip;
 
@@ -290,7 +324,7 @@ export component Bar inherits Window {
     // The slide out eases in and out over 320 ms: a curve that starts fast (as before) moved the
     // bar most of the way in the first frames, so it read as vanishing rather than sliding.
     animate slide {
-        duration: root.hidden ? 320ms : 240ms;
+        duration: Theme.motion ? (root.hidden ? 320ms : 240ms) : 0ms;
         easing: root.hidden ? cubic-bezier(0.45, 0, 0.4, 1) : cubic-bezier(0.2, 0.9, 0.25, 1);
     }
     out property <float> slide-pos: root.slide;
@@ -396,7 +430,8 @@ export component Bar inherits Window {
                 }
             }
             Text {
-                text: root.app-name;
+                text: root.label-text;
+                opacity: root.name-a;
                 color: Theme.text;
                 font-size: 13px;
                 font-weight: 700;
@@ -438,7 +473,7 @@ export component Bar inherits Window {
             }
             if root.show-search: SearchButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.search-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             if root.show-task-view: TaskViewButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.task-view-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
-            if root.update-shown: UpdateButton { reach-t: root.edge-reach; reach-b: root.edge-reach; busy: root.update-busy; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+            if root.update-shown: UpdateButton { reach-t: root.edge-reach; reach-b: root.edge-reach; busy: root.update-busy; leaving: root.update-leaving; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
             if root.show-taskbar-toggle: TaskbarToggleButton { reach-t: root.edge-reach; reach-b: root.edge-reach;
                 taskbar-hidden: root.taskbar-hidden;
@@ -507,7 +542,7 @@ export component Bar inherits Window {
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
-                if root.update-shown: UpdateButton { reach-t: root.edge-reach; reach-b: root.edge-reach; busy: root.update-busy; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                if root.update-shown: UpdateButton { reach-t: root.edge-reach; reach-b: root.edge-reach; busy: root.update-busy; leaving: root.update-leaving; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 GearButton { reach-t: root.edge-reach; reach-b: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton { reach-t: root.edge-reach; reach-b: root.edge-reach;
                     taskbar-hidden: root.taskbar-hidden;
@@ -587,7 +622,7 @@ export component Bar inherits Window {
                     clicked => { root.clock-clicked(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                     right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
                 }
-                if root.update-shown: UpdateButton { reach-l: root.edge-reach; reach-r: root.edge-reach; busy: root.update-busy; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
+                if root.update-shown: UpdateButton { reach-l: root.edge-reach; reach-r: root.edge-reach; busy: root.update-busy; leaving: root.update-leaving; clicked => { root.update-clicked(); } hover(h) => { root.update-hover(h, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 GearButton { reach-l: root.edge-reach; reach-r: root.edge-reach; clicked => { root.gear-clicked(); } right-clicked => { root.bar-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); } }
                 if root.show-taskbar-toggle: TaskbarToggleButton { reach-l: root.edge-reach; reach-r: root.edge-reach;
                     taskbar-hidden: root.taskbar-hidden;
@@ -817,7 +852,7 @@ export component Bar inherits Window {
                 right-clicked => { root.clock-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
             if root.update-shown && !root.apps-only: UpdateButton {
-                busy: root.update-busy;
+                busy: root.update-busy; leaving: root.update-leaving;
                 x: root.vertical ? root.band + (Theme.bar-h - self.width) / 2 : cap.p-update;
                 y: root.vertical ? cap.p-update : root.band + (Theme.bar-h - self.height) / 2;
                 clicked => { root.update-clicked(); }

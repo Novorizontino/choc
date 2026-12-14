@@ -67,6 +67,51 @@ fn settings_uri(id: &str) -> Option<&'static str> {
     _ => return None,
   })
 }
+/// How long a closed app's button fades out before it leaves the model: the Slint exit
+/// (`Theme.exit-time`, 110 ms) plus a margin.
+const LEAVE_MS: u64 = 130;
+
+/// The model's row keys after a refresh: `new` in order, plus the old keys that are gone (and
+/// not `dropped`) kept where they were: right after the nearest earlier old key that is kept.
+fn merge_keys(old: &[String], new: &[String], dropped: &HashSet<String>) -> Vec<String> {
+  let mut out = new.to_vec();
+  for (p, k) in old.iter().enumerate() {
+    if new.contains(k) || dropped.contains(k) {
+      continue;
+    }
+    let after = old[..p].iter().rev().find_map(|q| out.iter().position(|o| o == q));
+    out.insert(after.map_or(0, |i| i + 1), k.clone());
+  }
+  out
+}
+
+#[derive(Debug, PartialEq)]
+enum EditPlan {
+  /// Same rows in the same order.
+  InPlace,
+  /// Rows added and / or removed, the rest in the same order.
+  Incremental,
+  /// A reorder: recreate the rows.
+  Rebuild,
+}
+
+fn edit_plan(old: &[String], target: &[String]) -> EditPlan {
+  if old == target {
+    return EditPlan::InPlace;
+  }
+  let kept_old = old.iter().filter(|k| target.contains(k));
+  let kept_new = target.iter().filter(|k| old.contains(k));
+  if kept_old.eq(kept_new) { EditPlan::Incremental } else { EditPlan::Rebuild }
+}
+
+/// The group index of model row `i`, given which rows are leaving; `None` for a leaving row.
+fn group_index(leaving: &[bool], i: usize) -> Option<usize> {
+  if *leaving.get(i)? {
+    return None;
+  }
+  Some(leaving[..i].iter().filter(|l| !**l).count())
+}
+
 /// A window row of the window picker.
 const PICK_WINDOW: &str = "window";
 const WHEEL_MIN_GAP: Duration = Duration::from_millis(40);
@@ -78,6 +123,11 @@ struct State {
   windows_seen: bool,
   pinned_seen: bool,
   groups: Vec<AppGroup>,
+  /// Keys of the rows of the shared app model, in order. Longer than `groups` while a closed
+  /// app's button is still fading out (`leaving`).
+  row_keys: Vec<String>,
+  /// Keys of the buttons fading out: still in the model, no longer in `groups`.
+  leaving: HashSet<String>,
   /// Group key of the open app context menu.
   menu_key: Option<String>,
   /// The bar (monitor device, role) the app context menu was opened from.
@@ -119,6 +169,10 @@ pub struct Controller {
   icon_sizes: RefCell<Vec<u32>>,
   icon_tx: Sender<(String, Vec<u32>)>,
   clock_timer: Timer,
+  /// Ends the fade-out of the closed apps' buttons (runs only while some are leaving).
+  leave_timer: Timer,
+  /// Ends the fade-out of the update button.
+  update_timer: Timer,
   /// Whether the bar windows keep a full-size window region (every style but classic).
   region: Cell<bool>,
 }
@@ -217,6 +271,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
       windows_seen: false,
       pinned_seen: false,
       groups: Vec::new(),
+      row_keys: Vec::new(),
+      leaving: HashSet::new(),
       menu_key: None,
       menu_bar: None,
       order: Vec::new(),
@@ -235,6 +291,8 @@ pub fn install(rx: std::sync::mpsc::Receiver<Event>) -> Rc<Controller> {
     icon_sizes: RefCell::new(sizes),
     icon_tx,
     clock_timer: Timer::default(),
+    leave_timer: Timer::default(),
+    update_timer: Timer::default(),
     region: Cell::new(false),
   });
   CTL.with(|c| *c.borrow_mut() = Some(ctl.clone()));
@@ -506,10 +564,33 @@ impl Controller {
   pub fn update_status(&self, s: &crate::updater::Status) {
     let tip = crate::updater::tip_text(s);
     let busy = matches!(s, crate::updater::Status::Installing(_));
+    // The button fades out before it goes (kept alive as `update-leaving`); at once without motion.
+    let leaving = Cell::new(false);
     self.each(|b| {
-      b.set_update_shown(tip.is_some());
       b.set_update_busy(busy);
+      if tip.is_some() {
+        b.set_update_leaving(false);
+        b.set_update_shown(true);
+      } else if b.get_update_shown() && crate::motion::enabled() {
+        b.set_update_leaving(true);
+        leaving.set(true);
+      } else {
+        b.set_update_leaving(false);
+        b.set_update_shown(false);
+      }
     });
+    if leaving.get() {
+      self.update_timer.start(TimerMode::SingleShot, Duration::from_millis(LEAVE_MS), || {
+        with_ctl(|c| {
+          c.each(|b| {
+            if b.get_update_leaving() {
+              b.set_update_shown(false);
+              b.set_update_leaving(false);
+            }
+          });
+        });
+      });
+    }
     crate::tooltip::update(tip.as_deref());
   }
 
@@ -888,40 +969,110 @@ impl Controller {
       active: g.active,
       multi: g.windows.len() > 1,
       pinned: g.pinned.is_some(),
+      enter: false,
+      leaving: false,
     }
   }
 
   fn refresh_apps(&self) {
+    self.refresh_apps_inner(false);
+  }
+
+  /// The fade-out of the closed apps' buttons is over: take them out of the model.
+  fn finish_leaving(&self) {
+    self.refresh_apps_inner(true);
+  }
+
+  /// Rebuilds the app buttons. A new app's button is inserted (it fades in); a closed one stays as
+  /// a `leaving` row for the exit and is dropped by `finish_leaving` (at once when motion is off).
+  /// Rows are updated in place when they can be, so hover and running animations survive; a pure
+  /// reorder recreates them (they are already where the drag dropped them).
+  fn refresh_apps_inner(&self, drop_leaving: bool) {
     let new_groups = {
       let st = self.st.borrow();
       let mut g = groups::build_groups(&st.pinned, &st.windows);
       groups::apply_order(&mut g, &st.order);
       g
     };
-    let items: Vec<AppItem> = new_groups.iter().map(|g| self.item_for(g)).collect();
-    let same_keys = {
-      let st = self.st.borrow();
-      st.groups.len() == new_groups.len() && st.groups.iter().zip(&new_groups).all(|(a, b)| a.key == b.key)
+    let new_keys: Vec<String> = new_groups.iter().map(|g| g.key.clone()).collect();
+    let old_keys = self.st.borrow().row_keys.clone();
+    // Without motion nothing lingers: whatever is gone is dropped now.
+    let dropped: HashSet<String> = if drop_leaving || !crate::motion::enabled() {
+      old_keys.iter().filter(|k| !new_keys.contains(k)).cloned().collect()
+    } else {
+      HashSet::new()
     };
-    // Same buttons: update rows in place (no re-created buttons, hover and animations survive).
-    if same_keys && self.model.row_count() == items.len() {
-      for (i, mut item) in items.into_iter().enumerate() {
-        let old = self.model.row_data(i);
-        // A fresh ladder model never equals the old one (ModelRc compares by pointer): keep the
-        // old model when it holds the same images, so a foreground change doesn't rewrite every row.
-        if let Some(old) = &old
-          && same_images(&old.icons, &item.icons)
-        {
+    let target = merge_keys(&old_keys, &new_keys, &dropped);
+    let items: Vec<AppItem> = target
+      .iter()
+      .map(|k| match new_groups.iter().find(|g| &g.key == k) {
+        Some(g) => self.item_for(g),
+        None => {
+          // A closed app: its row as it was, now leaving.
+          let mut it = old_keys.iter().position(|o| o == k).and_then(|i| self.model.row_data(i)).unwrap_or_default();
+          it.leaving = true;
+          it.enter = false;
+          it
+        }
+      })
+      .collect();
+    // Every old row is still in the model here, so the old index of a key is its model index.
+    let apply_in_place = |i: usize, mut item: AppItem| {
+      let old = self.model.row_data(i);
+      // A fresh ladder model never equals the old one (ModelRc compares by pointer): keep the
+      // old model when it holds the same images, so a foreground change doesn't rewrite every row.
+      if let Some(old) = &old {
+        if same_images(&old.icons, &item.icons) {
           item.icons = old.icons.clone();
         }
-        if old.as_ref() != Some(&item) {
-          self.model.set_row_data(i, item);
+        item.enter = old.enter;
+      }
+      if old.as_ref() != Some(&item) {
+        self.model.set_row_data(i, item);
+      }
+    };
+    match edit_plan(&old_keys, &target) {
+      EditPlan::InPlace => {
+        for (i, item) in items.into_iter().enumerate() {
+          apply_in_place(i, item);
         }
       }
-    } else {
-      self.model.set_vec(items);
+      EditPlan::Incremental => {
+        // Drop the rows that are gone (from the end, so indices hold), then walk the target:
+        // existing rows update in place, new ones are inserted and play their entry.
+        for i in (0..old_keys.len()).rev() {
+          if !target.contains(&old_keys[i]) {
+            self.model.remove(i);
+          }
+        }
+        let mut cur: Vec<&String> = old_keys.iter().filter(|k| target.contains(k)).collect();
+        // `cur` are the survivors in model order; row indices of the survivors are their position in it.
+        for (t, item) in items.into_iter().enumerate() {
+          if cur.get(t).is_some_and(|k| **k == target[t]) {
+            apply_in_place(t, item);
+          } else {
+            let mut item = item;
+            item.enter = true;
+            self.model.insert(t, item);
+            cur.insert(t, &target[t]);
+          }
+        }
+      }
+      EditPlan::Rebuild => self.model.set_vec(items),
     }
-    self.st.borrow_mut().groups = new_groups;
+    let leaving: HashSet<String> = target.iter().filter(|k| !new_keys.contains(k)).cloned().collect();
+    let started = leaving.iter().any(|k| !self.st.borrow().leaving.contains(k));
+    {
+      let mut st = self.st.borrow_mut();
+      st.groups = new_groups;
+      st.row_keys = target;
+      st.leaving = leaving;
+    }
+    if started {
+      self.leave_timer.start(TimerMode::SingleShot, Duration::from_millis(LEAVE_MS), || {
+        with_ctl(|c| c.finish_leaving());
+      });
+    }
     // The windows' z-order and monitors change with every foreground event and move.
     self.refresh_front_apps();
     // The group of an open context menu may be gone (window closed, unpinned).
@@ -934,8 +1085,22 @@ impl Controller {
     }
   }
 
+  /// The group of the button at model row `i` (leaving rows have none, and shift the rest).
   fn group(&self, i: i32) -> Option<AppGroup> {
-    usize::try_from(i).ok().and_then(|i| self.st.borrow().groups.get(i).cloned())
+    let gi = {
+      let st = self.st.borrow();
+      let flags: Vec<bool> = st.row_keys.iter().map(|k| st.leaving.contains(k)).collect();
+      group_index(&flags, usize::try_from(i).ok()?)?
+    };
+    self.st.borrow().groups.get(gi).cloned()
+  }
+
+  /// Number of non-leaving rows before model row `i`: where a drop at row `i` lands in `groups`.
+  fn slot_for_row(&self, i: i32) -> usize {
+    let st = self.st.borrow();
+    let flags: Vec<bool> = st.row_keys.iter().map(|k| st.leaving.contains(k)).collect();
+    let i = usize::try_from(i).unwrap_or(0).min(flags.len());
+    flags[..i].iter().filter(|l| !**l).count()
   }
 
   /// Left click on app button `i` of the bar on `device`, whose centre is `(x, y)` logical px in
@@ -1043,6 +1208,9 @@ impl Controller {
   /// Drop of a dragged button at slot `to`: any group can go anywhere (pinned and open apps
   /// interleaved). Every bar shares the model, so all of them update at once.
   fn reorder(&self, from: i32, to: i32) {
+    // Model rows to group slots: a button still fading out holds a row but no group.
+    let to_slot = self.slot_for_row(to);
+    let from = self.slot_for_row(from) as i32;
     let keys = {
       let mut st = self.st.borrow_mut();
       let key = st.drag_key.take();
@@ -1051,7 +1219,7 @@ impl Controller {
       let from = key
         .and_then(|k| st.groups.iter().position(|g| g.key == k))
         .unwrap_or(from.max(0) as usize);
-      let to = (to.max(0) as usize).min(n.saturating_sub(1));
+      let to = to_slot.min(n.saturating_sub(1));
       if from >= n || from == to {
         return;
       }
@@ -1504,6 +1672,39 @@ fn launch(target: String) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn ks(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+  }
+
+  #[test]
+  fn merge_keeps_closed_apps_in_place_until_dropped() {
+    let none = HashSet::new();
+    assert_eq!(merge_keys(&ks(&["a", "b", "c"]), &ks(&["a", "c"]), &none), ks(&["a", "b", "c"]));
+    assert_eq!(merge_keys(&ks(&["a", "b", "c"]), &ks(&["c"]), &none), ks(&["a", "b", "c"]));
+    assert_eq!(merge_keys(&ks(&["a", "b"]), &ks(&["a", "b", "n"]), &none), ks(&["a", "b", "n"]));
+    let dropped: HashSet<String> = ks(&["b"]).into_iter().collect();
+    assert_eq!(merge_keys(&ks(&["a", "b", "c"]), &ks(&["a", "c"]), &dropped), ks(&["a", "c"]));
+    // A leaving first button stays first.
+    assert_eq!(merge_keys(&ks(&["a", "b"]), &ks(&["b"]), &none), ks(&["a", "b"]));
+  }
+
+  #[test]
+  fn edit_plan_tells_insert_from_reorder() {
+    assert_eq!(edit_plan(&ks(&["a", "b"]), &ks(&["a", "b"])), EditPlan::InPlace);
+    assert_eq!(edit_plan(&ks(&["a", "c"]), &ks(&["a", "b", "c"])), EditPlan::Incremental);
+    assert_eq!(edit_plan(&ks(&["a", "b", "c"]), &ks(&["a", "c"])), EditPlan::Incremental);
+    assert_eq!(edit_plan(&ks(&["a", "b", "c"]), &ks(&["b", "a", "c"])), EditPlan::Rebuild);
+  }
+
+  #[test]
+  fn leaving_rows_shift_the_group_index() {
+    let flags = [false, true, false];
+    assert_eq!(group_index(&flags, 0), Some(0));
+    assert_eq!(group_index(&flags, 1), None);
+    assert_eq!(group_index(&flags, 2), Some(1));
+    assert_eq!(group_index(&flags, 3), None);
+  }
 
   #[test]
   fn status_and_clock_entries_open_their_settings_page() {

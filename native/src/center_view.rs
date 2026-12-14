@@ -34,6 +34,21 @@ const WRITE_GAP: Duration = Duration::from_millis(60);
 const TICK: Duration = Duration::from_secs(30);
 /// How long a dismissed card slides out before it leaves the list (the web waits 220 ms).
 const EXIT: Duration = Duration::from_millis(220);
+/// Gap between two cards leaving on "Limpar tudo", and how many cards get their own step: the rest
+/// leave together with the last one, so a long list doesn't drag on.
+const CLEAR_STEP_MS: u32 = 25;
+const CLEAR_STAGGER_CARDS: usize = 6;
+
+/// How long a leave animation lasts: nothing when Windows animations are off.
+fn exit_time() -> Duration {
+  if crate::motion::enabled() { EXIT } else { Duration::ZERO }
+}
+
+/// Delay (ms) before each of `n` cards starts leaving: 25 ms apart for the first six, then all
+/// together with the sixth. Zero for everyone when motion is off.
+fn clear_schedule(n: usize, motion: bool) -> Vec<u32> {
+  (0..n).map(|i| if motion { i.min(CLEAR_STAGGER_CARDS - 1) as u32 * CLEAR_STEP_MS } else { 0 }).collect()
+}
 /// App icon side in pixels (drawn at 16 logical px).
 const ICON_PX: u32 = 32;
 /// Album art side in pixels (drawn at 52 logical px).
@@ -303,6 +318,9 @@ struct State {
   /// the ones sliding out after a dismiss.
   shown: HashSet<i32>,
   leaving: HashSet<i32>,
+  /// "Limpar tudo" in progress: each card id with its delay (ms), and the time elapsed since it began.
+  clearing: Vec<(i32, u32)>,
+  clear_ms: u32,
   /// Decoded app icons by app name, and the ones already sent to a worker.
   icons: HashMap<String, Image>,
   icons_requested: HashSet<String>,
@@ -326,6 +344,8 @@ struct View {
   st: RefCell<State>,
   vol_throttle: Throttle,
   tick: Timer,
+  /// Drives "Limpar tudo": steps every 25 ms, then waits out the last exit once.
+  clear_timer: Timer,
 }
 
 thread_local! {
@@ -599,7 +619,7 @@ impl View {
   fn dismiss(&self, id: i32) {
     self.st.borrow_mut().leaving.insert(id);
     self.push_notifs(false);
-    Timer::single_shot(EXIT, move || {
+    Timer::single_shot(exit_time(), move || {
       with_view(|v| v.finish_dismiss(id));
     });
   }
@@ -619,8 +639,55 @@ impl View {
     });
   }
 
+  /// "Limpar tudo": the cards leave one after another (see `clear_schedule`), then the list is
+  /// emptied once and the core told. A second click while it runs is ignored.
   fn clear_all(&self) {
-    self.st.borrow_mut().notifs.clear();
+    {
+      let mut st = self.st.borrow_mut();
+      if !st.clearing.is_empty() {
+        return;
+      }
+      // Display order (grouped by app), so the stagger runs top to bottom on screen.
+      let order: Vec<i32> = group_by_app(&st.notifs).into_iter().flat_map(|(_, idx)| idx).map(|i| st.notifs[i].id as i32).collect();
+      if order.is_empty() {
+        return;
+      }
+      let delays = clear_schedule(order.len(), crate::motion::enabled());
+      st.clearing = order.into_iter().zip(delays).collect();
+      st.clear_ms = 0;
+    }
+    self.clear_step();
+  }
+
+  /// Starts the cards whose turn has come; once the last one started, waits its exit and finishes.
+  fn clear_step(&self) {
+    let last = {
+      let mut st = self.st.borrow_mut();
+      let ms = st.clear_ms;
+      let due: Vec<i32> = st.clearing.iter().filter(|(_, d)| *d <= ms).map(|(id, _)| *id).collect();
+      st.leaving.extend(due);
+      st.clear_ms += CLEAR_STEP_MS;
+      st.clearing.iter().all(|(_, d)| *d <= ms)
+    };
+    self.push_notifs(false);
+    if last {
+      self.clear_timer.start(TimerMode::SingleShot, exit_time(), || {
+        with_view(|v| v.finish_clear());
+      });
+    } else {
+      self.clear_timer.start(TimerMode::SingleShot, Duration::from_millis(CLEAR_STEP_MS as u64), || {
+        with_view(|v| v.clear_step());
+      });
+    }
+  }
+
+  fn finish_clear(&self) {
+    {
+      let mut st = self.st.borrow_mut();
+      let gone: HashSet<i32> = st.clearing.drain(..).map(|(id, _)| id).collect();
+      st.leaving.retain(|id| !gone.contains(id));
+      st.notifs.retain(|n| !gone.contains(&(n.id as i32)));
+    }
     self.push_notifs(false);
     spawn("clear", || {
       if let Err(e) = notifications::clear_notifications() {
@@ -765,6 +832,8 @@ pub fn install(win: &CenterWindow) {
       notifs: Vec::new(),
       shown: HashSet::new(),
       leaving: HashSet::new(),
+      clearing: Vec::new(),
+      clear_ms: 0,
       icons: HashMap::new(),
       icons_requested: HashSet::new(),
       media: None,
@@ -778,6 +847,7 @@ pub fn install(win: &CenterWindow) {
     }),
     vol_throttle: Throttle::new(WRITE_GAP, write_volume),
     tick: Timer::default(),
+    clear_timer: Timer::default(),
   });
   VIEW.with(|c| *c.borrow_mut() = Some(view));
 
@@ -898,6 +968,14 @@ pub fn hidden() {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn clear_schedule_staggers_six_then_together() {
+    assert_eq!(clear_schedule(8, true), vec![0, 25, 50, 75, 100, 125, 125, 125]);
+    assert_eq!(clear_schedule(2, true), vec![0, 25]);
+    assert_eq!(clear_schedule(3, false), vec![0, 0, 0]);
+    assert!(clear_schedule(0, true).is_empty());
+  }
 
   fn lt(year: u16, month: u16, day: u16) -> LocalTime {
     LocalTime { year, month, day, hour: 0, minute: 0, second: 0, millis: 0 }

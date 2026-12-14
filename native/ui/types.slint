@@ -12,4 +12,7 @@ export struct AppItem {
     active: bool,
     multi: bool,
     pinned: bool,
+    // The button was just added (it fades in) / its app closed (it fades out before leaving the model).
+    enter: bool,
+    leaving: bool,
 }
