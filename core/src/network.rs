@@ -575,11 +575,12 @@ fn connect_blocking(ssid: String, password: Option<String>) -> Result<(), String
   };
   let r = unsafe { WlanConnect(h.0, &net.iface, &params, None) };
   let result = if r != 0 {
-    log::warn!("WlanConnect({ssid}) failed: {r}");
+    // No SSID in the log: the privacy policy keeps logs to technical messages.
+    log::warn!("WlanConnect failed: {r}");
     Err(fail())
   } else if NOTIFY_OK.load(Ordering::SeqCst) {
     wait_connect(&rx, &net.iface, &profile).map_err(|reason| {
-      log::warn!("connect to {ssid} failed: reason {reason}");
+      log::warn!("Wi-Fi connect failed: reason {reason}");
       if net.secured && (WLAN_REASON_CODE_MSMSEC_BASE..=WLAN_REASON_CODE_MSMSEC_END).contains(&reason) {
         "Senha incorreta".to_string()
       } else {

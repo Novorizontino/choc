@@ -49,6 +49,8 @@ const MAX_TEXT: usize = 2000;
 const THUMB: f64 = 320.0;
 /// Images bigger than this keep only their thumbnail in Choc's own history.
 const MAX_DIB: usize = 32 * 1024 * 1024;
+/// Texts bigger than this (UTF-16 bytes) are not recorded in Choc's own history.
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const WM_REQUEST: u32 = WM_APP + 0x301;
 const TIMER_CHANGED: usize = 1;
 
@@ -213,9 +215,17 @@ fn open_clipboard(hwnd: HWND) -> bool {
 }
 
 fn global_bytes(h: HANDLE) -> Option<Vec<u8>> {
+  global_bytes_max(h, usize::MAX)
+}
+
+/// Like `global_bytes`, but gives up (without copying) when the block is larger than `max`.
+fn global_bytes_max(h: HANDLE, max: usize) -> Option<Vec<u8>> {
   let g = HGLOBAL(h.0);
   unsafe {
     let size = GlobalSize(g);
+    if size > max {
+      return None;
+    }
     let ptr = GlobalLock(g) as *const u8;
     if ptr.is_null() || size == 0 {
       return None;
@@ -244,7 +254,8 @@ fn read_clipboard(hwnd: HWND) -> Payload {
     if excluded {
       Payload::None
     } else if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() {
-      match GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(global_bytes) {
+      // Huge texts (a whole log, a dump) are not kept: the list only shows MAX_TEXT chars anyway.
+      match GetClipboardData(CF_UNICODETEXT.0 as u32).ok().and_then(|h| global_bytes_max(h, MAX_TEXT_BYTES)) {
         Some(b) => {
           let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
           let text = crate::from_wide(&units);
@@ -321,7 +332,17 @@ fn record_own(st: &mut State, hwnd: HWND) {
     Payload::Dib(d) => ("image", None, Payload::Dib(d)),
     Payload::None => return,
   };
-  st.own.push_front(Own { item: ClipboardItem { id, kind, text, image: None, time: now_iso() }, payload, thumb_done: false });
+  let mut own = Own { item: ClipboardItem { id, kind, text, image: None, time: now_iso() }, payload, thumb_done: false };
+  // A very large image keeps only its thumbnail (as own_history would), made now so the full
+  // pixels are not held until the menu opens.
+  if let Payload::Dib(d) = &own.payload
+    && d.len() > MAX_DIB
+  {
+    own.item.image = dib_stream(d).and_then(|s| thumbnail(&s, BitmapAlphaMode::Ignore));
+    own.payload = Payload::None;
+    own.thumb_done = true;
+  }
+  st.own.push_front(own);
   st.own.truncate(MAX_ITEMS);
 }
 
@@ -498,7 +519,11 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         let _ = KillTimer(Some(h), TIMER_CHANGED);
         STATE.with(|cell| {
           let mut st = cell.borrow_mut();
-          if st.mode != Mode::Windows {
+          // Choc keeps its own copy of what the user copies only while its clipboard history
+          // (Win+V) is in use; otherwise nothing is recorded and what was kept is dropped.
+          if !crate::settings::replace_clipboard() {
+            st.own.clear();
+          } else if st.mode != Mode::Windows {
             record_own(&mut st, h);
           }
           emit_if_shown(&mut st);

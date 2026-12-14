@@ -371,11 +371,18 @@ static NO_FILE_AT_LOAD: AtomicBool = AtomicBool::new(false);
 
 fn load() -> Settings {
   NO_FILE_AT_LOAD.store(!path().exists(), Ordering::SeqCst);
-  std::fs::read_to_string(path())
-    .ok()
-    .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
-    .unwrap_or_default()
-    .sanitized()
+  let parsed = std::fs::read_to_string(path()).ok().map(|text| serde_json::from_str::<Settings>(&text));
+  match parsed {
+    Some(Ok(s)) => s.sanitized(),
+    Some(Err(e)) => {
+      // Unreadable settings: the defaults are used and the next save overwrites the file. Keep a
+      // copy so nothing the user set is lost for good.
+      log::warn!("[settings] settings.json could not be parsed ({e}); using the defaults, copy kept as settings.json.bad");
+      let _ = std::fs::copy(path(), path().with_extension("json.bad"));
+      Settings::default().sanitized()
+    }
+    None => Settings::default().sanitized(),
+  }
 }
 
 fn save(s: &Settings) -> Result<(), String> {
