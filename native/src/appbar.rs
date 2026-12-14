@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
   HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_BOTTOM, HWND_TOPMOST, MA_NOACTIVATE, MONITORINFOF_PRIMARY,
   PostMessageW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW,
   SetWindowPos, WM_ACTIVATE, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_WINDOWPOSCHANGED,
-  KillTimer, SetTimer, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
+  ENDSESSION_CLOSEAPP, KillTimer, SetTimer, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
   WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
@@ -761,6 +761,13 @@ unsafe extern "system" fn subclass_proc(
       WM_QUERYENDSESSION => return LRESULT(1),
       WM_ENDSESSION => {
         if wparam.0 != 0 {
+          // A logoff or shutdown with Choc starting again at the next logon leaves Explorer's
+          // taskbar auto-hidden, so it does not flash before Choc hides it; the Restart Manager
+          // (ENDSESSION_CLOSEAPP: Store update, uninstall) gets everything back.
+          let close_app = lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0;
+          if choc_core::taskbar::keep_for_next_logon(close_app, choc_core::autostart::cached()) {
+            log::info!("[exit] session end: the Windows taskbar stays auto-hidden for the next logon");
+          }
           crate::quit();
         }
         return LRESULT(0);

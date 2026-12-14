@@ -367,6 +367,12 @@ Section "Uninstall"
   ; Gives the Windows taskbar back (and clears the "hide it" preference).
   IfFileExists "$INSTDIR\${MAINEXE}" 0 +2
   ExecWait '"$INSTDIR\${MAINEXE}" --restore-taskbar'
+  ; "Start with Windows": the logon task ("Choc (<user SID>)", only choc.exe knows the name) and
+  ; the Run entry of older versions.
+  IfFileExists "$INSTDIR\${MAINEXE}" 0 +2
+  ExecWait '"$INSTDIR\${MAINEXE}" --remove-autostart'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Choc"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Choc"
 
   ; The sparse package (notifications) points at this folder: drop it if it was registered.
   nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "Get-AppxPackage -Name Choc.Bar | Remove-AppxPackage"`

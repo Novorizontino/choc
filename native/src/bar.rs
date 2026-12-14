@@ -438,6 +438,10 @@ impl Controller {
       return;
     };
     slot.hwnd.set(h.0 as isize);
+    static FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+    if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+      crate::startup_mark("first bar shown");
+    }
     let s = settings::current();
     dwm::backdrop(h, false, &s.bar_material(), theme::is_dark(&s.theme, theme::system_prefers_dark()));
     dwm::no_border(h);

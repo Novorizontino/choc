@@ -14,6 +14,9 @@ static PREF_HIDDEN: AtomicBool = AtomicBool::new(false);
 static APPLIED: AtomicBool = AtomicBool::new(false);
 /// Auto-hide state before we changed it.
 static PREV_AUTOHIDE: AtomicBool = AtomicBool::new(false);
+/// The session is ending and Choc starts again at the next logon: leave Explorer's taskbar
+/// auto-hidden (it keeps that across logons) so it does not show before Choc hides it.
+static KEEP_FOR_LOGON: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -167,12 +170,42 @@ pub fn enforce() {
   }
 }
 
+/// Whether a session end may leave the taskbar auto-hidden: only while Choc hides it and will
+/// start again at the next logon (`autostart`), and never when the Restart Manager closes Choc
+/// (`close_app`: a Store update or an uninstall, after which Choc may not come back).
+pub fn keep_hidden_at_session_end(close_app: bool, autostart: bool, applied: bool, hidden: bool) -> bool {
+  !close_app && autostart && applied && hidden
+}
+
+/// Logoff or shutdown (appbar.rs, WM_ENDSESSION): the next `restore_for_exit` shows Explorer's
+/// taskbar windows but leaves auto-hide on and taskbar.json "applied", so the next Choc still
+/// knows the user's own setting and gives it back when the user turns hiding off or quits Choc.
+/// If Choc does not start, the taskbar is still there at the screen edge; `--restore-taskbar`
+/// (uninstaller, watchdog) restores it fully. Returns whether it is kept.
+pub fn keep_for_next_logon(close_app: bool, autostart: bool) -> bool {
+  let keep = keep_hidden_at_session_end(
+    close_app,
+    autostart,
+    APPLIED.load(Ordering::SeqCst),
+    PREF_HIDDEN.load(Ordering::SeqCst),
+  );
+  KEEP_FOR_LOGON.store(keep, Ordering::SeqCst);
+  keep
+}
+
 /// Exit / panic: give the taskbar back, keep the preference for next start. Lock-free.
 pub fn restore_for_exit() {
-  if APPLIED.load(Ordering::SeqCst) {
-    show_native();
-    save();
+  if !APPLIED.load(Ordering::SeqCst) {
+    return;
   }
+  if KEEP_FOR_LOGON.load(Ordering::SeqCst) {
+    // Auto-hide stays on (Explorer saves it for the next logon); the windows are shown so the
+    // taskbar is reachable at the edge if the session goes on after all.
+    show_all(true);
+  } else {
+    show_native();
+  }
+  save();
 }
 
 /// `choc.exe --restore-taskbar`: safety net after a crash. Also clears the preference.
@@ -208,4 +241,21 @@ pub fn set_windows_taskbar_hidden(hidden: bool) -> bool {
   let state = PREF_HIDDEN.load(Ordering::SeqCst);
   crate::events::emit(crate::Event::TaskbarHiddenChanged(state));
   state
+}
+
+#[cfg(test)]
+mod tests {
+  use super::keep_hidden_at_session_end as keep;
+
+  #[test]
+  fn keeps_auto_hide_only_for_a_logoff_with_autostart() {
+    assert!(keep(false, true, true, true));
+    // Store update / uninstall (Restart Manager): restore fully.
+    assert!(!keep(true, true, true, true));
+    // Choc will not start at the next logon.
+    assert!(!keep(false, false, true, true));
+    // Choc is not hiding the taskbar.
+    assert!(!keep(false, true, false, true));
+    assert!(!keep(false, true, true, false));
+  }
 }

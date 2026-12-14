@@ -343,10 +343,67 @@ unsafe extern "system" fn console_ctrl(_ctrl: u32) -> windows::core::BOOL {
   windows::core::BOOL(0) // let the default handler end the process
 }
 
+/// When main started: the base of the `[startup]` log lines.
+static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// How long Choc runs at above-normal priority after it starts.
+const STARTUP_BOOST: Duration = Duration::from_secs(10);
+/// How long a Choc started by the logon task waits for Explorer's taskbar.
+const EXPLORER_WAIT: Duration = Duration::from_secs(60);
+
+/// Logs a startup milestone with the ms since main started.
+pub(crate) fn startup_mark(what: &str) {
+  if let Some(t) = STARTED.get() {
+    log::info!("[startup] {what} after {} ms", t.elapsed().as_millis());
+  }
+}
+
+/// The first seconds after a logon are crowded (Explorer, services, every startup app): run at
+/// above-normal priority until the bars are up, then back to normal. Children started meanwhile
+/// (the watchdog, apps from the launcher) still get normal priority (CreateProcess does not pass
+/// ABOVE_NORMAL on).
+fn boost_startup_priority() {
+  use windows::Win32::System::Threading::{
+    ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, NORMAL_PRIORITY_CLASS, SetPriorityClass,
+  };
+  unsafe {
+    let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+  }
+  let _ = std::thread::Builder::new().name("choc-priority".into()).spawn(|| {
+    std::thread::sleep(STARTUP_BOOST);
+    unsafe {
+      let _ = SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
+    }
+  });
+}
+
+/// Started by the logon task, Choc can run before Explorer has created its taskbar. Choc's tray
+/// host registers a window of the class Shell_TrayWnd, and Explorer takes such a window for a
+/// running shell (it would then not start its desktop): wait until Explorer's own exists. Gives
+/// up after EXPLORER_WAIT (another shell, or Explorer failed), as a Run-key start would.
+fn wait_for_explorer() {
+  let t = Instant::now();
+  while taskbar::explorer_tray().is_none() {
+    if t.elapsed() >= EXPLORER_WAIT {
+      log::warn!("[startup] no Explorer taskbar after {} s, starting anyway", EXPLORER_WAIT.as_secs());
+      return;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+  }
+  startup_mark("Explorer's taskbar found");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+  STARTED.get_or_init(Instant::now);
   let args: Vec<String> = std::env::args().collect();
   if args.iter().any(|a| a == "--restore-taskbar") {
     taskbar::restore_from_cli();
+    return Ok(());
+  }
+  // The uninstaller: remove the logon task and the Run entry.
+  if args.iter().any(|a| a == "--remove-autostart") {
+    if let Err(e) = choc_core::autostart::set_enabled(false) {
+      eprintln!("{e}");
+    }
     return Ok(());
   }
   if args.iter().any(|a| a == "--quit") {
@@ -364,6 +421,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     return Ok(());
   }
   choc_core::logfile::init(env!("CARGO_PKG_VERSION"));
+  boost_startup_priority();
+  let at_logon = args.iter().any(|a| a == choc_core::autostart::AT_LOGON_ARG);
+  let uptime = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+  log::info!("[startup] {uptime} s after boot{}", if at_logon { ", started by the logon task" } else { "" });
+  if at_logon {
+    wait_for_explorer();
+  }
   if cli.after_crash {
     log::info!("restarted after a crash ({})", cli.restarts.unwrap_or(1));
   }
@@ -431,8 +495,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   install_host();
   settings::init();
   motion::init();
-  choc_core::autostart::repair();
+  // Off the UI thread: it may ask the Task Scheduler.
+  let _ = std::thread::Builder::new().name("choc-autostart".into()).spawn(choc_core::autostart::repair);
   let first_run = settings::is_first_run();
+  // Hide the Windows taskbar before building the windows, so it is gone as early as possible
+  // (before the tray host's own Shell_TrayWnd exists, so the AppBar calls go to Explorer's).
+  taskbar::init(first_run);
+  startup_mark("Windows taskbar handled");
 
   let launcher = LauncherWindow::new()?;
   launcher_view::install(&launcher);
@@ -600,7 +669,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   radios::start();
   tray::start();
   windows_list::start();
-  taskbar::init(first_run);
   keyhook::start();
   media::start();
   notifications::start();
