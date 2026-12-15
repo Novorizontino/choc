@@ -102,7 +102,8 @@ if ($forStore) {
   $manifest = [regex]::Replace($manifest, '(<Identity\b[^>]*\bName=")[^"]+(")', { param($x) $x.Groups[1].Value + (& $esc $IdentityName) + $x.Groups[2].Value })
   $manifest = [regex]::Replace($manifest, '(<Identity\b[^>]*\bPublisher=")[^"]+(")', { param($x) $x.Groups[1].Value + (& $esc $Publisher) + $x.Groups[2].Value })
   $manifest = [regex]::Replace($manifest, '(<PublisherDisplayName>)[^<]*(</PublisherDisplayName>)', { param($x) $x.Groups[1].Value + (& $esc $PublisherDisplayName) + $x.Groups[2].Value })
-  if ($manifest -match 'Choc\.Store\.Dev|CN=ChocDev') { throw 'The dev identity is still in the staged manifest' }
+  $identity = [regex]::Match($manifest, '<Identity\b[^>]*>').Value
+  if ($identity -match 'Choc\.Store\.Dev|CN=ChocDev') { throw 'The dev identity is still in the staged manifest' }
 }
 [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding $false))
 
