@@ -121,7 +121,7 @@ pub fn system_actions() -> Vec<SystemAction> {
   let mut v = POWER_ACTIONS.to_vec();
   v.push(act(
     ActionId::Settings,
-    "Configurações do Choc",
+    "Configurações do ChocBar",
     &["configuracoes do choc", "choc", "preferencias", "ajustes"],
   ));
   v.push(act(

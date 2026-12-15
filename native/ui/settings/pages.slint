@@ -161,7 +161,7 @@ export component AppearancePage inherits VerticalLayout {
             height: 20px;
         }
         if Ctl.v.material == 3 || (Ctl.v.style != 0 && Ctl.v.material != 4): Text {
-            text: "Com o Gel ativo, as janelas do Choc não aparecem em prints e gravações.";
+            text: "Com o Gel ativo, as janelas do ChocBar não aparecem em prints e gravações.";
             color: Theme.muted;
             font-size: 11.5px;
             wrap: word-wrap;
@@ -226,7 +226,7 @@ export component BarPage inherits VerticalLayout {
         Group {
             SRow {
                 label: "Iniciar com o Windows";
-                hint: "Abre o Choc ao entrar na sua conta";
+                hint: "Abre o ChocBar ao entrar na sua conta";
                 Toggle {
                     checked: Ctl.autostart;
                     toggled(v) => { Ctl.autostart-changed(v); }
@@ -290,35 +290,35 @@ export component ShortcutsPage inherits VerticalLayout {
     alignment: start;
     Group {
         STog {
-            label: "Tecla Windows abre o Choc";
-            hint: "Substitui o menu Iniciar pelo lançador do Choc";
+            label: "Tecla Windows abre o ChocBar";
+            hint: "Substitui o menu Iniciar pelo lançador do ChocBar";
             key: "replaceStartMenu";
             checked: Ctl.v.r-start;
         }
         Divider { }
-        STog { label: "Win+S abre a busca do Choc"; key: "replaceSearch"; checked: Ctl.v.r-search; }
+        STog { label: "Win+S abre a busca do ChocBar"; key: "replaceSearch"; checked: Ctl.v.r-search; }
         Divider { }
         STog {
-            label: "Win+N abre as notificações do Choc";
-            hint: "O relógio também abre a central do Choc";
+            label: "Win+N abre as notificações do ChocBar";
+            hint: "O relógio também abre a central do ChocBar";
             key: "replaceNotifications";
             checked: Ctl.v.r-notif;
         }
         Divider { }
         STog {
-            label: "Win+A e os ícones de status abrem o painel do Choc";
-            hint: "Wi-Fi, volume e bateria na barra abrem as configurações rápidas do Choc";
+            label: "Win+A e os ícones de status abrem o painel do ChocBar";
+            hint: "Wi-Fi, volume e bateria na barra abrem as configurações rápidas do ChocBar";
             key: "replaceQuickSettings";
             checked: Ctl.v.r-quick;
         }
         Divider { }
-        STog { label: "Win+P abre o menu Projetar do Choc"; key: "replaceProjectMenu"; checked: Ctl.v.r-project; }
+        STog { label: "Win+P abre o menu Projetar do ChocBar"; key: "replaceProjectMenu"; checked: Ctl.v.r-project; }
         Divider { }
-        STog { label: "Win+K abre o menu Transmitir do Choc"; key: "replaceCastMenu"; checked: Ctl.v.r-cast; }
+        STog { label: "Win+K abre o menu Transmitir do ChocBar"; key: "replaceCastMenu"; checked: Ctl.v.r-cast; }
         Divider { }
-        STog { label: "Win+V abre a área de transferência do Choc"; key: "replaceClipboard"; checked: Ctl.v.r-clip; }
+        STog { label: "Win+V abre a área de transferência do ChocBar"; key: "replaceClipboard"; checked: Ctl.v.r-clip; }
         Divider { }
-        STog { label: "Win+X abre o menu rápido do Choc"; key: "replacePowerMenu"; checked: Ctl.v.r-power; }
+        STog { label: "Win+X abre o menu rápido do ChocBar"; key: "replacePowerMenu"; checked: Ctl.v.r-power; }
     }
     Group {
         SSeg {
@@ -355,8 +355,8 @@ export component AboutPage inherits VerticalLayout {
     alignment: start;
     Group {
         SStack {
-            label: "Choc";
-            hint: "Choc \{Ctl.version} · substituto da barra de tarefas do Windows 11";
+            label: "ChocBar";
+            hint: "ChocBar \{Ctl.version} · substituto da barra de tarefas do Windows 11";
         }
         Divider { }
         SStack {

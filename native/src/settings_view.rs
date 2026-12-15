@@ -176,11 +176,11 @@ fn apply_index(s: &mut Settings, key: &str, i: i32) -> bool {
 /// What the notifications page says for each access state (src/settings/Sections.tsx ACCESS_TEXT).
 fn access_text(status: &str) -> &'static str {
   match status {
-    "allowed" => "Acesso permitido. As notificações do Windows aparecem na central do Choc.",
-    "denied" => "O acesso às notificações foi negado. Permita para ver as notificações na central do Choc.",
-    "unspecified" => "O Choc ainda não tem permissão para ler suas notificações.",
-    _ if register_script().is_some() => "O Choc ainda não está registrado no Windows para ler notificações. Registrar pede permissão de administrador uma vez e reinicia o Choc.",
-    _ => "O pacote do Choc ainda não está registrado no Windows (veja o script de registro em packaging), então o acesso às notificações não está disponível.",
+    "allowed" => "Acesso permitido. As notificações do Windows aparecem na central do ChocBar.",
+    "denied" => "O acesso às notificações foi negado. Permita para ver as notificações na central do ChocBar.",
+    "unspecified" => "O ChocBar ainda não tem permissão para ler suas notificações.",
+    _ if register_script().is_some() => "O ChocBar ainda não está registrado no Windows para ler notificações. Registrar pede permissão de administrador uma vez e reinicia o ChocBar.",
+    _ => "O pacote do ChocBar ainda não está registrado no Windows (veja o script de registro em packaging), então o acesso às notificações não está disponível.",
   }
 }
 
@@ -488,7 +488,7 @@ impl View {
           let Some(script) = register_script() else { return };
           on_ui(|v| {
             let ctl = v.win.global::<Ctl>();
-            ctl.set_access_text("Registrando o Choc no Windows…".into());
+            ctl.set_access_text("Registrando o ChocBar no Windows…".into());
             ctl.set_access_can_request(false);
           });
           let code = run_register_script(&script);

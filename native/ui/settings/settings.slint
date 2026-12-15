@@ -76,7 +76,7 @@ component NavItem inherits Rectangle {
 
 // Choc settings: a normal window (taskbar button, activatable), custom title bar, fixed size.
 export component SettingsWindow inherits Window {
-    title: "Configurações do Choc";
+    title: "Configurações do ChocBar";
     no-frame: true;
     background: transparent;
     // The size the window opens with (settings_view.rs shrinks it to fit a small work area); the
@@ -150,7 +150,7 @@ export component SettingsWindow inherits Window {
                 }
                 Text {
                     x: 16px;
-                    text: Ctl.wizard >= 0 ? "Choc" : "Configurações do Choc";
+                    text: Ctl.wizard >= 0 ? "ChocBar" : "Configurações do ChocBar";
                     color: Theme.text;
                     font-size: 13px;
                     font-weight: 600;
@@ -210,7 +210,7 @@ export component SettingsWindow inherits Window {
                             background: Theme.line;
                         }
                         NavItem {
-                            label: "Sair do Choc";
+                            label: "Sair do ChocBar";
                             clicked => { Ctl.quit(); }
                         }
                     }

@@ -43,6 +43,8 @@ SetCompressor /SOLID lzma
 !endif
 
 !define PRODUCTNAME "Choc"
+; Name shown to the user. PRODUCTNAME stays "Choc": it names the install folder and registry keys.
+!define DISPLAYNAME "ChocBar"
 ; The Tauri bundler derived the manufacturer from the identifier dev.choc.bar.
 !define MANUFACTURER "choc"
 !define MAINEXE "choc.exe"
@@ -57,16 +59,16 @@ SetCompressor /SOLID lzma
 !include LogicLib.nsh
 !include FileFunc.nsh
 
-Name "${PRODUCTNAME}"
+Name "${DISPLAYNAME}"
 OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\${PRODUCTNAME}"
 InstallDirRegKey HKCU "${MANUKEY}" ""
 RequestExecutionLevel user
-BrandingText "${PRODUCTNAME} ${VERSION}"
+BrandingText "${DISPLAYNAME} ${VERSION}"
 
 VIProductVersion "${VIVERSION}"
-VIAddVersionKey /LANG=0 "ProductName" "${PRODUCTNAME}"
-VIAddVersionKey /LANG=0 "FileDescription" "${PRODUCTNAME} ${VERSION} Setup"
+VIAddVersionKey /LANG=0 "ProductName" "${DISPLAYNAME}"
+VIAddVersionKey /LANG=0 "FileDescription" "${DISPLAYNAME} ${VERSION} Setup"
 VIAddVersionKey /LANG=0 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=0 "CompanyName" "${MANUFACTURER}"
@@ -98,16 +100,16 @@ Var Session   ; this session's id (only this user's Choc is closed)
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-LangString CloseFailed ${LANG_ENGLISH} "Choc is still running and could not be closed. Close it and try again."
-LangString CloseFailed ${LANG_PORTUGUESEBR} "O Choc ainda está aberto e não pôde ser fechado. Feche-o e tente de novo."
-LangString Closing ${LANG_ENGLISH} "Closing Choc..."
-LangString Closing ${LANG_PORTUGUESEBR} "Fechando o Choc..."
+LangString CloseFailed ${LANG_ENGLISH} "ChocBar is still running and could not be closed. Close it and try again."
+LangString CloseFailed ${LANG_PORTUGUESEBR} "O ChocBar ainda está aberto e não pôde ser fechado. Feche-o e tente de novo."
+LangString Closing ${LANG_ENGLISH} "Closing ChocBar..."
+LangString Closing ${LANG_PORTUGUESEBR} "Fechando o ChocBar..."
 
 ; Asked when the uninstaller opens (not with /S). Yes keeps Choc.
-LangString OneMoreChance ${LANG_ENGLISH} "Are you sure? Without Choc you go back to the same old stuttering Windows and leave all this comfort behind.$\r$\n$\r$\nWon't you give us one more chance?$\r$\n$\r$\nYes: keep Choc    No: uninstall"
-LangString OneMoreChance ${LANG_PORTUGUESEBR} "Tem certeza? Sem o Choc você volta para o trava-trava de sempre do Windows e deixa todo esse conforto para trás.$\r$\n$\r$\nNão quer nos dar mais uma chance?$\r$\n$\r$\nSim: ficar com o Choc    Não: desinstalar"
-LangString DeleteSettings ${LANG_ENGLISH} "Also delete your Choc settings and pinned apps?"
-LangString DeleteSettings ${LANG_PORTUGUESEBR} "Apagar também suas configurações e apps fixados do Choc?"
+LangString OneMoreChance ${LANG_ENGLISH} "Are you sure? Without ChocBar you go back to the same old stuttering Windows and leave all this comfort behind.$\r$\n$\r$\nWon't you give us one more chance?$\r$\n$\r$\nYes: keep ChocBar    No: uninstall"
+LangString OneMoreChance ${LANG_PORTUGUESEBR} "Tem certeza? Sem o ChocBar você volta para o trava-trava de sempre do Windows e deixa todo esse conforto para trás.$\r$\n$\r$\nNão quer nos dar mais uma chance?$\r$\n$\r$\nSim: ficar com o ChocBar    Não: desinstalar"
+LangString DeleteSettings ${LANG_ENGLISH} "Also delete your ChocBar settings and pinned apps?"
+LangString DeleteSettings ${LANG_PORTUGUESEBR} "Apagar também suas configurações e apps fixados do ChocBar?"
 
 ; --- Closing a running Choc (installer and uninstaller) ----------------------------------------
 
@@ -299,7 +301,7 @@ Function RegisterPackage
   nsExec::Exec `${REGPKG} -CheckOnly`
   Pop $0
   ${If} $0 == 2
-    MessageBox MB_YESNO|MB_ICONINFORMATION "Para mostrar as notificações do Windows na central do Choc, o Windows precisa confiar no certificado do Choc.$\r$\n$\r$\nIsso pede permissão de administrador uma vez. Dá para fazer depois pelas configurações do Choc.$\r$\n$\r$\nConfiar agora?" IDYES +2
+    MessageBox MB_YESNO|MB_ICONINFORMATION "Para mostrar as notificações do Windows na central do ChocBar, o Windows precisa confiar no certificado do ChocBar.$\r$\n$\r$\nIsso pede permissão de administrador uma vez. Dá para fazer depois pelas configurações do ChocBar.$\r$\n$\r$\nConfiar agora?" IDYES +2
     Return
   ${EndIf}
   nsExec::Exec `${REGPKG}`
@@ -331,7 +333,7 @@ Section "Install"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${MANUKEY}" "" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
+  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${DISPLAYNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayIcon" '"$INSTDIR\${MAINEXE}"'
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
@@ -347,7 +349,12 @@ Section "Install"
 
   ; An update keeps the shortcuts as the user left them (the target path does not change).
   ${If} $Update == 0
-    CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINEXE}"
+    CreateShortcut "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINEXE}"
+  ${EndIf}
+  ; Renamed from Choc to ChocBar: replace the old Start menu shortcut.
+  ${If} ${FileExists} "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    CreateShortcut "$SMPROGRAMS\${DISPLAYNAME}.lnk" "$INSTDIR\${MAINEXE}"
   ${EndIf}
 SectionEnd
 
@@ -387,7 +394,9 @@ Section "Uninstall"
   RMDir "$INSTDIR"
 
   Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+  Delete "$SMPROGRAMS\${DISPLAYNAME}.lnk"
   Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+  Delete "$DESKTOP\${DISPLAYNAME}.lnk"
   RMDir /r "${WEBVIEW_DATA}\EBWebView"
   RMDir "${WEBVIEW_DATA}"
 

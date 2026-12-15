@@ -171,13 +171,13 @@ export component WelcomeView inherits Rectangle {
     in-out property <bool> autostart: Ctl.wizard-autostart;
     property <int> step: Ctl.wizard;
     property <int> last: root.titles.length - 1;
-    property <[string]> titles: ["Bem-vindo ao Choc", "Estilo da barra", "Onde fica a barra", "Cores", "Menu Iniciar e busca", "Tudo pronto"];
+    property <[string]> titles: ["Bem-vindo ao ChocBar", "Estilo da barra", "Onde fica a barra", "Cores", "Menu Iniciar e busca", "Tudo pronto"];
     property <[string]> intros: [
         "Uma barra de tarefas nova para o Windows 11. Vamos ajustar o básico em poucos passos; o resto fica em Configurações.",
         "Escolha um estilo e veja a barra mudar na hora.",
         "Escolha a borda da tela e onde os aplicativos ficam. A barra muda na hora.",
         "Tema e cor de destaque da barra e dos painéis.",
-        "O Choc pode abrir o próprio lançador e a própria busca no lugar dos do Windows.",
+        "O ChocBar pode abrir o próprio lançador e a própria busca no lugar dos do Windows.",
         "Dá para mudar tudo isso depois, clicando com o botão direito na barra e abrindo Configurações.",
     ];
     // The mac style has its own places (menu bar at the top, centred dock): the step that asks
@@ -310,14 +310,14 @@ export component WelcomeView inherits Rectangle {
                         }
                         if root.step == 4: Group {
                             STog {
-                                label: "Tecla Windows abre o Choc";
-                                hint: "Substitui o menu Iniciar pelo lançador do Choc";
+                                label: "Tecla Windows abre o ChocBar";
+                                hint: "Substitui o menu Iniciar pelo lançador do ChocBar";
                                 key: "replaceStartMenu";
                                 checked: Ctl.v.r-start;
                             }
                             Divider { }
                             STog {
-                                label: "Win+S abre a busca do Choc";
+                                label: "Win+S abre a busca do ChocBar";
                                 key: "replaceSearch";
                                 checked: Ctl.v.r-search;
                             }
@@ -325,7 +325,7 @@ export component WelcomeView inherits Rectangle {
                         if root.step == 5: Group {
                             SRow {
                                 label: "Iniciar com o Windows";
-                                hint: "Abre o Choc ao entrar na sua conta";
+                                hint: "Abre o ChocBar ao entrar na sua conta";
                                 Toggle {
                                     checked: root.autostart;
                                     toggled(v) => { root.autostart = v; }

@@ -329,13 +329,13 @@ export component CenterWindow inherits Window {
                         spacing: 6px;
                         if root.access == 2: NInfo {
                             title: "Notificações indisponíveis";
-                            body: "O pacote do Choc ainda não está registrado no Windows, então a central não consegue ler as notificações.";
+                            body: "O pacote do ChocBar ainda não está registrado no Windows, então a central não consegue ler as notificações.";
                             action: "Abrir configurações";
                             clicked => { root.open-settings(); }
                         }
                         if root.access == 1: NInfo {
                             title: "Permitir acesso às notificações";
-                            body: "O Choc precisa da sua permissão para mostrar as notificações do Windows aqui.";
+                            body: "O ChocBar precisa da sua permissão para mostrar as notificações do Windows aqui.";
                             action: "Permitir acesso";
                             clicked => { root.request-access(); }
                         }

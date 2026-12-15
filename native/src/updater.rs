@@ -59,12 +59,12 @@ pub enum Status {
 pub fn status_text(s: &Status) -> String {
   match s {
     Status::Idle if cfg!(feature = "store") => "Atualizações pela Microsoft Store.".into(),
-    Status::Idle => "O Choc procura atualizações sozinho, ao iniciar e a cada 4 horas.".into(),
+    Status::Idle => "O ChocBar procura atualizações sozinho, ao iniciar e a cada 4 horas.".into(),
     Status::Checking => "Procurando atualizações…".into(),
     Status::Latest => "Você está na versão mais recente.".into(),
     Status::Available { version, .. } => format!("Versão {version} disponível."),
-    Status::Installing(Some(pct)) => format!("Baixando {pct}% O Choc vai fechar e abrir de novo."),
-    Status::Installing(None) => "Baixando… O Choc vai fechar e abrir de novo.".into(),
+    Status::Installing(Some(pct)) => format!("Baixando {pct}% O ChocBar vai fechar e abrir de novo."),
+    Status::Installing(None) => "Baixando… O ChocBar vai fechar e abrir de novo.".into(),
     Status::Error(msg) => format!("Não foi possível atualizar: {msg}"),
   }
 }
@@ -252,7 +252,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 /// The update button's tooltip on the bar; None when the button does not show.
 pub fn tip_text(s: &Status) -> Option<String> {
   match s {
-    Status::Available { version, .. } => Some(format!("Choc {version} disponível. Clique para instalar.")),
+    Status::Available { version, .. } => Some(format!("ChocBar {version} disponível. Clique para instalar.")),
     Status::Installing(Some(p)) => Some(format!("Baixando a atualização… {p}%")),
     Status::Installing(None) => Some("Baixando a atualização…".into()),
     _ => None,
@@ -370,7 +370,7 @@ fn launch(path: &std::path::Path) {
   if code <= 32 {
     log::warn!("[update] could not start the installer {} (code {code})", path.display());
     set_status(Status::Error(format!(
-      "Não foi possível abrir o instalador (código {code}). Talvez o antivírus o tenha bloqueado. Baixe o Choc pelo site e instale por cima: suas configurações ficam."
+      "Não foi possível abrir o instalador (código {code}). Talvez o antivírus o tenha bloqueado. Baixe o ChocBar pelo site e instale por cima: suas configurações ficam."
     )));
     return;
   }
@@ -589,7 +589,7 @@ mod tests {
   #[test]
   fn bar_tip_only_while_an_update_is_ready_or_downloading() {
     let ready = Status::Available { version: "0.4.0".into(), notes: None };
-    assert_eq!(tip_text(&ready).as_deref(), Some("Choc 0.4.0 disponível. Clique para instalar."));
+    assert_eq!(tip_text(&ready).as_deref(), Some("ChocBar 0.4.0 disponível. Clique para instalar."));
     assert_eq!(tip_text(&Status::Installing(Some(40))).as_deref(), Some("Baixando a atualização… 40%"));
     assert!(tip_text(&Status::Installing(None)).is_some());
     for s in [Status::Idle, Status::Checking, Status::Latest, Status::Error("x".into())] {
@@ -608,13 +608,13 @@ mod tests {
 
   #[test]
   fn status_texts_match_the_web() {
-    let idle = if cfg!(feature = "store") { "Atualizações pela Microsoft Store." } else { "O Choc procura atualizações sozinho, ao iniciar e a cada 4 horas." };
+    let idle = if cfg!(feature = "store") { "Atualizações pela Microsoft Store." } else { "O ChocBar procura atualizações sozinho, ao iniciar e a cada 4 horas." };
     assert_eq!(status_text(&Status::Idle), idle);
     assert_eq!(status_text(&Status::Checking), "Procurando atualizações…");
     assert_eq!(status_text(&Status::Latest), "Você está na versão mais recente.");
     assert_eq!(status_text(&Status::Available { version: "0.2.0".into(), notes: None }), "Versão 0.2.0 disponível.");
-    assert_eq!(status_text(&Status::Installing(Some(42))), "Baixando 42% O Choc vai fechar e abrir de novo.");
-    assert_eq!(status_text(&Status::Installing(None)), "Baixando… O Choc vai fechar e abrir de novo.");
+    assert_eq!(status_text(&Status::Installing(Some(42))), "Baixando 42% O ChocBar vai fechar e abrir de novo.");
+    assert_eq!(status_text(&Status::Installing(None)), "Baixando… O ChocBar vai fechar e abrir de novo.");
     assert_eq!(status_text(&Status::Error("x".into())), "Não foi possível atualizar: x");
   }
 }

@@ -18,7 +18,7 @@ use windows::ApplicationModel::{StartupTask, StartupTaskState};
 use windows::core::h;
 
 const DISABLED_BY_USER: &str =
-  "O início com o Windows foi desativado fora do Choc. Ative em Configurações > Aplicativos > Inicialização.";
+  "O início com o Windows foi desativado fora do ChocBar. Ative em Configurações > Aplicativos > Inicialização.";
 const DISABLED_BY_POLICY: &str = "O início com o Windows está bloqueado pela política do sistema.";
 /// The packaged StartupTask passes no arguments; kept for the same API as autostart.rs.
 pub const AT_LOGON_ARG: &str = "--at-logon";
